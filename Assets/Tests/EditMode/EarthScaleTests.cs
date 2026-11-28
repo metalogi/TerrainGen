@@ -67,6 +67,15 @@ namespace Sonoma.Tests
         internal const float  WetFloorDamping      = 2f;
         internal const double BeltSlope            = 0.328;   // the belts' median slope before octave 12
 
+        // The gully term's steered stripes (M5c, E6, G2): octaves 12 to 16 (2.5 km to 156 m) add stripes
+        // running down the slope of everything coarser, at 0.6 of their own amplitude where the slope
+        // is well past 0.2, half that at 0.2, and fading on wet valley floors.
+        internal const float  GullyAmplitude  = 0.6f;
+        internal const double GullyWavelength = 3000.0;
+        internal const int    GullyOctaves    = 5;
+        internal const float  GullySlope      = 0.2f;
+        internal const float  WetGullyFade    = 2f;
+
         // The relief demand at Earth depth, C = halfRelief / (nodeSize * HeightScale / S0) for
         // the roughest node -- an ESTIMATE, not a measurement. A face at depth 19 is 4^19 nodes,
         // so nothing has scanned it.
@@ -110,7 +119,8 @@ namespace Sonoma.Tests
 
         // As EarthStress runs it, with the roughness spectrum and the gully term.
         internal static HeightParams RoughParams =>
-            SpectrumParams.WithGullies(GullyDamping, GullyStartWavelength, WetFloorDamping);
+            SpectrumParams.WithGullies(GullyDamping, GullyStartWavelength, WetFloorDamping)
+                          .WithSteeredGullies(GullyAmplitude, GullyWavelength, GullyOctaves, GullySlope, WetGullyFade);
 
         // As TerrainRoot builds it: flattened by LodVerticalScale over EarthStress's height bound.
         internal static LodMath Lod(in HeightParams p) =>

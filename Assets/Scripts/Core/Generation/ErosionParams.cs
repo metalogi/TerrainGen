@@ -133,6 +133,11 @@ namespace Sonoma.Core.Generation
                 throw new ArgumentException(
                     $"ErosionParams: the gully term starts at octave {hp.GullyStartOctave}, inside the octaves erosion " +
                     $"erodes (0 .. {ErosionChannels.ErodedOctave(hp, mp)}). Lower GullyStartWavelength.");
+            // The stripes (G2) the same way: their wet fade reads the wetness T was built without.
+            if (hp.HasStripes && hp.StripeStartOctave <= ErosionChannels.ErodedOctave(hp, mp))
+                throw new ArgumentException(
+                    $"ErosionParams: the gully stripes start at octave {hp.StripeStartOctave}, inside the octaves erosion " +
+                    $"erodes (0 .. {ErosionChannels.ErodedOctave(hp, mp)}). Lower GullyWavelength.");
 
             double quadArea = ContinentParams.SurfaceArea(s) / s.QuadCount;
             double texel    = ContinentParams.TopTexelSpacing(hp.S0, mp.Layout);

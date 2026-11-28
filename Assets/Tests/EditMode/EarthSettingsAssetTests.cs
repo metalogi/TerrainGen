@@ -49,6 +49,11 @@ namespace Sonoma.Tests
             Assert.AreEqual(GullyDamping,         s.GullyDamping,         "GullyDamping");
             Assert.AreEqual(GullyStartWavelength, s.GullyStartWavelength, "GullyStartWavelength");
             Assert.AreEqual(WetFloorDamping,      s.WetFloorDamping,      "WetFloorDamping");
+            Assert.AreEqual(GullyAmplitude,       s.GullyAmplitude,       "GullyAmplitude");
+            Assert.AreEqual(GullyWavelength,      s.GullyWavelength,      "GullyWavelength");
+            Assert.AreEqual(GullyOctaves,         s.GullyOctaves,         "GullyOctaves");
+            Assert.AreEqual(GullySlope,           s.GullySlope,           "GullySlope");
+            Assert.AreEqual(WetGullyFade,         s.WetGullyFade,         "WetGullyFade");
         }
 
         // And the stress scene runs that asset, on the sphere the constants describe. Without

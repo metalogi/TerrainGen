@@ -1308,7 +1308,9 @@ Pure where possible, as before.
   **Withdrawn for the scenes (amendment 7):** both run 0 again, every body of water a sea; the
   setting stays, at 0 the identity. Closed basins above the base level are drained by breaching
   instead (`BreachDepth`).
-- **D2 — G2 or not.** Built only if G1 in play reads too smooth.
+- **D2 — G2 or not.** Built only if G1 in play reads too smooth. **Answered (2026-11-27): build it.**
+  The user saw little that read as erosion on `EarthStress` or `SmallPlanetStress` with G1 alone. See
+  "Building M5c-2, G2".
 - **D3 — finer erosion on the planets.** One more level on Earth (20 km texels, 80 km
   wavelengths) takes the main array from 9 to 35 MB and the erosion graph to about 1.6 M nodes. Two
   more levels (10 km texels) take it to 137 MB and 6.3 M nodes, with startup in seconds. A separate,
@@ -1711,6 +1713,80 @@ Branch `m5c-gullies`, G1 only: D2 waits on the user's judgement of G1 in play.
    tests pass out of the Editor, and Core, the tests and the Editor assembly compile with Unity's
    arguments. Owed in the Editor: the suite (the geomorph run, the asset holds, the Burst build), the
    chunk throughput before and after (E6's cost), and the fly-throughs, gullies from 1 km.
+
+#### Building M5c-2, G2: the design (2026-11-27)
+
+Branch `m5c-steered-gullies`. D2 asked for G2 (above).
+
+1. **One stripe octave per detail octave.** Every detail octave k no longer than `GullyWavelength`
+   adds, after its noise, a stripe term at its own wavelength λ_k, steered by `g`, the tangent slope
+   of everything before it: the noise octaves below k and their stripe terms. So octave k's term
+   depends only on octaves below k, and the sum stays a strict prefix of itself. A band limit that
+   carries octave k carries its stripes, at the wavelength the band limit already admits, and a
+   fully morphed child is still its parent. Each stripe term's derivative joins `g`, so each finer
+   octave's stripes follow the coarser stripes as well as the terrain. That nesting is what makes the
+   channels branch.
+2. **The stripes, phacelle-style.** The lattice is the octave's own coordinates halved, cells of
+   2 λ_k. Each corner c of the cell holding the point has a random phase φ_c, hashed from the corner
+   and a seed of its own. It carries the stripe `exp(2πi (2 (f − c) · s + φ_c))`: two stripes a
+   cell, so λ_k apart. Here s is the unit tangent across the slope, `cross(up, g) / |cross(up, g)|`,
+   so the crests and troughs run down the slope. The eight phasors are blended by the noise's own
+   quintic weights. As in Johansen's phacelle noise, the blend V is then normalised, but softly:
+   `Re V / sqrt(|V|² + 1)`. That evens out the contrast where the corners agree, and takes the stripes
+   smoothly to 0 where their phases cancel. Item 6 explains why the constant is 1. Measured from the corner, not the origin, the
+   phase does not shear as s turns.
+3. **Strength.** Octave k's term is `GullyAmplitude × A_k × r × w` times the stripe:
+   - A_k is octave k's own amplitude with its band gain. That is the undamped amplitude, so on steep
+     ground G1 takes the noise away and G2 puts channels in its place.
+   - r is the slope ramp `|g|² / (|g|² + GullySlope²)`. It is a half at `GullySlope`, and goes to 0 on
+     the flat, where s is undefined.
+   - w is the wet fade, `1 / (1 + WetGullyFade × wetness)`.
+   r, w and the stripe are each at most 1 in magnitude, so `MaxAbsHeight` adds `GullyAmplitude` times
+   the bound of each striped octave.
+4. **Reproducible bits.** Trigonometry differs between Burst and managed code (see the continents'
+   rule). So `cos 2πx` and `sin 2πx` are a quadrant reduction and Taylor polynomials to the 11th and
+   12th power, accurate to about 1e-11. Like the rest of the term, they use only `+ − × ÷`, `floor`
+   and `sqrt`.
+5. **Kept.** Amplitude 0 is the identity: the stripe branch is never entered, so every scene keeps
+   G1's bits. Like G1's start, the stripe start must lie past the eroded octaves, since T is built
+   without wetness; `ErosionParams.Create` refuses it otherwise. `TerrainHeightFunction.Macro` reads
+   the wetness when either coupling needs it.
+6. **The normalisation spiked, and the constant under it is 1 (2026-11-27).** The term was first
+   built with `sqrt(|V|² + 0.01)`. Hillshades looked right, but re-measuring the pins found Earth's
+   C at 1,369 against G1's 370 and a pin of 674. The other three scenes with stripes rose the same
+   way. Where the corners' phases cancel, |V| passes near 0 and the stripe swings from −0.7 to +0.7
+   within a few metres. The probe below took 40,000 points on Earth's belts, bands (1, 3, 1), the
+   height at full detail. It measured point slopes by a 1 m central difference, and the half-relief
+   of a 20 m node, the depth-19 size, on a 9 × 9 grid:
+
+   | | p99.9 slope | max slope | max half-relief / node |
+   |---|---|---|---|
+   | G1 alone | 0.85 | 1.00 | 0.68 |
+   | ε² 0.01 | 7.18 | 12.75 | 2.83 |
+   | ε² 0.25 | 2.22 | 5.67 | 1.50 |
+   | ε² 1 | 1.01 | 1.63 | 0.84 |
+   | no normalisation | 1.45 | 2.92 | 1.12 |
+
+   The user chose the soft gullies, ε² 1, over crisper ones at 0.25 that would need the LOD retuned.
+   They still branch from 20 km down to 4 km in the hillshades. `StripesRunDownTheSlope` holds the
+   stripes' steepest rate under 6: it measures 4.6, and fails at 14.1 with the old constant.
+7. **Re-measured with the soft stripes (2026-11-27).** The run used `ReliefMeasurements` in the
+   harness, managed, on the four scenes with stripes. Every pin stands, since each measurement is
+   under the figure its pin came from:
+
+   | scene | C: G1 → G2 (pin from) | eroded combined × 1.5 (pin) | eroded skirt share (`SkirtFraction`) |
+   |---|---|---|---|
+   | Earth | 369.6 → 415.3 (449) | 0.891 (1.124) | 0.590 (1) |
+   | small planet | 180.1 → 206.8 (226.5) | 0.988 (1.004) | 0.623 (1) |
+   | ring | 96.6 → 107.1 (113.7) | 0.581 (0.620) | 0.772 (1.2) |
+   | narrow ring | 36.5 → 37.1 (48.4) | 0.770 (0.805) | 0.909 (1.4) |
+
+   The small planet's combined relief is now within 2% of its pin, the closest margin; a stronger
+   `GullyAmplitude` there needs the pin re-measured first. The working sets do not move: the
+   stripes are outside the eroded octaves, so the eroded envelopes are unchanged, and the pinned
+   worst cases are 8,222, 7,302, 4,980 and 4,320 as before. The chunk job's extra cost is not
+   measured yet. Each striped octave evaluates eight polynomial sines and cosines and eight hashes
+   on top of its noise.
 
 #### Out of scope for M5c
 

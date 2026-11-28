@@ -141,6 +141,66 @@ namespace Sonoma.Core.Generation
             return p;
         }
 
+        // The gully term's steered stripes (M5c, E6, G2): octaves StripeStartOctave and finer add
+        // stripes at their own wavelength, running down the slope of everything coarser, at
+        // GullyAmplitude of their own amplitude, ramped in by |g|^2 / (|g|^2 + GullySlope^2) and faded
+        // on wet ground by 1 / (1 + WetGullyFade x wetness) (LatticeNoise.Fbm, Stripes).
+        // GullyAmplitude 0, as Create leaves it, is off, and the height function keeps G1's bits.
+        public int   StripeStartOctave;
+        public int   StripeEndOctave;     // exclusive
+        public float GullyAmplitude;
+        public float GullySlope;
+        public float WetGullyFade;
+
+        // The start as a wavelength in metres, counted as G1's is: the first octave no longer than it
+        // is striped, and so are the octaves after it, octaves in all. Finer than about five octaves
+        // the nested stripes only hatch the slopes, where G1's damping leaves them smooth instead. The
+        // slope is in metres per metre, where the ramp is a half, and must be positive, since the
+        // ramp's denominator is |g|^2 + GullySlope^2 and the flat has no direction to stripe.
+        public HeightParams WithSteeredGullies(float amplitude, double wavelength, int octaves, float slope,
+                                               float wetGullyFade)
+        {
+            if (octaves < 1)
+                throw new ArgumentOutOfRangeException(nameof(octaves),
+                    "HeightParams: the gullies need at least one octave.");
+            if (!(S0 > 0.0))
+                throw new InvalidOperationException(
+                    "HeightParams: the gully term needs parameters made by Create, which records the surface's topology.");
+            if (!(amplitude >= 0.0f) || float.IsInfinity(amplitude))
+                throw new ArgumentOutOfRangeException(nameof(amplitude),
+                    "HeightParams: the gully amplitude must be finite and non-negative.");
+            if (!(wavelength > 0.0) || double.IsInfinity(wavelength))
+                throw new ArgumentOutOfRangeException(nameof(wavelength),
+                    "HeightParams: the gully wavelength must be a finite, positive wavelength.");
+            if (!(slope > 0.0f) || float.IsInfinity(slope))
+                throw new ArgumentOutOfRangeException(nameof(slope),
+                    "HeightParams: the gully slope must be finite and positive.");
+            if (!(wetGullyFade >= 0.0f) || float.IsInfinity(wetGullyFade))
+                throw new ArgumentOutOfRangeException(nameof(wetGullyFade),
+                    "HeightParams: the wet gully fade must be finite and non-negative.");
+
+            var p = this;
+            p.GullyAmplitude    = amplitude;
+            p.GullySlope        = amplitude > 0f ? slope : 0f;
+            p.WetGullyFade      = amplitude > 0f ? wetGullyFade : 0f;
+            p.StripeStartOctave = amplitude > 0f ? LongerThan(wavelength) : 0;
+            p.StripeEndOctave   = amplitude > 0f ? math.min(p.StripeStartOctave + octaves, OctaveCount) : 0;
+            return p;
+        }
+
+        // Whether the stripes change anything.
+        public bool HasStripes => GullyAmplitude > 0f;
+
+        // The first octave either half of the gully term touches, or OctaveCount when neither is on: a
+        // band limit short of it is the general sum to the bit.
+        public int FirstGullyOctave => math.min(HasGullies ? GullyStartOctave : OctaveCount,
+                                                HasStripes ? StripeStartOctave : OctaveCount);
+
+        // Whether the gully term reads the macro layer's wetness at this band limit.
+        public bool ReadsWetness(int maxOctave)
+            => (WetFloorDamping > 0f && maxOctave >= GullyStartOctave) ||
+               (WetGullyFade    > 0f && maxOctave >= StripeStartOctave);
+
         // The shore rule (Docs/Shore_Stability_Plan.md, amendment 2): a vertex drawn at depth d on the
         // other side of ShoreSea from the height at ShoreReferenceDepth(d) takes that height, so a
         // coarse chunk draws its coast where the finer terrain has it
@@ -193,7 +253,7 @@ namespace Sonoma.Core.Generation
             return math.clamp(FloorLog2(ratio) + (exact ? 0 : 1), 0, OctaveCount);
         }
 
-        // Whether the gully term changes anything.
+        // Whether the gully term's slope damping changes anything. The stripes are HasStripes.
         public bool HasGullies => GullyDamping > 0f;
 
         // A vector along the surface normal at a base-surface point, for the gully term's tangent

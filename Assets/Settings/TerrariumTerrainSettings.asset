@@ -36,6 +36,11 @@ MonoBehaviour:
   GullyDamping: 8
   GullyStartWavelength: 100
   WetFloorDamping: 2
+  GullyAmplitude: 0
+  GullyWavelength: 1000
+  GullyOctaves: 5
+  GullySlope: 0.2
+  WetGullyFade: 0
   Macro: {fileID: 11400000, guid: d6dd9034cd884f09b1ce0ec3d6f4f3a3, type: 2}
   SkyAmbient: {r: 0.26, g: 0.28, b: 0.32, a: 1}
   GroundAmbient: {r: 0.09, g: 0.08, b: 0.07, a: 1}

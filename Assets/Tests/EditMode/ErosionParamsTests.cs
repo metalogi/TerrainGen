@@ -199,6 +199,17 @@ namespace Sonoma.Tests
                           "a gully term past the eroded octaves");
             // Without erosion there is nothing to overlap.
             Assert.IsFalse(ErosionParams.Create(s, inside, MacroParams.Create(s, inside, Macro(null)), Macro(null)).Enabled);
+
+            // The steered stripes (G2) likewise, with the damping kept past the eroded octaves: their
+            // wet fade reads the wetness T is built without.
+            var striped   = outside.WithSteeredGullies(0.5f, hp.OctaveWavelength0 / 8.0, 3, 0.2f, 1f);
+            var unstriped = outside.WithSteeredGullies(0.5f, hp.OctaveWavelength0 / 16.0, 3, 0.2f, 1f);
+            Assert.AreEqual(3, striped.StripeStartOctave);
+            Assert.AreEqual(4, unstriped.StripeStartOctave);
+            Assert.Throws<ArgumentException>(() => ErosionParams.Create(s, striped, MacroParams.Create(s, striped, c), c),
+                                             "gully stripes inside the eroded octaves");
+            Assert.IsTrue(ErosionParams.Create(s, unstriped, MacroParams.Create(s, unstriped, c), c).Enabled,
+                          "gully stripes past the eroded octaves");
         }
     }
 }

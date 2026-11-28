@@ -47,8 +47,23 @@ namespace Sonoma.Core.Generation
             // A band limit short of the first damped octave damps nothing, and the gully sum is then
             // the general sum to the bit, so it takes the general path and skips the derivatives: at
             // the coarse depths and in erosion's T, which never reach the damped octaves.
+            //
+            // The steered stripes (G2) ride the same path. Without them it is called as G1 was, so a
+            // scene with damping alone keeps G1's bits; their wet fade, like the damping's coupling,
+            // reads only the wetness value.
             double fbm;
-            if (p.HasGullies && maxOctave >= p.GullyStartOctave)
+            if (p.HasStripes && maxOctave >= p.FirstGullyOctave)
+                fbm = LatticeNoise.Fbm(n, maxOctave + 1, p.Persistence, p.Lacunarity, p.Seed,
+                                       macro.BandGain, p.LowBandEnd, p.MidBandEnd,
+                                       p.FinePersistence, p.CrossoverOctave,
+                                       p.FirstOctave, p.CoarseGain,
+                                       p.HasGullies ? p.GullyStartOctave : p.OctaveCount,
+                                       p.GullyDamping * (1.0 + (double)p.WetFloorDamping * macro.Wetness),
+                                       p.HeightScale / p.OctaveWavelength0, p.SurfaceUp(surfacePos),
+                                       p.StripeStartOctave, p.StripeEndOctave,
+                                       p.GullyAmplitude / (1.0 + (double)p.WetGullyFade * macro.Wetness),
+                                       (double)p.GullySlope * p.GullySlope);
+            else if (p.HasGullies && maxOctave >= p.GullyStartOctave)
                 fbm = LatticeNoise.Fbm(n, maxOctave + 1, p.Persistence, p.Lacunarity, p.Seed,
                                        macro.BandGain, p.LowBandEnd, p.MidBandEnd,
                                        p.FinePersistence, p.CrossoverOctave,
@@ -113,7 +128,7 @@ namespace Sonoma.Core.Generation
             where T : struct, IMacroTexels
         {
             var sample = Biomes.Modulate(MacroSampler.Read(texels, macro, quad, level, u, v), macro, out weights);
-            if (p.WetFloorDamping > 0f && maxOctave >= p.GullyStartOctave)
+            if (p.ReadsWetness(maxOctave))
                 sample.Wetness = MacroSampler.ReadWetness(texels, macro, quad, level, u, v);
             return sample;
         }
@@ -216,7 +231,8 @@ namespace Sonoma.Core.Generation
                 // The added octaves at their largest, and the two narrowings to float, with room.
                 float3 band = macro.Enabled ? macro.MaxBandAmplitude : new float3(1f);
                 double added = 0.0;
-                for (int k = maxOctave + 1; k <= refOctave; k++) added += OctaveBound(p, band, k);
+                for (int k = maxOctave + 1; k <= refOctave; k++)
+                    added += OctaveBound(p, band, k) * (p.HasStripes && k >= p.StripeStartOctave && k < p.StripeEndOctave ? 1.0 + p.GullyAmplitude : 1.0);
                 added = math.abs(p.HeightScale) * added;
                 if (math.abs(above) > added * (1.0 + 1e-6) + 1e-6 * math.abs((double)height) + 1e-3) return height;
             }
@@ -236,6 +252,16 @@ namespace Sonoma.Core.Generation
 
             double detail = 0.0;
             for (int k = 0; k < p.OctaveCount; k++) detail += OctaveBound(p, band, k);
+
+            // The stripes (G2): at most GullyAmplitude of each striped octave's own bound, since the
+            // slope ramp, the wet fade and the stripe are each at most 1. Added separately, so a
+            // terrain without them keeps its bound to the bit.
+            if (p.HasStripes)
+            {
+                double stripes = 0.0;
+                for (int k = p.StripeStartOctave; k < p.StripeEndOctave; k++) stripes += OctaveBound(p, band, k);
+                detail += p.GullyAmplitude * stripes;
+            }
             return math.abs(p.HeightScale) * detail;
         }
 

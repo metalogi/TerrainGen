@@ -158,6 +158,21 @@ namespace Sonoma.Tests
 
             CheckChildAtFullMorphEqualsParent(macro, "a macro layer with biomes and slope damping");
 
+            // And with the steered stripes (G2) on top: octave k's stripes depend only on the terms
+            // before k, so the parent's sum is still a prefix. Octaves 2 to 4 carry stripes, inside the
+            // parent's band limit, and they really move the ground.
+            var damping = _params;
+            _params = damping.WithSteeredGullies(0.8f, withBands.OctaveWavelength0 / 4.0, 3, 0.05f, 0f);
+            Assert.AreEqual(2, _params.StripeStartOctave, "the stripe start");
+            var striped = Build(new NodeId(0, Depth, 1, 2), macro);
+            int stripedMoved = 0;
+            for (int k = 0; k < Resolution * Resolution; k++)
+                if (math.abs(striped.Verts[k].TopoElevation.w - gullied.Verts[k].TopoElevation.w) > 0.01f) stripedMoved++;
+            TestContext.WriteLine($"the stripes move {stripedMoved} of {Resolution * Resolution} vertices");
+            Assert.Greater(stripedMoved, Resolution * Resolution / 2, "the stripes barely change the heights");
+
+            CheckChildAtFullMorphEqualsParent(macro, "a macro layer with biomes, slope damping and steered stripes");
+
             // And with the shore rule (Docs/Shore_Stability_Plan.md): the coarse job applies the
             // parent's rule, so the morph target is still the parent's vertex. The sea at the chunk's
             // median height puts half its vertices on either side, and the rule really moves some.
@@ -200,6 +215,11 @@ namespace Sonoma.Tests
             Assert.Greater(wetMoved, 0, "the wet-floor damping moves nothing");
 
             CheckChildAtFullMorphEqualsParent(eroded, "eroded maps with slope damping and wet-floor damping");
+
+            // And the stripes' wet fade over the same maps: the coarse job's target carries the
+            // parent's wetness for it too.
+            _params = wetParams.WithSteeredGullies(0.8f, withBands.OctaveWavelength0 / 16.0, 2, 0.05f, 3f);
+            CheckChildAtFullMorphEqualsParent(eroded, "eroded maps with steered stripes and their wet fade");
             _params = withBands;
         }
 

@@ -147,6 +147,29 @@ namespace Sonoma.Systems.Configuration
                  "0 and it does nothing.")]
         [Min(0f)]
         public float WetFloorDamping = 0f;
+        [Tooltip("Steered gullies (M5c, G2): each octave no longer than GullyWavelength adds stripes at " +
+                 "its own wavelength running down the slope of the coarser terrain, at this share of the " +
+                 "octave's own amplitude. Nested octave by octave, they branch. 0 turns them off, bit for " +
+                 "bit as before.")]
+        [Min(0f)]
+        public float GullyAmplitude = 0f;
+        [Tooltip("Wavelength in metres: octaves no longer than this carry gullies. In a scene with erosion " +
+                 "it must be shorter than the octaves erosion carries. At least 1 m.")]
+        [Min(1f)]
+        public double GullyWavelength = 1000.0;
+        [Tooltip("How many octaves carry gullies, from the first no longer than GullyWavelength. Each " +
+                 "nests in the one before and branches from it; much past five they only hatch the " +
+                 "slopes, which the slope damping leaves smooth instead.")]
+        [Min(1)]
+        public int GullyOctaves = 5;
+        [Tooltip("The slope, in metres per metre, at which the gullies reach half their strength: " +
+                 "slope^2 / (slope^2 + GullySlope^2). Must be above 0.")]
+        [Min(0.001f)]
+        public float GullySlope = 0.2f;
+        [Tooltip("Fades the gullies on wet ground, by 1 / (1 + WetGullyFade x wetness), since a valley " +
+                 "floor is not gullied. 0 is off; without erosion wetness is 0 and it does nothing.")]
+        [Min(0f)]
+        public float WetGullyFade = 0f;
 
         [Header("Macro Layer")]
         [Tooltip("Persistent per-root-quad maps of base height and climate, built at startup and " +

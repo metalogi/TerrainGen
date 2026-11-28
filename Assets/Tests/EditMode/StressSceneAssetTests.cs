@@ -45,6 +45,11 @@ namespace Sonoma.Tests
                 Assert.AreEqual(sc.GullyDamping,         s.GullyDamping,         $"{sc.Asset}: GullyDamping");
                 Assert.AreEqual(sc.GullyStartWavelength, s.GullyStartWavelength, $"{sc.Asset}: GullyStartWavelength");
                 Assert.AreEqual(sc.WetFloorDamping,      s.WetFloorDamping,      $"{sc.Asset}: WetFloorDamping");
+                Assert.AreEqual(sc.GullyAmplitude,       s.GullyAmplitude,       $"{sc.Asset}: GullyAmplitude");
+                Assert.AreEqual(sc.GullyWavelength,      s.GullyWavelength,      $"{sc.Asset}: GullyWavelength");
+                Assert.AreEqual(sc.GullyOctaves,         s.GullyOctaves,         $"{sc.Asset}: GullyOctaves");
+                Assert.AreEqual(sc.GullySlope,           s.GullySlope,           $"{sc.Asset}: GullySlope");
+                Assert.AreEqual(sc.WetGullyFade,         s.WetGullyFade,         $"{sc.Asset}: WetGullyFade");
             }
         }
 
