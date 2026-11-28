@@ -563,5 +563,68 @@ namespace Sonoma.Tests
             Assert.AreEqual(0L, allocated,
                 $"LodSelector.Run allocated {allocated} bytes over 200 frames");
         }
+
+        // The selector caches each node's bounding sphere (M6a, step 2) and per frame takes only
+        // the distance to it. That is safe only if the cache is never stale: every distance it
+        // hands to the split, the preload and the eviction order must be the bits LodMath.NodeDistance
+        // computes afresh from the node's current heights, or selection drifts from WorkingSetTests'
+        // and every pinned working set with it.
+        //
+        // A flight to the tile's far corner and back, dipping low over the middle each way, so
+        // nodes are created, built, released and created again, and chunks land on most frames. The distances are checked right after Run,
+        // which set them; the spheres after the scheduler's Update too, because OnChunkReady is
+        // where heights arrive. A sphere left unpadded when its chunk lands fails the second check
+        // on the first chunk with relief.
+        [Test]
+        public void CachedSpheresGiveTheFreshDistance()
+        {
+            Build(maxResidentChunks: 0);
+
+            int checkedNodes = 0, padded = 0, released = 0, recreated = 0;
+            var seen = new HashSet<NodeId>();
+            var last = new HashSet<NodeId>();
+            var now  = new HashSet<NodeId>();
+            for (int frame = 0; frame < 600; frame++)
+            {
+                // Out to the far corner and back, so what the way out releases the way back wants.
+                double t = frame / 599.0, along = 1.0 - math.abs(2.0 * t - 1.0);
+                _camera = new double3(TileSize * (0.05 + 0.9 * along), 20.0 + 400.0 * math.abs(2.0 * along - 1.0),
+                                      TileSize * (0.9 - 0.8 * along));
+
+                _selector.Run(_camera);
+                now.Clear();
+                foreach (var node in _selector.WantedNodes().ToList())
+                {
+                    now.Add(node);
+                    if (!last.Contains(node) && !seen.Add(node)) recreated++;
+                    Assert.IsTrue(_selector.TryGetState(node, out var s));
+                    double fresh = LodMath.NodeDistance(_surface, _roots[node.Quad], node, _camera,
+                                                        s.MinHeight, s.MaxHeight, _lod.Vertical);
+                    if (s.Distance != fresh)
+                        Assert.Fail($"frame {frame}, node {node}: cached distance {s.Distance:R}, fresh {fresh:R}");
+                    checkedNodes++;
+                }
+                foreach (var node in last) if (!now.Contains(node)) released++;
+                (last, now) = (now, last);
+
+                _scheduler.Update();
+                foreach (var node in _selector.WantedNodes().ToList())
+                {
+                    _selector.TryGetState(node, out var s);
+                    var fresh = LodMath.Sphere(_surface, _roots[node.Quad], node, s.MinHeight, s.MaxHeight, _lod.Vertical);
+                    if (!s.Sphere.Centre.Equals(fresh.Centre) || s.Sphere.Radius != fresh.Radius)
+                        Assert.Fail($"frame {frame}, node {node}: the cached sphere is stale after its heights arrived");
+                    if (s.MaxHeight > s.MinHeight) padded++;
+                }
+            }
+
+            // That the flight exercised what it claims: nodes padded by real relief, and nodes
+            // released and later created again, which a cache keyed on a node's first sighting
+            // would get wrong.
+            Assert.Greater(padded, 0, "no node had relief; the sphere's pad was never tested");
+            Assert.Greater(released, 0, "the flight released no node");
+            Assert.Greater(recreated, 0, "the flight never wanted a released node again");
+            TestContext.WriteLine($"{checkedNodes} distances checked; {released} releases, {recreated} re-creations");
+        }
     }
 }

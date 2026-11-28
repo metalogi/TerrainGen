@@ -119,3 +119,17 @@ step 5 finds out.
    and an EditMode test does not complete one. `SelectorDoesNotAllocatePerFrame` covers that they
    allocate nothing. The baseline is a development build of `EarthStress`, the descent from orbit
    amendment 25 measured, exported with the Profiler's frame count raised above 2,000.
+
+3. **Step 2, the cached spheres, is in.** `LodMath.Sphere` returns a `NodeSphere`, centre and radius,
+   by the expressions `NodeDistance` used; `LodMath.SphereDistance` is the clamped distance to it;
+   and `NodeDistance` is the two composed, so `LodVerticalTests`' frozen copy still holds it to the
+   bit. `LodSelector.NodeState` carries the sphere. `Want` computes it for a new node, unpadded, and
+   `OnChunkReady` again with the chunk's heights. `Want` now returns the state with this frame's
+   distance, so `Descend` reads it rather than looking the node up a second time, and `Preload`
+   measures nothing itself. `LodSelectorTests.CachedSpheresGiveTheFreshDistance` flies 600 frames
+   across a tile, down and back up, and after each `Run` holds every wanted node's distance to a
+   fresh `LodMath.NodeDistance` from its current heights, and after each scheduler update its
+   sphere. It also asserts that some nodes had relief and that some were released and wanted again.
+   On the first run it checked 46,840 distances, with 36 releases and 20 re-creations. Leaving the
+   sphere unrefreshed in `OnChunkReady` fails it on the first chunk to land, the root at frame 0.
+   The frame cost is not yet measured; the baseline capture comes first.

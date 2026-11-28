@@ -181,7 +181,7 @@ namespace Sonoma.Core.Quadtree
         public double CollapseDistance(int depth) => SplitDistance(depth) * Hysteresis;
 
         // The distance selection compares against SplitDistance: from the camera to the node's
-        // bounding sphere, clamped at zero inside it. minHeight and maxHeight are the node's
+        // bounding sphere (Sphere, below), clamped at zero inside it. minHeight and maxHeight are the node's
         // generated height range, or both zero for a node not yet built.
         //
         // Static and pure so LodSelector and the tests that model it run the same arithmetic;
@@ -201,6 +201,27 @@ namespace Sonoma.Core.Quadtree
         public static double NodeDistance(in SurfaceDef surface, in RootQuad root, NodeId node,
                                           double3 camera, float minHeight, float maxHeight,
                                           in LodVertical vertical)
+            => SphereDistance(Sphere(surface, root, node, minHeight, maxHeight, vertical), camera);
+
+        // A node's bounding sphere, in absolute world space: centre and radius (M6a, step 2).
+        // NodeDistance is the distance to it, split in two because the sphere depends on the node
+        // and its height range, never on the camera. LodSelector computes it when a node is
+        // created and again when its heights arrive, and per frame takes only SphereDistance;
+        // NodeDistance composes the same two calls, so the selector and the tests still run one
+        // piece of arithmetic, and the distance is the bits it was (LodVerticalTests holds
+        // NodeDistance to a frozen copy). Absolute, so a rebase leaves it alone.
+        public readonly struct NodeSphere
+        {
+            public readonly double3 Centre;
+            public readonly double  Radius;
+            public NodeSphere(double3 centre, double radius) { Centre = centre; Radius = radius; }
+        }
+
+        public static double SphereDistance(in NodeSphere sphere, double3 camera)
+            => math.max(0.0, math.distance(camera, sphere.Centre) - sphere.Radius);
+
+        public static NodeSphere Sphere(in SurfaceDef surface, in RootQuad root, NodeId node,
+                                        float minHeight, float maxHeight, in LodVertical vertical)
         {
             SurfaceMath.SurfaceFrame(surface, root,
                 0.5 * (node.UMin + node.UMax), 0.5 * (node.VMin + node.VMax),
@@ -236,7 +257,7 @@ namespace Sonoma.Core.Quadtree
             centre += (double3)normal * vertical.MapHeight(0.5 * (minHeight + maxHeight));
             radius += vertical.MapRelief(0.5 * (maxHeight - minHeight));
 
-            return math.max(0.0, math.distance(camera, centre) - radius);
+            return new NodeSphere(centre, radius);
         }
 
         public static LodMath Create(in SurfaceDef surface, in HeightParams p, float splitFactor,
