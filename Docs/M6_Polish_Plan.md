@@ -133,3 +133,45 @@ step 5 finds out.
    On the first run it checked 46,840 distances, with 36 releases and 20 re-creations. Leaving the
    sphere unrefreshed in `OnChunkReady` fails it on the first chunk to land, the root at frame 0.
    The frame cost is not yet measured; the baseline capture comes first.
+
+4. **Step 3, the hash traffic, is in.** `LodSelector.NodeState` is a sealed class, pooled through a
+   free stack: `Forget` pushes a record and `Want` pops one for a new node, with every field reset.
+   The dictionary keyed on `NodeId` stays, and with it one lookup a node in `Want` and one in
+   `AssignVisible`. Its sequence of inserts and removes is unchanged, so its iteration order, which
+   decides the release order and ties in eviction, is too. Everything else per node is gone:
+   - **The sets.** `_wanted`, `_frameSplit` and `_visibleNow` are frame stamps on the record
+     (`WantedFrame`, `SplitFrame`, `VisibleFrame`), against a frame number `Run` advances.
+   - **The write-backs.** `Want`, `Descend`, `Collapse` and `OnChunkReady` change the record in
+     place.
+   - **The visible sets.** They are two lists of records. `ApplyVisibility` walks last frame's
+     list and this frame's rather than taking two set differences. A `Shown` flag stands for
+     membership of the old `_visiblePrev`, which lost a node when it was forgotten or its chunk was
+     replaced; `Forget` and `OnChunkReady` now clear the flag instead.
+   - **Forgotten records in the old list.** A record forgotten in a frame may still be in last
+     frame's list when `ApplyVisibility` walks it, and is skipped by an `Alive` flag. Nothing takes
+     it from the pool before then, because `Want` runs only in the descent, before any `Forget`.
+   - **Eviction.** Its candidates are records, so the furthest-first drain reads their distances
+     without lookups.
+
+   The scheduler's wanted set stays, as planned.
+   - **The guard.** `ReferenceSelector`, in the tests, is the selector as step 2 left it (ed4eb98),
+     struct states and sets included, with its side effects taken out. It listens to the same
+     scheduler as the real one. `LodSelectorTests.SelectionMatchesTheReferenceSelector` runs both
+     over the flight, with no budget and with a budget of 40 that binds. After every `Run` and every
+     scheduler update it holds them to the same nodes in the same dictionary order, the same states
+     to the bit, the same visible set, and every resident chunk active exactly where the reference
+     says visible.
+   - **Jumps.** The flight now jumps, low, every fourth stretch of 50 frames. That is the only way
+     to create a node already inside its split distance, or to forget one that split the frame
+     before. In smooth flight a recycled record's `HasChildren` is overwritten before anything reads
+     it. On the original single tile not even a jump reaches it, because the root splits from
+     anywhere on the tile and so no split node is ever forgotten. The comparison therefore runs on a
+     row of eight tiles and jumps to the last one, from which the first tile's root is beyond its
+     preload distance.
+   - **Mutations.** Not resetting `HasChildren` in `Acquire` fails the comparison on both budgets,
+     at the jump back. `Collapse` leaving the parent's split stamp fails it under the budget, at
+     frame 5; `EvictionTakesCompleteSiblingGroups`, which checks only residency, passes it.
+   - **Counts.** In the full suite the two runs compared 225,128 and 215,088 node states, of which
+     98,878 and 48,360 were hidden chunks, with working sets of up to 264. All 294 EditMode tests
+     pass in the Editor.
+   - **Not yet measured.** The frame cost, as for step 2.
