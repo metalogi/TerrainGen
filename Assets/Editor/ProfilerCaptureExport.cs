@@ -10,7 +10,9 @@ using UnityEditorInternal;
 using UnityEngine;
 
 // Exports the frames the Profiler window holds -- a live capture or a loaded .data file -- to
-// three files in Logs/, and logs a summary against the 2 ms terrain budget.
+// three files in Logs/, and logs a summary against the 2 ms terrain budget, with the time of each
+// phase TerrainRoot.Update marks (M6a): the selector's descent, release, eviction and visibility,
+// and the scheduler's scheduling, collection and uploads.
 //
 // The Profiler window shows one frame at a time, so the questions the profiler pass asks -- how
 // often TerrainRoot.Update runs over budget, what the worst rebase costs, whether anything
@@ -249,10 +251,43 @@ static class ProfilerCaptureExport
                 Percentile(terrain, 0.5), Percentile(terrain, 0.95), Percentile(terrain, 0.99), Percentile(terrain, 1.0),
                 overBudget, BudgetMs, allocating, terrainGc, worstShiftFrame));
 
+        AppendPhases(sb, frames, capture);
+
         foreach (var (site, g) in capture.Gc.OrderByDescending(kv => kv.Value.Bytes).Take(3))
             sb.Append($"\n  GC {g.Bytes} bytes in {g.Frames} frames: {site}");
         return sb.ToString();
     }
+
+    // The terrain's own markers inside TerrainRoot.Update (M6a, step 1), so one capture says where
+    // its time goes. Each is its mean over every frame of the capture, not only the frames it ran
+    // in, so the phases add up against the terrain's own mean; the share is of that mean. Nested
+    // markers are listed too -- LodSelector.Run encloses the selector's phases, and
+    // GenerationScheduler.CollectResults its uploads -- so the shares add to more than 100%.
+    static void AppendPhases(StringBuilder sb, List<Frame> frames, Capture capture)
+    {
+        var phases = capture.Table
+            .Where(kv => Array.Exists(PhasePrefixes, p => kv.Key.StartsWith(p, StringComparison.Ordinal)))
+            .OrderByDescending(kv => kv.Value.TotalMs)
+            .ToList();
+        if (phases.Count == 0)
+        {
+            sb.Append("\n  No terrain phase markers in this capture: it predates M6a, or the build strips them.");
+            return;
+        }
+
+        double terrainMean = frames.Count == 0 ? 0 : frames.Sum(f => f.TerrainMs) / frames.Count;
+        sb.Append(string.Format(CultureInfo.InvariantCulture,
+            "\n  Terrain phases, mean a frame over all {0} frames (TerrainRoot.Update's mean {1:F3} ms):", frames.Count, terrainMean));
+        foreach (var (name, s) in phases)
+        {
+            double mean = s.TotalMs / frames.Count;
+            sb.Append(string.Format(CultureInfo.InvariantCulture,
+                "\n    {0,-36} {1,7:F3} ms ({2,5:P0}), worst {3:F3}, in {4} frames, {5} calls",
+                name, mean, terrainMean > 0 ? mean / terrainMean : 0, s.MaxFrameMs, s.Frames, s.Calls));
+        }
+    }
+
+    static readonly string[] PhasePrefixes = { "LodSelector.", "GenerationScheduler.", "TerrainRoot.PushShaderGlobals" };
 
     static string Quote(string s) => "\"" + s.Replace("\"", "\"\"") + "\"";
 

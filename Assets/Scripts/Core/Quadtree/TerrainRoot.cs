@@ -1,4 +1,5 @@
 using Unity.Mathematics;
+using Unity.Profiling;
 using UnityEngine;
 using Sonoma.Core.CoordinateSpace;
 using Sonoma.Core.Generation;
@@ -442,10 +443,17 @@ namespace Sonoma.Core.Quadtree
             // describe the same world if they are measured from the same point.
             Vector3 view = LodViewPosition(ViewPositionRenderSpace());
 
-            PushShaderGlobals(view);
-            _selector.Run(WorldOriginSystem.WorldOrigin + new double3(view.x, view.y, view.z));
-            _scheduler.Update();
+            using (s_PushGlobals.Auto()) PushShaderGlobals(view);
+            using (s_Select.Auto())      _selector.Run(WorldOriginSystem.WorldOrigin + new double3(view.x, view.y, view.z));
+            using (s_Generate.Auto())    _scheduler.Update();
         }
+
+        // The three parts of Update (M6a, step 1); LodSelector and GenerationScheduler mark their
+        // own phases inside the last two. Unity's own sample for this callback encloses all three,
+        // so its excess over them is the camera read and the LOD view position.
+        static readonly ProfilerMarker s_PushGlobals = new ProfilerMarker("TerrainRoot.PushShaderGlobals");
+        static readonly ProfilerMarker s_Select      = new ProfilerMarker("LodSelector.Run");
+        static readonly ProfilerMarker s_Generate    = new ProfilerMarker("GenerationScheduler.Update");
 
         // The camera as the LOD sees it (LodVertical.MapPoint), still in render space. Mapped in
         // double from the absolute position, because the map is defined by altitude above the

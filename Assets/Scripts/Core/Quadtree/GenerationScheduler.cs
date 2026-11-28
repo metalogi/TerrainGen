@@ -103,6 +103,11 @@ namespace Sonoma.Core.Quadtree
         // thread's cost per upload directly, against the UploadBudgetMs it is bounded by.
         static readonly ProfilerMarker s_Upload = new ProfilerMarker("GenerationScheduler.Upload");
 
+        // The two halves of Update (M6a, step 1). Collect is inclusive of the uploads inside it,
+        // so its excess over Upload is the completion polling and the "still wanted" checks.
+        static readonly ProfilerMarker s_Schedule = new ProfilerMarker("GenerationScheduler.ScheduleWork");
+        static readonly ProfilerMarker s_Collect  = new ProfilerMarker("GenerationScheduler.CollectResults");
+
         // What the mesh job measured, handed on with the chunk. The selector needs the
         // height bounds for its bounding sphere and would otherwise have to walk the mesh
         // again on the main thread to get numbers the job already had.
@@ -211,8 +216,8 @@ namespace Sonoma.Core.Quadtree
 
         public void Update()
         {
-            ScheduleWork();
-            CollectResults();
+            using (s_Schedule.Auto()) ScheduleWork();
+            using (s_Collect.Auto())  CollectResults();
         }
 
         void ScheduleWork()
