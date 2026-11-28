@@ -48,10 +48,12 @@ namespace Sonoma.Tests
         //
         // ocean, when enabled, gives the scheduler a sea and the pool a material to draw it with,
         // for the kind-count test.
+        //
+        // cols lays tiles in a row along +x, for the reference comparison's jumps; one otherwise.
         void Build(int maxResidentChunks, int maxInFlightJobs = 16, float morphStart = 0.12f,
-                   OceanParams ocean = default)
+                   OceanParams ocean = default, int cols = 1)
         {
-            _surface = SurfaceDef.PlaneGrid(TileSize, 1, 1);
+            _surface = SurfaceDef.PlaneGrid(TileSize, cols, 1);
             _roots   = SurfaceMath.BuildRoots(_surface);
 
             var p   = HeightParams.Create(_surface, Resolution, 0.0, 8, 20f, 0.5f, 2f, 42u);
@@ -571,10 +573,10 @@ namespace Sonoma.Tests
         // and every pinned working set with it.
         //
         // A flight to the tile's far corner and back, dipping low over the middle each way, so
-        // nodes are created, built, released and created again, and chunks land on most frames. The distances are checked right after Run,
-        // which set them; the spheres after the scheduler's Update too, because OnChunkReady is
-        // where heights arrive. A sphere left unpadded when its chunk lands fails the second check
-        // on the first chunk with relief.
+        // nodes are created, built, released and created again, and chunks land on most frames.
+        // The distances are checked right after Run, which set them; the spheres after the
+        // scheduler's Update too, because OnChunkReady is where heights arrive. A sphere left
+        // unpadded when its chunk lands fails the second check on the first chunk with relief.
         [Test]
         public void CachedSpheresGiveTheFreshDistance()
         {
@@ -584,12 +586,9 @@ namespace Sonoma.Tests
             var seen = new HashSet<NodeId>();
             var last = new HashSet<NodeId>();
             var now  = new HashSet<NodeId>();
-            for (int frame = 0; frame < 600; frame++)
+            for (int frame = 0; frame < FlightFrames; frame++)
             {
-                // Out to the far corner and back, so what the way out releases the way back wants.
-                double t = frame / 599.0, along = 1.0 - math.abs(2.0 * t - 1.0);
-                _camera = new double3(TileSize * (0.05 + 0.9 * along), 20.0 + 400.0 * math.abs(2.0 * along - 1.0),
-                                      TileSize * (0.9 - 0.8 * along));
+                _camera = Flight(frame);
 
                 _selector.Run(_camera);
                 now.Clear();
@@ -625,6 +624,113 @@ namespace Sonoma.Tests
             Assert.Greater(released, 0, "the flight released no node");
             Assert.Greater(recreated, 0, "the flight never wanted a released node again");
             TestContext.WriteLine($"{checkedNodes} distances checked; {released} releases, {recreated} re-creations");
+        }
+
+        // The flight both tests above and below fly: out to the first tile's far corner and back, low
+        // over the middle each way, so what the way out releases the way back wants again. Every
+        // fourth stretch of 50 frames it jumps, low, and back, as a jump to a coordinate would: on
+        // one tile to the corner it is not heading for, on a row of them to the last tile.
+        //
+        // Only a jump creates a node already inside its split distance, or forgets one that split
+        // the frame before; in smooth flight a node enters well outside its split distance and
+        // leaves well outside its preload distance. So the jumps are what test a pooled record's
+        // reset, its hysteresis above all. On one tile they cannot reach it: the root splits from
+        // anywhere on it, so every node that splits keeps its parent split and is never forgotten.
+        // From the last of eight tiles the first tile's root is beyond its preload distance, so its
+        // split subtree is forgotten in one frame and created again from those records on the way
+        // back.
+        const int FlightFrames = 600;
+
+        static double3 Flight(int frame, int cols = 1)
+        {
+            if (frame / 50 % 4 == 3)
+            {
+                if (cols > 1)
+                    return new double3(TileSize * (cols - 0.5), 15.0, TileSize * (frame < FlightFrames / 2 ? 0.5 : 0.1));
+                return frame < FlightFrames / 2 ? new double3(TileSize * 0.92, 15.0, TileSize * 0.08)
+                                                : new double3(TileSize * 0.08, 15.0, TileSize * 0.92);
+            }
+
+            double t = frame / (FlightFrames - 1.0), along = 1.0 - math.abs(2.0 * t - 1.0);
+            return new double3(TileSize * (0.05 + 0.9 * along), 20.0 + 400.0 * math.abs(2.0 * along - 1.0),
+                               TileSize * (0.9 - 0.8 * along));
+        }
+
+        // M6a's first ground rule, that its steps change no selection, checked against the selector
+        // as step 2 left it. ReferenceSelector is that selector with its side effects taken out, and
+        // listens to the same scheduler, so both see the same chunks land in the same frames. After
+        // every Run and every scheduler update the two must hold the same nodes in the same
+        // dictionary order, which decides release order and ties in eviction, with the same states,
+        // and the same visible set; and every resident chunk must be active exactly where the
+        // reference says visible, since that is what ApplyVisibility's set differences did.
+        //
+        // With no budget and with one that binds, so eviction's order is compared as well: a
+        // collapse removes four nodes, and a different collapse shows in the order of every node
+        // inserted after it. On a row of eight tiles, so the jumps forget split subtrees (Flight).
+        // Not resetting HasChildren when a record is recycled fails it.
+        [Test]
+        public void SelectionMatchesTheReferenceSelector([Values(0, 40)] int budget)
+        {
+            const int cols = 8;
+            Build(maxResidentChunks: budget, cols: cols);
+            var reference = new ReferenceSelector(_surface, _roots, _lod, budget);
+            _scheduler.ChunkReady += reference.OnChunkReady;
+
+            int compared = 0, hidden = 0, maxWanted = 0;
+            try
+            {
+                for (int frame = 0; frame < FlightFrames; frame++)
+                {
+                    _camera = Flight(frame, cols);
+
+                    _selector.Run(_camera);
+                    reference.Run(_camera);
+                    Assert.AreEqual(reference.ResidentCount, _selector.ResidentCount, $"frame {frame}: resident count");
+                    compared += Compare(reference, frame, "after Run", ref hidden);
+                    maxWanted = math.max(maxWanted, _selector.WantedCount);
+
+                    _scheduler.Update();
+                    compared += Compare(reference, frame, "after the scheduler's update", ref hidden);
+                }
+            }
+            finally { _scheduler.ChunkReady -= reference.OnChunkReady; }
+
+            if (budget > 0)
+                Assert.Greater(maxWanted, budget, "the budget never bound, so eviction was never compared");
+            Assert.Greater(hidden, 0, "no resident chunk was ever hidden, so the visibility walk was half tested");
+            TestContext.WriteLine($"budget {budget}: {compared} node states compared, {hidden} hidden chunks, " +
+                                  $"working set up to {maxWanted}");
+        }
+
+        int Compare(ReferenceSelector reference, int frame, string when, ref int hidden)
+        {
+            var mine   = _selector.WantedNodes().ToList();
+            var theirs = reference.Nodes.Keys.ToList();
+            Assert.AreEqual(theirs.Count, mine.Count, $"frame {frame}, {when}: the number of nodes");
+            for (int i = 0; i < mine.Count; i++)
+                if (!mine[i].Equals(theirs[i]))
+                    Assert.Fail($"frame {frame}, {when}: node {i} is {mine[i]} where the reference has {theirs[i]}");
+
+            foreach (var node in mine)
+            {
+                _selector.TryGetState(node, out var s);
+                var r = reference.Nodes[node];
+                if (!ReferenceEquals(s.Chunk, r.Chunk) || s.HasChildren != r.HasChildren || s.Distance != r.Distance ||
+                    s.MinHeight != r.MinHeight || s.MaxHeight != r.MaxHeight ||
+                    !s.Sphere.Centre.Equals(r.Sphere.Centre) || s.Sphere.Radius != r.Sphere.Radius)
+                    Assert.Fail($"frame {frame}, {when}: {node}'s state differs from the reference");
+
+                bool visible = reference.Visible.Contains(node);
+                Assert.AreEqual(visible, _selector.IsVisible(node), $"frame {frame}, {when}: {node}'s visibility");
+                if (s.Chunk != null)
+                {
+                    Assert.AreEqual(visible, s.Chunk.gameObject.activeSelf,
+                        $"frame {frame}, {when}: {node}'s chunk is {(visible ? "inactive" : "active")}");
+                    if (!visible) hidden++;
+                }
+            }
+            Assert.AreEqual(reference.Visible.Count, _selector.VisibleCount, $"frame {frame}, {when}: the visible count");
+            return mine.Count;
         }
     }
 }

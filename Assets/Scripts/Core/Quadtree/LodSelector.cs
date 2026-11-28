@@ -15,14 +15,26 @@ namespace Sonoma.Core.Quadtree
     // There is no tree of node objects. M2 deleted QuadtreeNode and it does not come back:
     // NodeId is a value type with tested equality and hashing, so a Dictionary keyed on it
     // is the tree. The branch that descends is the one containing the camera, so the wanted
-    // set is O(MaxDepth) deep rather than O(4^MaxDepth) wide.
+    // set is O(MaxDepth) deep rather than O(4^MaxDepth) wide. Each entry is a pooled record of
+    // the node's state (M6a, step 3), holding no reference to any other node.
     //
     // Nothing here allocates once it is warm. It runs every frame over the whole wanted set,
     // and a per-frame allocation in this class is a per-frame GC spike in a build.
     // LodSelectorTests.SelectorDoesNotAllocatePerFrame pins that.
     public class LodSelector
     {
-        public struct NodeState
+        // One node's state, a class so that one dictionary lookup a visit returns a reference and
+        // nothing is written back (M6a, step 3). Until then it was a struct, and each visit took a
+        // lookup, a copy and a write-back, and the frame's sets a probe or two more each.
+        //
+        // Records are pooled: Forget returns one to _free and Want takes it back for a new node,
+        // reset, so the pool grows to the session's peak working set and then stops allocating,
+        // as ChunkPool does. Nothing takes a record from the pool between a Forget and the end of
+        // that Run, because Want runs only in Descend, before any Forget, which is what lets the
+        // visible lists hold a forgotten record until ApplyVisibility skips it.
+        //
+        // TryGetState hands out the live record, for tests and debug overlays to read.
+        public sealed class NodeState
         {
             public TerrainChunk Chunk;        // null while the node is queued or in flight
             public bool         HasChildren;  // last frame's split decision; feeds hysteresis
@@ -39,6 +51,21 @@ namespace Sonoma.Core.Quadtree
             // evaluations and does not depend on the camera, so a frame takes only the distance to
             // it. M4's profiler pass found the selector rebuilding it every frame for every node.
             public LodMath.NodeSphere Sphere;
+
+            // The frame's sets, as stamps of the frame number (M6a, step 3). A stamp equal to
+            // _frame means "in the set this frame"; anything else, including the 0 a new record
+            // starts with, means not. _frame starts at 1 and only rises, so no stale stamp matches.
+            internal NodeId Id;
+            internal int    WantedFrame;   // Want saw it: what _wanted was
+            internal int    SplitFrame;    // split and covered, so the swap may happen: _frameSplit
+            internal int    VisibleFrame;  // AssignVisible chose it: _visibleNow
+
+            // Its chunk is shown: true exactly for the members of _visiblePrev, the old set, which
+            // lost a node when it was forgotten or its chunk replaced. Those two now clear this.
+            internal bool   Shown;
+
+            // In _nodes. False once Forget has returned it to the pool.
+            internal bool   Alive;
         }
 
         readonly SurfaceDef          _surface;
@@ -48,24 +75,28 @@ namespace Sonoma.Core.Quadtree
         readonly ChunkPool           _pool;
         readonly int                 _maxResident;
 
-        readonly Dictionary<NodeId, NodeState> _nodes  = new Dictionary<NodeId, NodeState>();
-        readonly HashSet<NodeId>               _wanted = new HashSet<NodeId>();
-
-        // Nodes that are split *and* covered: all four children are resident, so the swap
-        // can happen. A node that wants to split but is still waiting on a child is
-        // deliberately not in here, which is what keeps it drawing itself for one more frame.
-        readonly HashSet<NodeId>               _frameSplit = new HashSet<NodeId>();
-        readonly List<NodeId>                  _scratch    = new List<NodeId>();
+        // The tree. Its iteration order decides the order nodes are released in and collapsible
+        // groups gathered in, and so which of two equally distant groups is evicted first; it
+        // depends only on the sequence of inserts and removes, which step 3 left as it was.
+        readonly Dictionary<NodeId, NodeState> _nodes   = new Dictionary<NodeId, NodeState>();
+        readonly Stack<NodeState>              _free    = new Stack<NodeState>();
+        readonly List<NodeState>               _scratch = new List<NodeState>();
 
         // The sibling groups the budget pass may collapse, gathered once per over-budget
         // frame. A field rather than a local so it keeps its capacity and the frame path
         // stays allocation-free; see EvictToBudget.
-        readonly List<NodeId>                  _collapsible = new List<NodeId>();
+        readonly List<NodeState>               _collapsible = new List<NodeState>();
 
-        // Double-buffered so a visibility change is a set difference rather than a walk over
-        // every chunk. Swapped by reference at the end of each frame; never reallocated.
-        HashSet<NodeId> _visibleNow  = new HashSet<NodeId>();
-        HashSet<NodeId> _visiblePrev = new HashSet<NodeId>();
+        // Double-buffered so a visibility change is a walk over the nodes visible last frame and
+        // this frame, not over every chunk. Swapped by reference at the end of each frame; never
+        // reallocated. A record's stamps and Shown say which of the two it is in, so neither list
+        // is ever searched.
+        List<NodeState> _visibleNow  = new List<NodeState>();
+        List<NodeState> _visiblePrev = new List<NodeState>();
+        int             _shownCount;
+
+        // This Run's number, for the stamps. 0 until the first Run.
+        int     _frame;
 
         double3 _camera;
         bool    _budgetWarned;
@@ -94,7 +125,7 @@ namespace Sonoma.Core.Quadtree
         // The grids resident chunks hold, a Coast chunk's two counted: what their vertex memory
         // scales with, ChunkMeshLayout.VertexCount(R) x 80 B a grid.
         public static int GridCount(int land, int coast, int ocean) => land + 2 * coast + ocean;
-        public int VisibleCount  => _visiblePrev.Count;
+        public int VisibleCount  => _shownCount;
         public int WantedCount   => _nodes.Count;
 
         public LodSelector(in SurfaceDef surface, RootQuad[] roots, in LodMath lod,
@@ -116,10 +147,9 @@ namespace Sonoma.Core.Quadtree
         public void Run(double3 cameraWorldPosition)
         {
             _camera = cameraWorldPosition;
+            _frame++;
 
             s_Descend.Begin();
-            _wanted.Clear();
-            _frameSplit.Clear();
             _visibleNow.Clear();
 
             for (int q = 0; q < _roots.Length; q++)
@@ -161,14 +191,12 @@ namespace Sonoma.Core.Quadtree
         // caller uses that to decide whether it may hand over.
         bool Descend(NodeId node, int depth)
         {
+            // The record stays valid through the recursion below: only Forget recycles one, and it
+            // runs after the descent.
             var    state = Want(node);
             double dist  = state.Distance;
             bool split = _lod.ShouldSplit(dist, depth, state.HasChildren);
-            if (split != state.HasChildren)
-            {
-                state.HasChildren = split;
-                _nodes[node] = state;
-            }
+            state.HasChildren = split;
 
             if (!split)
             {
@@ -187,7 +215,7 @@ namespace Sonoma.Core.Quadtree
             // never a frame with both, and never a frame with a hole.
             if (childrenCovered)
             {
-                _frameSplit.Add(node);
+                state.SplitFrame = _frame;
                 return true;
             }
 
@@ -224,17 +252,19 @@ namespace Sonoma.Core.Quadtree
         // frame's distance. A new node's sphere is its unpadded one: it has no heights yet.
         NodeState Want(NodeId node)
         {
-            _wanted.Add(node);
-
             bool known = _nodes.TryGetValue(node, out var state);
-            if (!known) state = new NodeState { Sphere = SphereOf(node, 0f, 0f) };
+            if (!known)
+            {
+                state = Acquire(node);
+                _nodes.Add(node, state);
+            }
+            state.WantedFrame = _frame;
 
             // The distance is refreshed every frame even for a node that already exists: it is
             // what the budget pass sorts on, and a stale one would evict by where the camera
             // used to be.
             double distance = LodMath.SphereDistance(state.Sphere, _camera);
             state.Distance  = distance;
-            _nodes[node]    = state;
 
             // distance / node size, so near-and-coarse outranks far-and-fine -- which is the
             // ordering the scheduler's heap exists to serve. Nominal size, like every other
@@ -263,6 +293,27 @@ namespace Sonoma.Core.Quadtree
             return state;
         }
 
+        // A record for a new node, from the pool when it has one, with every field reset: a
+        // recycled record carries a forgotten node's state, and a HasChildren left set would hand
+        // the new node that node's hysteresis. Its sphere is the unpadded one, as it has no heights.
+        NodeState Acquire(NodeId node)
+        {
+            var state = _free.Count > 0 ? _free.Pop() : new NodeState();
+            state.Id           = node;
+            state.Chunk        = null;
+            state.HasChildren  = false;
+            state.MinHeight    = 0f;
+            state.MaxHeight    = 0f;
+            state.Distance     = 0.0;
+            state.Sphere       = SphereOf(node, 0f, 0f);
+            state.WantedFrame  = 0;
+            state.SplitFrame   = 0;
+            state.VisibleFrame = 0;
+            state.Shown        = false;
+            state.Alive        = true;
+            return state;
+        }
+
         // Nodes that stopped being wanted are cancelled and their chunks returned. This is
         // the other half of the orphan-chunk fix: the scheduler drops results nobody wants,
         // but only if something tells it they are no longer wanted.
@@ -270,22 +321,25 @@ namespace Sonoma.Core.Quadtree
         {
             _scratch.Clear();
             foreach (var kv in _nodes)
-                if (!_wanted.Contains(kv.Key)) _scratch.Add(kv.Key);
+                if (kv.Value.WantedFrame != _frame) _scratch.Add(kv.Value);
 
             for (int i = 0; i < _scratch.Count; i++) Forget(_scratch[i]);
+            _scratch.Clear();
         }
 
-        void Forget(NodeId node)
+        // Drops a node and returns its record to the pool. A forgotten record may still sit in
+        // _visiblePrev, which ApplyVisibility skips by Alive; no Want can take it back before then.
+        void Forget(NodeState state)
         {
-            if (!_nodes.TryGetValue(node, out var state)) return;
-
-            _scheduler.Cancel(node);
+            _scheduler.Cancel(state.Id);
             if (state.Chunk != null) _pool.Release(state.Chunk);
 
-            _nodes.Remove(node);
-            _frameSplit.Remove(node);
-            _visibleNow.Remove(node);
-            _visiblePrev.Remove(node);
+            _nodes.Remove(state.Id);
+            if (state.Shown) _shownCount--;
+            state.Chunk = null;
+            state.Shown = false;
+            state.Alive = false;
+            _free.Push(state);
         }
 
         // -- Resident budget -------------------------------------------------
@@ -320,14 +374,14 @@ namespace Sonoma.Core.Quadtree
             // saves rebuilding the candidate set.
             _collapsible.Clear();
             foreach (var kv in _nodes)
-                if (kv.Value.Chunk != null && IsCollapsible(kv.Key)) _collapsible.Add(kv.Key);
+                if (kv.Value.Chunk != null && IsCollapsible(kv.Key)) _collapsible.Add(kv.Value);
 
             bool evicted = false;
             while (ResidentCount > _maxResident && _collapsible.Count > 0)
             {
                 int best = 0;
                 for (int i = 1; i < _collapsible.Count; i++)
-                    if (_nodes[_collapsible[i]].Distance > _nodes[_collapsible[best]].Distance)
+                    if (_collapsible[i].Distance > _collapsible[best].Distance)
                         best = i;
 
                 Collapse(_collapsible[best]);
@@ -342,6 +396,7 @@ namespace Sonoma.Core.Quadtree
             // tallies and the peak Run records after this would include chunks gone this frame.
             // Only on a frame that evicted, which is rare.
             if (evicted) ResidentCount = CountResident();
+            _collapsible.Clear();
         }
 
         // The budget is too small when the *wanted set* does not fit in it, and that is what
@@ -466,40 +521,60 @@ namespace Sonoma.Core.Quadtree
             return true;
         }
 
-        void Collapse(NodeId parent)
+        // IsCollapsible has checked that all four children are in _nodes.
+        void Collapse(NodeState parent)
         {
-            for (int i = 0; i < 4; i++) Forget(parent.Child(i));
+            for (int i = 0; i < 4; i++) Forget(_nodes[parent.Id.Child(i)]);
 
-            var state = _nodes[parent];
-            state.HasChildren = false;
-            _nodes[parent] = state;
-            _frameSplit.Remove(parent);   // so the visibility pass draws the parent instead
+            parent.HasChildren = false;
+            parent.SplitFrame  = 0;   // so the visibility pass draws the parent instead
         }
 
         // -- Visibility ------------------------------------------------------
 
+        // One lookup a node visited. A node split and covered this frame has all four children in
+        // _nodes, since Descend wanted them and only an unwanted node or a collapsed group's
+        // children are forgotten, and Collapse clears the parent's stamp.
         void AssignVisible(NodeId node)
         {
-            if (_frameSplit.Contains(node))
+            if (!_nodes.TryGetValue(node, out var state)) return;
+
+            if (state.SplitFrame == _frame)
             {
                 for (int i = 0; i < 4; i++) AssignVisible(node.Child(i));
                 return;
             }
 
-            if (_nodes.TryGetValue(node, out var state) && state.Chunk != null)
-                _visibleNow.Add(node);
+            if (state.Chunk != null)
+            {
+                state.VisibleFrame = _frame;
+                _visibleNow.Add(state);
+            }
         }
 
+        // What the two set differences did, by walking the two lists. Last frame's list, first:
+        // a record still shown and not chosen this frame is hidden, and a forgotten one, whose
+        // chunk the pool already has, skipped. Then this frame's: one not yet shown is shown. A
+        // record's Shown is false where it had left the old set, so the same chunks change state.
         void ApplyVisibility()
         {
-            foreach (var node in _visiblePrev)
-                if (!_visibleNow.Contains(node) && _nodes.TryGetValue(node, out var s) && s.Chunk != null)
-                    s.Chunk.gameObject.SetActive(false);
+            for (int i = 0; i < _visiblePrev.Count; i++)
+            {
+                var s = _visiblePrev[i];
+                if (!s.Alive || !s.Shown || s.VisibleFrame == _frame) continue;
+                if (s.Chunk != null) s.Chunk.gameObject.SetActive(false);
+                s.Shown = false;
+            }
 
-            foreach (var node in _visibleNow)
-                if (!_visiblePrev.Contains(node) && _nodes.TryGetValue(node, out var s) && s.Chunk != null)
-                    s.Chunk.gameObject.SetActive(true);
+            for (int i = 0; i < _visibleNow.Count; i++)
+            {
+                var s = _visibleNow[i];
+                if (s.Shown) continue;
+                if (s.Chunk != null) s.Chunk.gameObject.SetActive(true);
+                s.Shown = true;
+            }
 
+            _shownCount = _visibleNow.Count;
             (_visiblePrev, _visibleNow) = (_visibleNow, _visiblePrev);
         }
 
@@ -523,13 +598,16 @@ namespace Sonoma.Core.Quadtree
                 _pool.Release(state.Chunk);
 
             result.Chunk.gameObject.SetActive(false);
-            _visiblePrev.Remove(result.Node);
+            if (state.Shown)
+            {
+                state.Shown = false;
+                _shownCount--;
+            }
 
             state.Chunk     = result.Chunk;
             state.MinHeight = result.MinHeight;
             state.MaxHeight = result.MaxHeight;
             state.Sphere    = SphereOf(result.Node, result.MinHeight, result.MaxHeight);
-            _nodes[result.Node] = state;
 
             WarnIfTerrainIsTooRoughToCloseBoundaries(result);
         }
@@ -609,21 +687,28 @@ namespace Sonoma.Core.Quadtree
             _residentLand = _residentCoast = _residentOcean = 0;
             _peakLand     = _peakCoast     = _peakOcean     = 0;
 
+            // _frame is left counting, so no stamp a pooled record keeps can match a later Run.
             foreach (var kv in _nodes)
-                if (kv.Value.Chunk != null) _pool.Release(kv.Value.Chunk);
+            {
+                var state = kv.Value;
+                if (state.Chunk != null) _pool.Release(state.Chunk);
+                state.Chunk = null;
+                state.Shown = false;
+                state.Alive = false;
+                _free.Push(state);
+            }
 
             _nodes.Clear();
-            _wanted.Clear();
-            _frameSplit.Clear();
             _visibleNow.Clear();
             _visiblePrev.Clear();
+            _shownCount   = 0;
             ResidentCount = 0;
         }
 
         // -- Test and debug access -------------------------------------------
 
         public bool TryGetState(NodeId node, out NodeState state) => _nodes.TryGetValue(node, out state);
-        public bool IsVisible(NodeId node)  => _visiblePrev.Contains(node);
+        public bool IsVisible(NodeId node)  => _nodes.TryGetValue(node, out var s) && s.Shown;
         public bool IsResident(NodeId node) => _nodes.TryGetValue(node, out var s) && s.Chunk != null;
 
         // Allocates an iterator; for tests and debug overlays only, never the frame path.
