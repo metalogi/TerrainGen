@@ -34,6 +34,19 @@ namespace Sonoma.Core.Quadtree
         public int    Rows     = 4;
         public bool   TangentAdjust = true;
 
+        [Header("Profiling")]
+        [Tooltip("Record the terrain's frame for the whole session and write it to a CSV when the " +
+                 "session ends, with a summary in the log (TerrainFrameLog). The Profiler window " +
+                 "keeps only its last 2,000 frames; this keeps all of them, without the Profiler " +
+                 "attached. A development player writes to persistentDataPath/FrameLogs, the " +
+                 "Editor to Logs/FrameLogs.")]
+        public FrameLogMode FrameLog = FrameLogMode.DevelopmentBuilds;
+        [Tooltip("Frames the log has room for, preallocated: about 110 bytes each. Later frames " +
+                 "are dropped, and the summary says how many.")]
+        [Min(1)]
+        public int FrameLogCapacity = 120000;
+        TerrainFrameLog _frameLog;
+
         public SurfaceDef Surface { get; private set; }
         public RootQuad[] Roots   { get; private set; }
 
@@ -261,6 +274,9 @@ namespace Sonoma.Core.Quadtree
                                          Settings.MaxResidentChunks);
             _scheduler.ChunkReady += _selector.OnChunkReady;
 
+            if (TerrainFrameLog.Active(FrameLog))
+                _frameLog = new TerrainFrameLog(FrameLogCapacity, gameObject.scene.name);
+
             PushShaderGlobals(LodViewPosition(ViewPositionRenderSpace()));
         }
 
@@ -441,7 +457,13 @@ namespace Sonoma.Core.Quadtree
             // Read the camera once and feed both from it. The shader morphs by a per-vertex
             // distance and the selector splits by a per-node one; they are only guaranteed to
             // describe the same world if they are measured from the same point.
-            Vector3 view = LodViewPosition(ViewPositionRenderSpace());
+            Vector3 camera = ViewPositionRenderSpace();
+            Vector3 view   = LodViewPosition(camera);
+
+            // The previous frame, before this one changes anything.
+            _frameLog?.Sample(_selector, _scheduler, Surface,
+                              WorldOriginSystem.WorldOrigin + new double3(camera.x, camera.y, camera.z),
+                              WorldOriginSystem.ActiveViewClearance);
 
             using (s_PushGlobals.Auto()) PushShaderGlobals(view);
             using (s_Select.Auto())      _selector.Run(WorldOriginSystem.WorldOrigin + new double3(view.x, view.y, view.z));
@@ -487,6 +509,10 @@ namespace Sonoma.Core.Quadtree
 
         void OnDestroy()
         {
+            // First, so its summary lands with the selector's and the rebases'.
+            _frameLog?.Finish();
+            _frameLog = null;
+
             if (_scheduler != null && _selector != null)
                 _scheduler.ChunkReady -= _selector.OnChunkReady;
             // The rebase event is static and outlives this component.

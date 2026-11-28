@@ -93,6 +93,10 @@ namespace Sonoma.Core.CoordinateSpace
         public static Camera ActiveCamera =>
             _active != null && _active.ViewCamera != null ? _active.ViewCamera : Camera.main;
 
+        // That camera's clearance above the ground as last reported (ViewClearance), for the
+        // terrain's frame log; 0 with no system or nothing reporting.
+        public static float ActiveViewClearance => _active != null ? _active.ViewClearance : 0f;
+
         // Raised by ShiftOrigin after WorldOrigin has moved and every render-space position with
         // it, for render-space state that cannot be moved by adding a float delta and has to be
         // recomputed from the origin in double: the waves' phase offsets (OceanWaveGlobals).

@@ -175,3 +175,73 @@ step 5 finds out.
      98,878 and 48,360 were hidden chunks, with working sets of up to 264. All 294 EditMode tests
      pass in the Editor.
    - **Not yet measured.** The frame cost, as for step 2.
+
+5. **Step 4, the uploads, is in, and the allocation test was measuring nothing.**
+   - **The counter.** `SelectorDoesNotAllocatePerFrame` had read
+     `GC.GetAllocatedBytesForCurrentThread` since M3a. Under the Editor's Mono that counter does
+     not move: a thousand 1 KB arrays read as 0 bytes, and so did a thousand interpolated strings.
+     The test could not fail. The Profiler's `GC.Alloc` marker, through a `Recorder` filtered to
+     the main thread, counts them: 1,000 for the arrays and none for plain arithmetic. That is what
+     the Test Framework's `Is.Not.AllocatingGCMemory()` reads. `GcAllocations.Count`, in the
+     tests, wraps it, and both allocation tests use it. `SelectorDoesNotAllocatePerFrame` passes
+     on it, so the selector really is allocation-free.
+   - **The name.** `GenerationScheduler.NameChunks` gates `Upload`'s chunk name, and defaults to
+     `Application.isEditor`, so a build leaves every chunk `ChunkPool`'s "Chunk". Each name was six
+     allocations: four boxed ints, the format's argument array and the string.
+   - **The test.** `LodSelectorTests.FramesDoNotAllocateOnceThePoolIsWarm` flies the jump flight
+     on eight tiles once to warm everything, then twice more, counting each whole frame, the
+     selection and the scheduler's update. A frame in which the pool grew is left out; none did.
+     - Without names, 1,200 frames and 1,609 uploads made 0 allocations. The rest of the upload
+       path allocates nothing: the native arrays, `AllocateWritableMeshData`,
+       `ApplyAndDisposeWritableMeshData`, the materials, the bounds and the rebase.
+     - With names, 1,611 uploads made 9,666 allocations, exactly six an upload, so the test sees
+       the uploads.
+     - Six a chunk built is M4's figure, "about six per chunk built": on a warm pool the name was
+       all of it. M4's descent also grew the pool, and its count is a total, so how its 26,899
+       allocations divide between the two is for the re-measurement to say.
+   - **Pre-warming the pool, priced and deferred.** A chunk the pool creates costs 57 µs and 7.0
+     allocations in the Editor: the GameObject, its components, the mesh and their managed
+     wrappers. Reusing one costs 3.7 µs and none, measured over 2,000 chunks at R 33. Creating
+     Earth's budget of 9,400 at startup would cost about half a second there, and would take the
+     growth allocations out of a session's first descent only, since a pool never shrinks. Whether
+     that is worth it depends on whether the descent's GC spikes show in a build at all, so it
+     waits for step 5's measurements.
+
+6. **The first Mono capture held only the bottom of the descent, so the terrain now logs every
+   frame itself.**
+   - **The capture.** A Mono development build of `EarthStress`, 2026-11-28. The session was a 116 s
+     descent from orbit with 5 rebases, and its working set peaked at 6,938 chunks against a budget
+     of 9,400. The Profiler keeps at most 2,000 frames, about 10 s at these frame rates, so the
+     export held 340 frames of generation finishing near the ground and 1,660 of a settled tree.
+     - **Settled.** `TerrainRoot.Update` ran at a median of 1.83 ms, about 0.27 µs a chunk. M4's
+       5.85 ms at about 4,400 chunks was 1.33 µs a chunk, over a different stretch of a descent.
+     - **While generating.** A mean of 3.32 ms, p99 4.7, worst 15.8.
+     - **The phases.** Mean milliseconds a frame: `Descend` 1.03, `AssignVisible` 0.52,
+       `EvictToBudget` 0.24, `ReleaseUnwanted` 0.20, the scheduler 0.05. `EvictToBudget` pays its
+       0.24 under budget, in `CountResident`'s pass over every node with Unity's overloaded
+       `chunk == null`.
+     - **Allocations.** None in any frame but one, 32.8 KB when `ReleaseUnwanted`'s scratch list
+       grew. The four `GC.Collect`s, 1.4 ms each, came from `TopologyFlyCamera.OnGUI`, about
+       1.2 KB a frame, and Unity's GUI setup.
+     - **Rebases.** The slowest was 2.81 ms over 6,898 chunks, 0.41 µs a chunk.
+   - **The frame log.** `TerrainFrameLog` records every frame of a session through
+     `ProfilerRecorder`s, which a development player runs without the Profiler attached, and writes
+     a CSV and logs a summary when the terrain shuts down. `TerrainRoot.FrameLog` chooses when:
+     development players by default, the Editor too with `Always`.
+     - **The row.** The main thread's time, every phase step 1 marked, the uploads and rebases with
+       their counts, the main thread's GC, the wanted, resident and visible counts and the resident
+       kinds, the jobs in flight and queued, and the camera's altitude and clearance.
+     - **The table.** `FrameLogTable` holds 120,000 rows by default, preallocated, so recording
+       allocates nothing. It is pure, and `FrameLogTableTests` holds its CSV and its summary.
+     - **Timing.** A recorder reads the last completed frame, so each `Update` records the one
+       before, with the state that frame left. The first is skipped: it is `Start`'s, with the
+       macro build.
+     - **Where it writes.** `persistentDataPath/FrameLogs`, beside `Player.log`; in the Editor,
+       `Logs/FrameLogs`.
+     - **What it leaves out.** The jobs' worker time, which needs each job's exact marker name
+       under Burst. `ProfilerCaptureExport` still reads that from a capture.
+     - **The check.** A 12 s Editor session of `EarthStress` recorded 1,016 frames, with 1,218
+       uploads for the 1,218 chunks built. All 300 EditMode tests pass in the Editor.
+   - **Next.** Step 5 measures a descent and a coast hover in Mono and IL2CPP development builds,
+     from the frame log, with the Profiler disconnected. Attached, the Profiler cost 0.8 ms a frame
+     in `Profiler.FlushMemoryCounters` alone.
