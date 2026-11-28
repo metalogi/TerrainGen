@@ -180,6 +180,9 @@ namespace Sonoma.Core.Quadtree
             if (Settings.GullyDamping > 0f)
                 _params = _params.WithGullies(Settings.GullyDamping, Settings.GullyStartWavelength,
                                               Settings.WetFloorDamping);
+            if (Settings.GullyAmplitude > 0f)
+                _params = _params.WithSteeredGullies(Settings.GullyAmplitude, Settings.GullyWavelength,
+                                                     Settings.GullyOctaves, Settings.GullySlope, Settings.WetGullyFade);
             // The shore rule, with an ocean: coarse vertices take the finer terrain's side of the sea
             // (Docs/Shore_Stability_Plan.md). Only the sample jobs read it.
             if (Settings.Ocean && Settings.ShoreLead > 0)

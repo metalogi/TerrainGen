@@ -289,8 +289,15 @@ namespace Sonoma.Tests
                 if (!m.Erosion.HasValue) continue;
                 var mp = MacroParams.Create(m.Surface, hp, m.ErodedConfig);
                 int eroded = ErosionChannels.ErodedOctave(hp, mp);
-                TestContext.WriteLine($"{m.Scene}: gullies from octave {hp.GullyStartOctave}, erosion carries 0 .. {eroded}");
+                TestContext.WriteLine($"{m.Scene}: gullies from octave {hp.GullyStartOctave}, stripes " +
+                                      $"{hp.StripeStartOctave} .. {hp.StripeEndOctave - 1}, erosion carries 0 .. {eroded}");
                 Assert.Greater(hp.GullyStartOctave, eroded, $"{m.Scene}: the gully term reaches into the eroded octaves");
+                // The planets and rings carry the steered stripes (G2, D2); the terrarium does not yet.
+                if (m.Scene != "TerrariumStress")
+                {
+                    Assert.IsTrue(hp.HasStripes, $"{m.Scene}: no gully stripes");
+                    Assert.Greater(hp.StripeStartOctave, eroded, $"{m.Scene}: the gully stripes reach into the eroded octaves");
+                }
                 Assert.IsTrue(ErosionParams.Create(m.Surface, hp, mp, m.ErodedConfig).Enabled, $"{m.Scene}: erosion refused");
             }
         }

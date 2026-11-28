@@ -111,6 +111,8 @@ static class MacroMapExport
             hp = hp.WithContinentalCutoff(t.Macro.Continents.DetailCutoff, t.Macro.Continents.CoarseOctaveAmplitude);
         if (t.GullyDamping > 0f)
             hp = hp.WithGullies(t.GullyDamping, t.GullyStartWavelength, t.WetFloorDamping);
+        if (t.GullyAmplitude > 0f)
+            hp = hp.WithSteeredGullies(t.GullyAmplitude, t.GullyWavelength, t.GullyOctaves, t.GullySlope, t.WetGullyFade);
         config = t.Macro.ToConfig();
     }
 

@@ -294,6 +294,28 @@ namespace Sonoma.Core.Generation
                                  float finePersistence, int crossoverOctave,
                                  int firstOctave, float coarseGain,
                                  int gullyStartOctave, double damping, double slopeScale, double3 up)
+            => Fbm(p, octaveCount, persistence, lacunarity, seed, bandGain, lowBandEnd, midBandEnd,
+                   finePersistence, crossoverOctave, firstOctave, coarseGain,
+                   gullyStartOctave, damping, slopeScale, up, octaveCount, octaveCount, 0.0, 0.0);
+
+        // The same, with the gully term's steered stripes as well (M5c, E6, G2; the plan's "Building
+        // M5c-2, G2"): every octave from stripeStartOctave to stripeEndOctave, exclusive, adds, after its noise, Stripes at its own
+        // wavelength, running down g -- the tangent slope of every term before it, earlier stripes
+        // included -- with amplitude stripeAmplitude x its own undamped amplitude x the slope ramp
+        // |g|^2 / (|g|^2 + stripeSlope2), g in metres per metre. stripeAmplitude already carries the
+        // wet fade, which is a function of the macro sample alone.
+        //
+        // Each stripe term's derivative joins g, so finer stripes follow coarser ones and branch. Octave
+        // k's stripes depend only on terms below k, so the sum is still a strict prefix of itself. With
+        // stripeAmplitude 0 the stripe branch is never entered, and the sum is G1's above to the bit.
+        // The ramp and the stripe are at most 1 in magnitude, so each striped octave adds at most
+        // stripeAmplitude times its own bound (TerrainHeightFunction.MaxAbsHeight).
+        public static double Fbm(double3 p, int octaveCount, float persistence, float lacunarity, uint seed,
+                                 float3 bandGain, int lowBandEnd, int midBandEnd,
+                                 float finePersistence, int crossoverOctave,
+                                 int firstOctave, float coarseGain,
+                                 int gullyStartOctave, double damping, double slopeScale, double3 up,
+                                 int stripeStartOctave, int stripeEndOctave, double stripeAmplitude, double stripeSlope2)
         {
             double  lac   = lacunarity;
             double3 q     = p;
@@ -302,6 +324,7 @@ namespace Sonoma.Core.Generation
             double  scale = 1.0;            // lac^k: d q / d p
             double3 slope = double3.zero;   // d sum / d p
             double  upLen2 = math.dot(up, up);
+            bool    stripes = stripeAmplitude > 0.0;
 
             for (int k = 0; k < octaveCount; k++)
             {
@@ -313,21 +336,49 @@ namespace Sonoma.Core.Generation
 
                 if (a != 0.0)
                 {
-                    if (k >= gullyStartOctave)
+                    bool damped  = k >= gullyStartOctave;
+                    bool striped = stripes && k >= stripeStartOctave && k < stripeEndOctave;
+
+                    // The slope of every term before this octave, on the tangent plane, in metres per
+                    // metre squared. Both mechanisms read the same one.
+                    double3 t  = double3.zero;
+                    double  g2 = 0.0;
+                    if (damped || striped)
                     {
-                        double3 t  = slope - up * (math.dot(slope, up) / upLen2);
-                        double  g2 = slopeScale * slopeScale * math.dot(t, t);
-                        a /= 1.0 + damping * g2;
+                        t  = slope - up * (math.dot(slope, up) / upLen2);
+                        g2 = slopeScale * slopeScale * math.dot(t, t);
                     }
 
-                    // The last octave's derivative would never be read.
-                    if (k + 1 < octaveCount)
+                    // The stripes take the octave's undamped amplitude: where G1 takes the noise
+                    // away, G2 puts channels in its place.
+                    double stripeA = striped ? stripeAmplitude * a * (g2 / (g2 + stripeSlope2)) : 0.0;
+
+                    if (damped) a /= 1.0 + damping * g2;
+
+                    // The last octave's derivatives would never be read.
+                    bool last = k + 1 >= octaveCount;
+                    if (!last)
                     {
                         sum   += a * Gradient3DD(q, seed + (uint)k, out double3 d);
                         slope += a * scale * d;
                     }
                     else
                         sum += a * Gradient3D(q, seed + (uint)k);
+
+                    if (stripeA > 0.0)
+                    {
+                        // Across the slope, on the tangent plane: the crests and troughs then run
+                        // down it. t is tangent, so cross(up, t) is too, and only its length is
+                        // divided out.
+                        double3 across = math.cross(up, t);
+                        double  len2   = math.dot(across, across);
+                        if (len2 > 0.0)
+                        {
+                            double3 s = across / math.sqrt(len2);
+                            sum   += stripeA * Stripes(q, s, seed + StripeSeed + (uint)k, out double3 ds);
+                            if (!last) slope += stripeA * scale * ds;
+                        }
+                    }
                 }
 
                 amp   *= k + 1 < crossoverOctave ? persistence : finePersistence;
@@ -336,6 +387,86 @@ namespace Sonoma.Core.Generation
             }
 
             return sum;
+        }
+
+        // Kept clear of the noise octaves' seeds, seed + k, so the stripes' phases are independent of
+        // the noise beneath them.
+        const uint StripeSeed = 0x6A09E667u;
+
+        // The 1 under the phacelle's normalisation, |V|^2 + 1: soft, so the stripes keep at most
+        // 1 / sqrt(2) of their amplitude where the corners agree and fade smoothly where their phases
+        // cancel. A small constant there is a spike: at 1e-2 the stripe swings from -0.7 to +0.7 over
+        // a few metres, and on Earth's belts the steepest slope went from G1's 1.0 to 12.8 and the
+        // relief factor C from 370 to 1,369, twice what the LOD is sized for. At 1 the steepest is 1.6,
+        // the roughest 20 m node's half-relief 1.2 times G1's, and the gullies still branch (the plan's
+        // "Building M5c-2, G2", item 6).
+        const double StripeFadeMagnitude2 = 1.0;
+
+        // Phacelle-style stripes at the octave's own wavelength, in (-1, 1), and their derivative with
+        // respect to q (the plan's "Building M5c-2, G2", item 2). q is the octave's coordinate, whose
+        // unit is the octave's wavelength; s is a unit vector, the direction the phase advances in.
+        //
+        // The lattice is q halved, cells of two wavelengths. Each corner of the cell holding the point
+        // carries stripes of two cycles a cell, with a phase hashed from the corner, measured from the
+        // corner itself so that they do not shear as s turns from one point to the next. The eight are
+        // blended by the noise's quintic weights and the blend normalised, softly (StripeFadeMagnitude2):
+        // even contrast where the corners agree, fading to 0 where their phases cancel.
+        //
+        // The derivative is the phase's alone, -Im V / |V| x 4 pi s / 2 in q: the weights' and the
+        // normalisation's variation are left out, as G1 leaves out its factor's. Only + - * /, floor
+        // and sqrt appear, and the sine and cosine are SinCos2Pi's polynomials, so Burst and managed
+        // code compute the same bits.
+        public static double Stripes(double3 q, double3 s, uint seed, out double3 derivative)
+        {
+            double3 h  = q * 0.5;
+            double3 fl = math.floor(h);
+            int3    c  = (int3)fl;
+            double3 f  = h - fl;
+            double3 t  = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);   // quintic fade
+            double3 u  = 1.0 - t;
+
+            double re = 0.0, im = 0.0;
+            for (int n = 0; n < 8; n++)
+            {
+                int i = n & 1, j = (n >> 1) & 1, k = n >> 2;
+                double w = (i == 0 ? u.x : t.x) * (j == 0 ? u.y : t.y) * (k == 0 ? u.z : t.z);
+                double phase = 2.0 * math.dot(new double3(f.x - i, f.y - j, f.z - k), s)
+                             + Hash(new int3(c.x + i, c.y + j, c.z + k), seed) * (1.0 / 4294967296.0);
+                SinCos2Pi(phase, out double sn, out double cs);
+                re += w * cs;
+                im += w * sn;
+            }
+
+            double norm = math.sqrt(re * re + im * im + StripeFadeMagnitude2);
+            // d(2 (h - c) . s) / dq = s, so the phase advances 2 pi s per unit of q.
+            derivative = (-im / norm) * (2.0 * math.PI_DBL) * s;
+            return re / norm;
+        }
+
+        // sin(2 pi x) and cos(2 pi x), from + - * and floor alone, so a Burst job and managed code
+        // agree to the bit -- Burst's own sin and cos are not managed code's (see the continents' jobs).
+        // x is reduced to the nearest quarter turn, leaving an angle within pi/4, where Taylor
+        // polynomials to the 11th and 12th power are good to about 1e-11; the quarter turn then
+        // rotates the pair. Pinned against Math.Sin and Math.Cos in GullyTests.
+        public static void SinCos2Pi(double x, out double sin, out double cos)
+        {
+            double r = x - math.floor(x);                 // [0, 1)
+            double q = math.floor(r * 4.0 + 0.5);         // the nearest quarter turn, 0 .. 4
+            double a = (r - q * 0.25) * (2.0 * math.PI_DBL);   // within pi/4 either side
+            double a2 = a * a;
+
+            double sa = a * (1.0 + a2 * (-1.0 / 6.0 + a2 * (1.0 / 120.0 + a2 * (-1.0 / 5040.0
+                          + a2 * (1.0 / 362880.0 + a2 * (-1.0 / 39916800.0))))));
+            double ca = 1.0 + a2 * (-0.5 + a2 * (1.0 / 24.0 + a2 * (-1.0 / 720.0
+                          + a2 * (1.0 / 40320.0 + a2 * (-1.0 / 3628800.0 + a2 * (1.0 / 479001600.0))))));
+
+            switch ((int)q & 3)
+            {
+                case 0:  sin =  sa; cos =  ca; break;
+                case 1:  sin =  ca; cos = -sa; break;
+                case 2:  sin = -sa; cos = -ca; break;
+                default: sin = -ca; cos =  sa; break;
+            }
         }
     }
 }

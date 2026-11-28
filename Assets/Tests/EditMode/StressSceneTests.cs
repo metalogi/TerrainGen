@@ -64,6 +64,15 @@ namespace Sonoma.Tests
             // 1,500 points of the undamped spectrum (2026-10-28): what CloseUpRoughnessMeetsItsTarget
             // damps the 10 m features by.
             public double     BeltSlope;
+            // The gully term's steered stripes (M5c, E6, G2): GullyOctaves octaves from the first no
+            // longer than GullyWavelength add stripes down the slope at GullyAmplitude of their own
+            // amplitude, ramped in by slope^2 / (slope^2 + GullySlope^2), faded on wet ground by
+            // 1 / (1 + WetGullyFade x wetness). Amplitude 0 is off.
+            public float      GullyAmplitude;
+            public double     GullyWavelength = 1000.0;
+            public int        GullyOctaves = 5;
+            public float      GullySlope = 0.2f;
+            public float      WetGullyFade;
 
             // C = halfRelief / (nodeSize x HeightScale / S0) for the roughest node at MaxDepth --
             // an ESTIMATE, as in EarthScaleTests, and the runtime's end-of-session report of the
@@ -89,7 +98,11 @@ namespace Sonoma.Tests
             public HeightParams RoughParams => Gullied(Params.WithRoughness(FinePersistence, RoughnessCrossover));
 
             HeightParams Gullied(in HeightParams p)
-                => GullyDamping > 0f ? p.WithGullies(GullyDamping, GullyStartWavelength, WetFloorDamping) : p;
+            {
+                var g = GullyDamping > 0f ? p.WithGullies(GullyDamping, GullyStartWavelength, WetFloorDamping) : p;
+                return GullyAmplitude > 0f
+                    ? g.WithSteeredGullies(GullyAmplitude, GullyWavelength, GullyOctaves, GullySlope, WetGullyFade) : g;
+            }
 
             // As TerrainRoot builds it: flattened by LodVerticalScale over the scene's height bound.
             public LodMath Lod(in HeightParams p) =>
@@ -127,6 +140,7 @@ namespace Sonoma.Tests
             SplitFactor = 4f, MorphStart = 0.12f, Persistence = 0.7f,
             RoughnessCrossover = 5000.0, FinePersistence = 0.53f, TenMetreFeature = 1.332, TenMetreOnOneSlope = 0.0382,
             GullyDamping = 8f, GullyStartWavelength = 3000.0, WetFloorDamping = 2f, BeltSlope = 0.316,
+            GullyAmplitude = 0.6f, GullyWavelength = 3000.0, GullyOctaves = 5, GullySlope = 0.2f, WetGullyFade = 2f,
             ReliefFactor = 340.0, ReliefMeasuredAt = new float3(1f, 3f, 1f),
             WorstQuad = 0, WorstU = 0.0, WorstV = 0.0, Worst = 7302,
         };
@@ -158,6 +172,7 @@ namespace Sonoma.Tests
             MorphStart = 0.14f, Persistence = 0.7f,
             RoughnessCrossover = 5000.0, FinePersistence = 0.5f, TenMetreFeature = 1.126, TenMetreOnOneSlope = 0.0763,
             GullyDamping = 8f, GullyStartWavelength = 3000.0, WetFloorDamping = 2f, BeltSlope = 0.335,
+            GullyAmplitude = 0.6f, GullyWavelength = 3000.0, GullyOctaves = 5, GullySlope = 0.2f, WetGullyFade = 2f,
             ReliefFactor = 171.0, ReliefMeasuredAt = new float3(1f, 3f, 1f),
             WorstQuad = 0, WorstU = 21.0 / 512.0, WorstV = 245.0 / 512.0, Worst = 4980,
         };
@@ -235,6 +250,7 @@ namespace Sonoma.Tests
             MorphStart = 0.13f, Persistence = 0.7f,
             RoughnessCrossover = 5000.0, FinePersistence = 0.5f, TenMetreFeature = 0.657, TenMetreOnOneSlope = 0.1221,
             GullyDamping = 8f, GullyStartWavelength = 3000.0, WetFloorDamping = 2f, BeltSlope = 0.33,
+            GullyAmplitude = 0.6f, GullyWavelength = 3000.0, GullyOctaves = 5, GullySlope = 0.2f, WetGullyFade = 2f,
             ReliefFactor = 73.0, ReliefMeasuredAt = new float3(1f, 3f, 1f),
             WorstQuad = 0, WorstU = 37.0 / 512.0, WorstV = 267.0 / 512.0, Worst = 4320,
         };
