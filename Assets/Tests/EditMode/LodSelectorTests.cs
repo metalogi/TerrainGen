@@ -558,12 +558,69 @@ namespace Sonoma.Tests
             // first Run after a resize would otherwise be measured as the steady state.
             for (int i = 0; i < 10; i++) _selector.Run(_camera);
 
-            long before = GC.GetAllocatedBytesForCurrentThread();
-            for (int i = 0; i < 200; i++) _selector.Run(_camera);
-            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            // Counted by the Profiler's GC.Alloc marker (GcAllocations): until M6a step 4 this read
+            // GC.GetAllocatedBytesForCurrentThread, which does not move under the Editor's Mono.
+            Action run = () => { for (int i = 0; i < 200; i++) _selector.Run(_camera); };
+            int allocations = GcAllocations.Count(run);
 
-            Assert.AreEqual(0L, allocated,
-                $"LodSelector.Run allocated {allocated} bytes over 200 frames");
+            Assert.AreEqual(0, allocations,
+                $"LodSelector.Run made {allocations} allocations over 200 frames");
+        }
+
+        // A whole frame, selection and the scheduler's update, allocates nothing once the chunk pool
+        // has grown to what the flight needs (M6a, step 4): scheduling, collection and the uploads
+        // included, with chunks landing on most frames. The flight is flown once to warm the pool,
+        // the selector's records and every collection, then twice measured; a frame in which the
+        // pool still grew is left out, because creating a chunk allocates its GameObject and
+        // components, which is the pool's cost, not the upload's.
+        //
+        // With the chunks named, as in the Editor, the same frames allocate: that is the
+        // measurement seeing the uploads, and the name is what a build drops.
+        [Test]
+        public void FramesDoNotAllocateOnceThePoolIsWarm([Values(false, true)] bool names)
+        {
+            const int cols = 8;
+            Build(maxResidentChunks: 0, cols: cols);
+            _scheduler.NameChunks = names;
+
+            int uploads = 0;
+            Action<GenerationScheduler.Result> count = _ => uploads++;
+            _scheduler.ChunkReady += count;
+            Action frameAction = Frame;
+
+            long allocated = 0;
+            int measured = 0, measuredUploads = 0, grew = 0;
+            try
+            {
+                for (int frame = 0; frame < FlightFrames; frame++)
+                {
+                    _camera = Flight(frame, cols);
+                    Frame();
+                }
+
+                for (int pass = 0; pass < 2; pass++)
+                    for (int frame = 0; frame < FlightFrames; frame++)
+                    {
+                        _camera = Flight(frame, cols);
+                        int created = _pool.Created, landed = uploads;
+
+                        int allocations = GcAllocations.Count(frameAction);
+
+                        if (_pool.Created != created) { grew++; continue; }
+                        allocated       += allocations;
+                        measured++;
+                        measuredUploads += uploads - landed;
+                    }
+            }
+            finally { _scheduler.ChunkReady -= count; }
+
+            TestContext.WriteLine($"names {names}: {allocated} allocations over {measured} frames and " +
+                                  $"{measuredUploads} uploads; {grew} frames left out as the pool grew");
+            Assert.Greater(measuredUploads, 200, "too few chunks landed in the measured frames to say anything");
+            if (names)
+                Assert.Greater(allocated, 0L, "naming the chunks allocated nothing, so the measurement cannot see uploads");
+            else
+                Assert.AreEqual(0L, allocated, $"{allocated} allocations over {measured} frames and {measuredUploads} uploads");
         }
 
         // The selector caches each node's bounding sphere (M6a, step 2) and per frame takes only

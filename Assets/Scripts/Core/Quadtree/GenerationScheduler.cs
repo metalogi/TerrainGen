@@ -127,6 +127,12 @@ namespace Sonoma.Core.Quadtree
 
         public event Action<Result> ChunkReady;
 
+        // Whether Upload names each chunk's GameObject after its node (M6a, step 4). The name is an
+        // interpolated string, a managed allocation per chunk built, for the Editor's Hierarchy
+        // alone, so it is on only in the Editor and a build leaves every chunk "Chunk", the name
+        // ChunkPool gives it. LodSelectorTests turns it off to measure the rest of the upload.
+        public bool NameChunks { get; set; } = Application.isEditor;
+
         public int QueuedCount   => _heap.Count;
         public int InFlightCount => _inFlight.Count;
 
@@ -366,7 +372,7 @@ namespace Sonoma.Core.Quadtree
 
             chunk.Anchor = p.Anchor;
             chunk.Rebase(WorldOriginSystem.WorldOrigin);
-            chunk.gameObject.name = $"Chunk_q{p.Node.Quad}_d{p.Node.Depth}_{p.Node.X}_{p.Node.Y}";
+            if (NameChunks) chunk.gameObject.name = $"Chunk_q{p.Node.Quad}_d{p.Node.Depth}_{p.Node.X}_{p.Node.Y}";
 
             p.DisposeBuffers();
             ChunkReady?.Invoke(new Result(p.Node, chunk, minH, maxH));
