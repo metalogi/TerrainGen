@@ -28,12 +28,17 @@ namespace Sonoma.Core.Quadtree
             public bool         HasChildren;  // last frame's split decision; feeds hysteresis
             public float        MinHeight, MaxHeight;
 
-            // NodeDistance for this node, as of the current frame's Want. Cached rather than
-            // recomputed because NodeDistance is five trigonometric surface evaluations, and
-            // eviction used to call it once per resident node per evicted group. Every node
-            // still in _nodes after ReleaseUnwanted was Wanted this frame, so this is always
-            // current by the time the budget pass reads it.
+            // NodeDistance for this node, as of the current frame's Want. Cached so that eviction
+            // need not measure again. Every node still in _nodes after ReleaseUnwanted was
+            // Wanted this frame, so this is always current by the time the budget pass reads it.
             public double       Distance;
+
+            // The node's bounding sphere (M6a, step 2): computed when the node is created, with no
+            // heights, and again in OnChunkReady when its heights arrive, which is the only place
+            // MinHeight and MaxHeight change. The sphere is five tangent-adjusted surface
+            // evaluations and does not depend on the camera, so a frame takes only the distance to
+            // it. M4's profiler pass found the selector rebuilding it every frame for every node.
+            public LodMath.NodeSphere Sphere;
         }
 
         readonly SurfaceDef          _surface;
@@ -156,10 +161,8 @@ namespace Sonoma.Core.Quadtree
         // caller uses that to decide whether it may hand over.
         bool Descend(NodeId node, int depth)
         {
-            double dist = NodeDistance(node);
-            Want(node, dist);
-
-            var  state = _nodes[node];
+            var    state = Want(node);
+            double dist  = state.Distance;
             bool split = _lod.ShouldSplit(dist, depth, state.HasChildren);
             if (split != state.HasChildren)
             {
@@ -214,30 +217,32 @@ namespace Sonoma.Core.Quadtree
             if (depth >= _lod.MaxDepth) return;
             if (distance >= _lod.PreloadDistance(depth)) return;
 
-            for (int i = 0; i < 4; i++)
-            {
-                var child = node.Child(i);
-                Want(child, NodeDistance(child));
-            }
+            for (int i = 0; i < 4; i++) Want(node.Child(i));
         }
 
-        void Want(NodeId node, double distance)
+        // Marks a node wanted this frame, creating it if it is new, and returns its state with this
+        // frame's distance. A new node's sphere is its unpadded one: it has no heights yet.
+        NodeState Want(NodeId node)
         {
             _wanted.Add(node);
+
+            bool known = _nodes.TryGetValue(node, out var state);
+            if (!known) state = new NodeState { Sphere = SphereOf(node, 0f, 0f) };
+
+            // The distance is refreshed every frame even for a node that already exists: it is
+            // what the budget pass sorts on, and a stale one would evict by where the camera
+            // used to be.
+            double distance = LodMath.SphereDistance(state.Sphere, _camera);
+            state.Distance  = distance;
+            _nodes[node]    = state;
 
             // distance / node size, so near-and-coarse outranks far-and-fine -- which is the
             // ordering the scheduler's heap exists to serve. Nominal size, like every other
             // depth-derived quantity here.
             double priority = distance / _lod.NominalSize(node.Depth);
 
-            // The distance is refreshed every frame even for a node that already exists: it is
-            // what the budget pass sorts on, and a stale one would evict by where the camera
-            // used to be.
-            if (_nodes.TryGetValue(node, out var state))
+            if (known)
             {
-                state.Distance = distance;
-                _nodes[node]   = state;
-
                 // And so is the queue priority, for a node still waiting to be built. Pricing
                 // a node once, when it is first sighted, is the same staleness one step
                 // earlier: the preload margin enters a node at PreloadFactor * SplitFactor
@@ -251,11 +256,11 @@ namespace Sonoma.Core.Quadtree
                 // Only while Chunk is null: a resident node needs nothing built, and skipping
                 // it is also what keeps the steady-state frame free of heap traffic.
                 if (state.Chunk == null) _scheduler.Enqueue(node, priority);
-                return;
+                return state;
             }
 
-            _nodes[node] = new NodeState { Distance = distance };
             _scheduler.Enqueue(node, priority);
+            return state;
         }
 
         // Nodes that stopped being wanted are cancelled and their chunks returned. This is
@@ -523,6 +528,7 @@ namespace Sonoma.Core.Quadtree
             state.Chunk     = result.Chunk;
             state.MinHeight = result.MinHeight;
             state.MaxHeight = result.MaxHeight;
+            state.Sphere    = SphereOf(result.Node, result.MinHeight, result.MaxHeight);
             _nodes[result.Node] = state;
 
             WarnIfTerrainIsTooRoughToCloseBoundaries(result);
@@ -585,17 +591,12 @@ namespace Sonoma.Core.Quadtree
         string FlattenedNote() => _lod.Vertical.IsIdentity ? ""
             : $" as the LOD sees it, at LodVerticalScale {_lod.Vertical.Scale:G3}";
 
-        // Bounding-sphere distance, padded by the node's relief once it has been built. The
-        // arithmetic, and why the pad moves the sphere rather than inflating it, live in
-        // LodMath.NodeDistance, which WorkingSetTests calls too. A node not yet built has no
-        // height range, and the default state's zeros leave the sphere unpadded.
-        double NodeDistance(NodeId node)
-        {
-            _nodes.TryGetValue(node, out var state);
-            return LodMath.NodeDistance(_surface, _roots[node.Quad], node, _camera,
-                                        state.MinHeight, state.MaxHeight, _lod.Vertical);
-        }
-
+        // The bounding sphere, padded by the node's relief once it has been built. The arithmetic,
+        // and why the pad moves the sphere rather than inflating it, live in LodMath.Sphere, whose
+        // distance is LodMath.NodeDistance, which WorkingSetTests calls too. A node not yet built
+        // has no height range, and zeros leave the sphere unpadded.
+        LodMath.NodeSphere SphereOf(NodeId node, float minHeight, float maxHeight)
+            => LodMath.Sphere(_surface, _roots[node.Quad], node, minHeight, maxHeight, _lod.Vertical);
         // Play-mode teardown. The pool destroys the meshes; this only drops the references,
         // so a domain reload does not find a half-populated tree.
         public void Dispose()
@@ -631,5 +632,8 @@ namespace Sonoma.Core.Quadtree
             foreach (var kv in _nodes)
                 if (kv.Value.Chunk != null) yield return kv.Key;
         }
+
+        // Every node wanted this frame, built or not. Same caveat.
+        public IEnumerable<NodeId> WantedNodes() => _nodes.Keys;
     }
 }
