@@ -213,8 +213,9 @@ step 5 finds out.
      descent from orbit with 5 rebases, and its working set peaked at 6,938 chunks against a budget
      of 9,400. The Profiler keeps at most 2,000 frames, about 10 s at these frame rates, so the
      export held 340 frames of generation finishing near the ground and 1,660 of a settled tree.
-     - **Settled.** `TerrainRoot.Update` ran at a median of 1.83 ms, about 0.27 µs a chunk. M4's
-       5.85 ms at about 4,400 chunks was 1.33 µs a chunk, over a different stretch of a descent.
+     - **Settled.** `TerrainRoot.Update` ran at a median of 1.83 ms. The 0.27 µs a chunk first
+       recorded here divided that by the session's peak, which these frames did not hold
+       (amendment 7). M4's 5.85 ms at about 4,400 chunks was 1.33 µs a chunk.
      - **While generating.** A mean of 3.32 ms, p99 4.7, worst 15.8.
      - **The phases.** Mean milliseconds a frame: `Descend` 1.03, `AssignVisible` 0.52,
        `EvictToBudget` 0.24, `ReleaseUnwanted` 0.20, the scheduler 0.05. `EvictToBudget` pays its
@@ -245,3 +246,156 @@ step 5 finds out.
    - **Next.** Step 5 measures a descent and a coast hover in Mono and IL2CPP development builds,
      from the frame log, with the Profiler disconnected. Attached, the Profiler cost 0.8 ms a frame
      in `Profiler.FlushMemoryCounters` alone.
+
+7. **The first frame-log run: a Mono descent, and the selector at twice the cost the capture
+   measured.**
+   - **The run.** A Mono development build of `EarthStress`, 2026-11-28, from e08489d. The Profiler
+     autoconnected (Autoconnect Profiler is on in the build settings) but its buffer kept the
+     Editor's frames, so it was not recording the player. The session ran 113 s and 25,936 frames:
+     45 s parked in orbit, a descent from 55 s to about 90 s, and 25 s parked 16 m up. It had 6
+     rebases, and the working set peaked at 6,934 against a budget of 9,400.
+   - **Over 5 s windows.** The terrain's time a frame, its mean in each window:
+
+     | time | altitude | wanted | uploads | terrain ms | frames over 2 ms |
+     |---|---|---|---|---|---|
+     | 5–45 s | orbit | 1,218 | 0 | 0.44–0.50 | 0% |
+     | 55 s | 62 km | 3,358 | 1,769 | 1.24 | 5% |
+     | 60 s | 11 km | 4,962 | 2,241 | 2.62 | 94% |
+     | 70 s | 1.2 km | 6,222 | 2,134 | 3.90 | 100% |
+     | 80 s | 155 m | 6,874 | 1,937 | 4.66 | 100% |
+     | 90–110 s | 16–22 m | 6,900 | 264 → 0 | 3.4–4.5 | 100% |
+
+     Every frame below about 10 km is over the budget, and it stays over once generation stops,
+     so the cost is the selection over the working set, not generation. `GenerationScheduler.Update`
+     is a median 0.003 ms a frame.
+   - **Settled at the ground.** Over the last 2,000 frames the terrain's time was a median 3.54 ms,
+     p99 6.58. The phases' means were `Descend` 1.87, `AssignVisible` 1.04, `EvictToBudget` 0.43,
+     `ReleaseUnwanted` 0.31 and `ApplyVisibility` 0.07, with 6,913 nodes wanted and 5,186 visible.
+     The main thread took 9.1 ms a frame.
+   - **Against amendment 6's capture.** That capture ran the same steps, with the tree taken to
+     be settled at 6,938, and measured `Descend` 1.03, `AssignVisible` 0.52, `EvictToBudget` 0.24 and
+     `ReleaseUnwanted` 0.20, and a median of 1.83 ms. Every phase is 1.6–2.0 times that here.
+     - **Rebases are no slower.** The slowest took 2.51 ms over 6,274 chunks, 0.40 µs a chunk,
+       against 0.41. A rebase is mostly native `Transform` writes, and the selector's phases are
+       managed code.
+     - **Not script debugging.** The build's `boot.config` has `player-connection-debug=0`, and the
+       player connection reports the same flags as the earlier run.
+     - **The frame log's own cost?** It runs outside the markers it reads, and nothing it does is
+       inside `Descend`. Its 15.6 MB table holds no references, so the GC should not scan it.
+     - **Not the frame log either.** The same descent and hover, rebuilt with `FrameLog` off and the
+       Profiler recording, measured the same over its last 2,000 frames, parked at the ground:
+       `TerrainRoot.Update` a median 3.52 ms, p99 5.09, every frame over 2 ms; `Descend` 1.79,
+       `AssignVisible` 1.00, `EvictToBudget` 0.41, `ReleaseUnwanted` 0.31. The main thread took
+       7.2 ms a frame, 0.82 of it `Profiler.FlushMemoryCounters`. Its 6 rebases peaked at 2.60 ms
+       over 6,922 chunks, and its working set at 6,930.
+     - **So amendment 6's capture was not of this tree.** Its frame took a median 4.69 ms on the
+       main thread against 7.2 here, so it was drawing less, and an export holds no chunk counts.
+       The 6,938 it was divided by is the session's peak, not the count in its last 2,000 frames.
+       Its 0.27 µs a chunk is therefore not a measurement, and the baseline is this one:
+       **3.5 ms settled at the ground over 6,900 wanted and 5,200 visible, about 0.5 µs a node**,
+       twice the 2 ms budget.
+   - **Allocations.** The log counts every main-thread allocation, and finds some in every frame:
+     1.5 KB and 6.8 allocations a frame in orbit, which is `TopologyFlyCamera.OnGUI` (amendment 6).
+     During the descent it is 3.3–4.7 KB and 15–23 allocations, with the pool's growth on top.
+     49.9 MB are in the first frame recorded, at startup.
+   - **The summary's settled figure misleads.** It counts orbit's 15,600 frames at 0.45 ms with the
+     ground's, so "settled, median 0.46 ms" says nothing about the ground. Read the CSV by time
+     or altitude.
+
+8. **IL2CPP takes about a third off the selector, and the terrain is still over budget at the
+   ground.**
+   - **The run.** An IL2CPP development build of `EarthStress` (Release C++ configuration),
+     2026-11-28, the same descent and hover as amendment 7's. `FrameLog` was still Off from the
+     rerun, so it wrote no log. The Profiler recorded it, and the export is of its last 2,000 frames,
+     parked at the ground, with 188 uploads in 70 of them. The working set peaked at 6,942, and the
+     slowest of 6 rebases took 2.26 ms over 6,093 chunks, 0.37 µs a chunk.
+   - **Against Mono.** Milliseconds a frame, each over its last 2,000 frames with the Profiler
+     recording:
+
+     | | Mono | IL2CPP |
+     |---|---|---|
+     | `TerrainRoot.Update`, median | 3.52 | 2.55 |
+     | p99 | 5.09 | 3.38 |
+     | `Descend` | 1.79 | 1.25 |
+     | `AssignVisible` | 1.00 | 0.79 |
+     | `EvictToBudget` | 0.41 | 0.27 |
+     | `ReleaseUnwanted` | 0.31 | 0.20 |
+     | the main thread | 7.2 | 6.0 |
+
+     Every frame is over 2 ms in both. The main thread includes the Profiler's
+     `FlushMemoryCounters`, 0.83 ms. An export holds no chunk counts, so the IL2CPP frames are
+     taken to be the same tree because the descent and the peak were the same.
+   - **Allocations.** Two in the frame path, 2,112 bytes, when `ReleaseUnwanted`'s scratch list
+     grew, as in amendment 6.
+   - **What it means.** IL2CPP is not enough on its own: the terrain has to lose about a fifth
+     of its IL2CPP time, and over 40% of its Mono time, to fit the budget. That is the next step's work.
+   - **The setting.** `EarthStress`'s `FrameLog` is back on `DevelopmentBuilds`.
+
+9. **Step 6, the passes over the working set: three of the selector's five walks are gone from a
+   settled frame.** Amendment 8 found every frame at the ground over budget in IL2CPP too. Before
+   planning a Burst pass, this step takes out the walks over every node that a settled frame does
+   not need. Selection is unchanged: `SelectionMatchesTheReferenceSelector` holds it to the
+   reference, frame by frame.
+   - **The visible set comes from the descent.** `AssignVisible` walked the split tree a second
+     time, one dictionary lookup a node: 0.79 ms in IL2CPP. `Descend` now appends the visible
+     records as it goes, in the order the walk visited them. A node whose children all cover keeps
+     theirs. A node that splits without covering cuts its subtree's choices back off and adds
+     itself, if it has a chunk. `VisibleFrame` is stamped once the set is final, so a choice cut off
+     leaves no stamp. A frame that collapses a group forgets four nodes the descent may have chosen,
+     so it gathers the set by the old walk instead. That is rare, and the reference test's budget of
+     40 runs it.
+   - **The resident tallies are kept, not counted.** `CountResident` walked every node a frame,
+     0.27 ms in IL2CPP. The tallies now change where a chunk is taken or let go, in `OnChunkReady`
+     and `Forget`. Each record keeps the kind its chunk was counted in by, so it is counted out by
+     the same kind. `ResidentCount` is their sum, and it is current after a chunk lands as well as
+     after `Run`. The reference test recounts the kinds after every `Run` and every update.
+   - **A frame that wants every node releases nothing.** `Want` counts the distinct nodes it sees,
+     and when that is `_nodes.Count` the dictionary walk in `ReleaseUnwanted` is skipped. When
+     something is unwanted the walk is the one it was, so the release order, and the dictionary's,
+     are unchanged.
+   - **A reference test for a chunk.** The hot paths test a record's chunk with `ReferenceEquals`.
+     Unity's overloaded `==` asks the engine whether the object is alive, a call a node in every
+     pass. Chunks are never destroyed during play, only pooled, so the two agree. `Dispose` and
+     the test accessors keep the engine's test.
+   - **Priority only when queued.** `Want` returns before pricing a node that has a chunk.
+   - **What is left.** `Descend`, one lookup and one distance a node, and `ApplyVisibility`, a
+     walk over the visible lists. From amendment 8's IL2CPP figures that predicts about 1.4 ms
+     at the ground, under the budget, if nothing else moved. It has to be measured.
+
+10. **Step 6 measured: in IL2CPP the terrain is under the budget at the ground, and over it in
+    1.3% of a descent's frames.**
+    - **The run.** An IL2CPP development build of `EarthStress` with step 6, 2026-11-28, from the
+      frame log, the Profiler not recording. The session ran 108 s and 25,846 frames: 45 s parked
+      in orbit, the descent from about 45 s to 85 s, and 25 s parked 16 m up. It had 6 rebases, the
+      slowest 2.24 ms over 6,327 chunks, and the working set peaked at 6,930.
+    - **Settled at the ground.** Over the last 2,000 frames, with 6,878 nodes wanted, 5,160
+      visible and no uploads, the terrain's time was a median **0.97 ms**, p99 1.12, max 1.36, against
+      amendment 8's 2.55 for IL2CPP. `Descend` was 0.87 ms against 1.25; the code changes in it are the
+      reference test for a chunk and pricing only the nodes queued, and amendment 8's run had the
+      Profiler recording, which this one did not. `AssignVisible`, now only the stamping, was 0.055
+      against 0.79. `ReleaseUnwanted` and `EvictToBudget` were 0.000 against 0.20 and 0.27.
+      `ApplyVisibility` was 0.041. That is about 0.14 µs a node. In orbit, at 1,218 nodes, it is
+      0.13 ms.
+    - **Over 5 s windows.** The descent's frames, its mean in each window:
+
+      | time | altitude | wanted | uploads | terrain ms | frames over 2 ms |
+      |---|---|---|---|---|---|
+      | 50 s | 267 km | 2,118 | 872 | 0.25 | 0% |
+      | 55 s | 25 km | 4,470 | 2,561 | 0.84 | 1.5% |
+      | 65 s | 2.0 km | 5,930 | 2,273 | 1.53 | 3.2% |
+      | 75 s | 158 m | 6,890 | 2,167 | 1.90 | 18% |
+      | 80 s | 35 m | 6,878 | 1,516 | 1.60 | 13% |
+      | 85–105 s | 16 m | 6,878 | 200 → 0 | 0.97–1.05 | 0–0.3% |
+
+    - **The frames over 2 ms.** There were 348, 1.3% of the session, all in the descent. On average
+      they spent 1.60 ms in `Descend`, with the camera moving fast through the largest working set, and
+      0.62 in `GenerationScheduler.Update`, 4.6 uploads a frame. The worst six, 7.5–10.6 ms, are
+      single generation spikes: `ScheduleWork` taking 6–9 ms in four, and one `Upload` 6–7 ms in two.
+      Those are the next thing to attribute, from a capture, since the frame log has no worker or
+      allocation detail.
+    - **Mono.** Not yet re-measured with step 6. Mono ran about 1.4 times IL2CPP's cost in
+      amendment 8, which would put it near 1.4 ms at the ground.
+    - **The main thread.** 8.0 ms a frame at the ground, of which the terrain is now one eighth;
+      the rest is rendering 5,160 chunks.
+    - **The decision on a Burst pass.** Not needed for the settled tree. The descent's over-budget
+      frames are generation spikes and `Descend` under a moving camera, and those come first.

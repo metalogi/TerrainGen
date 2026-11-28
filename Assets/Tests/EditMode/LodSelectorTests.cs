@@ -768,9 +768,12 @@ namespace Sonoma.Tests
                 if (!mine[i].Equals(theirs[i]))
                     Assert.Fail($"frame {frame}, {when}: node {i} is {mine[i]} where the reference has {theirs[i]}");
 
+            // The selector keeps its tallies by kind as chunks come and go (M6a, step 6); a recount.
+            var kinds = new int[3];
             foreach (var node in mine)
             {
                 _selector.TryGetState(node, out var s);
+                if (s.Chunk != null) kinds[(int)s.Chunk.Kind]++;
                 var r = reference.Nodes[node];
                 if (!ReferenceEquals(s.Chunk, r.Chunk) || s.HasChildren != r.HasChildren || s.Distance != r.Distance ||
                     s.MinHeight != r.MinHeight || s.MaxHeight != r.MaxHeight ||
@@ -787,6 +790,9 @@ namespace Sonoma.Tests
                 }
             }
             Assert.AreEqual(reference.Visible.Count, _selector.VisibleCount, $"frame {frame}, {when}: the visible count");
+            Assert.AreEqual(kinds[(int)ChunkKind.Land],  _selector.ResidentLand,  $"frame {frame}, {when}: Land");
+            Assert.AreEqual(kinds[(int)ChunkKind.Coast], _selector.ResidentCoast, $"frame {frame}, {when}: Coast");
+            Assert.AreEqual(kinds[(int)ChunkKind.Ocean], _selector.ResidentOcean, $"frame {frame}, {when}: Ocean");
             return mine.Count;
         }
     }

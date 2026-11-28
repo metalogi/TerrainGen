@@ -497,6 +497,8 @@ MonoBehaviour:
   Cols: 8
   Rows: 4
   TangentAdjust: 1
+  FrameLog: 1
+  FrameLogCapacity: 120000
 --- !u!4 &1981064311
 Transform:
   m_ObjectHideFlags: 0
