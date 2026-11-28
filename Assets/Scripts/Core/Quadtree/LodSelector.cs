@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using Unity.Collections.LowLevel.Unsafe;
 using Unity.Mathematics;
+using Unity.Profiling;
 using UnityEngine;
 using Sonoma.Core.Generation;
 using Sonoma.Core.Rendering;
@@ -110,22 +111,45 @@ namespace Sonoma.Core.Quadtree
         public void Run(double3 cameraWorldPosition)
         {
             _camera = cameraWorldPosition;
+
+            s_Descend.Begin();
             _wanted.Clear();
             _frameSplit.Clear();
             _visibleNow.Clear();
 
             for (int q = 0; q < _roots.Length; q++)
                 Descend(new NodeId(q, 0, 0, 0), 0);
+            s_Descend.End();
 
+            s_Release.Begin();
             ReleaseUnwanted();
+            s_Release.End();
+
+            s_Evict.Begin();
             EvictToBudget();
             RecordPeakKinds();
+            s_Evict.End();
 
+            s_Assign.Begin();
             for (int q = 0; q < _roots.Length; q++)
                 AssignVisible(new NodeId(q, 0, 0, 0));
+            s_Assign.End();
 
+            s_Apply.Begin();
             ApplyVisibility();
+            s_Apply.End();
         }
+
+        // One marker a phase of Run (M6a, step 1), so a capture attributes the walk's cost rather
+        // than inferring it from how the total scales. Begin/End rather than Auto scopes, because
+        // the phases are consecutive statements; neither allocates, and in a non-development build
+        // both compile to nothing. ProfilerCaptureExport reports every marker named
+        // "LodSelector." or "GenerationScheduler." by phase.
+        static readonly ProfilerMarker s_Descend = new ProfilerMarker("LodSelector.Descend");
+        static readonly ProfilerMarker s_Release = new ProfilerMarker("LodSelector.ReleaseUnwanted");
+        static readonly ProfilerMarker s_Evict   = new ProfilerMarker("LodSelector.EvictToBudget");
+        static readonly ProfilerMarker s_Assign  = new ProfilerMarker("LodSelector.AssignVisible");
+        static readonly ProfilerMarker s_Apply   = new ProfilerMarker("LodSelector.ApplyVisibility");
 
         // Returns whether this node's subtree covers its own area this frame -- either the
         // node itself is resident, or all four children are (recursively) covered. The
