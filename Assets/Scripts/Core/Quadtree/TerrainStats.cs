@@ -1,0 +1,30 @@
+namespace Sonoma.Core.Quadtree
+{
+    // What the terrain is doing, as TerrainRoot.GetStats reports it for the debug overlay (M6b,
+    // step 1). A struct the caller owns and the terrain fills, so reading it allocates nothing.
+    public struct TerrainStats
+    {
+        // The tree: nodes wanted this frame, those with a chunk, those drawn, and the resident
+        // chunks by kind.
+        public int Wanted, Resident, Visible, Land, Coast, Ocean;
+
+        // Generation: jobs in flight and nodes waiting for one.
+        public int InFlight, Queued;
+
+        // TerrainRoot.Update's own time in its last frame, in milliseconds, timed by Stopwatch
+        // timestamps, so it reads in a release build too.
+        public float UpdateMs;
+
+        // Chunks uploaded since the terrain was last built, and the main thread's time in them.
+        public long   Uploads;
+        public double UploadMs;
+
+        // Rebases of the world origin this session, from the scene's WorldOriginSystem.
+        public int Rebases;
+
+        // Whether LOD selection and the morph are frozen (TerrainRoot.FreezeLod), and the deepest
+        // depth the configuration subdivides to.
+        public bool Frozen;
+        public int  MaxDepth;
+    }
+}

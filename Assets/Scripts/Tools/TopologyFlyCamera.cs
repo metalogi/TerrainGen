@@ -131,12 +131,23 @@ public class TopologyFlyCamera : MonoBehaviour
             Terrain = FindAnyObjectByType<TerrainRoot>();
         _camera = GetComponent<Camera>();
         _origin = FindAnyObjectByType<WorldOriginSystem>();
+        // Added in play, so never saved with the scene.
+        _readoutGui = gameObject.AddComponent<FlyCameraReadout>();
+        _readoutGui.Source = this;
+
+        // The debug overlay (M6b), F4, in every scene this camera flies, unless one is placed.
+        if (FindAnyObjectByType<TerrainDebugOverlay>() == null)
+            gameObject.AddComponent<TerrainDebugOverlay>().Terrain = Terrain;
     }
+
+    FlyCameraReadout _readoutGui;
 
     void Update()
     {
         if (Keyboard.current != null && Keyboard.current.f3Key.wasPressedThisFrame)
             ShowHeightReadout = !ShowHeightReadout;
+        if (_readoutGui != null && _readoutGui.enabled != ShowHeightReadout)
+            _readoutGui.enabled = ShowHeightReadout;
 
         bool lookActive = !RequireRightMouseToLook || _lookEnable.IsPressed();
         Cursor.lockState = lookActive ? CursorLockMode.Locked : CursorLockMode.None;
@@ -167,7 +178,9 @@ public class TopologyFlyCamera : MonoBehaviour
         float autoSpeed = Mathf.Clamp(BaseSpeed + Mathf.Max(0f, elevation) * SpeedPerMetre, MinSpeed, MaxSpeed);
         float speed     = autoSpeed * _wheelMult * (_sprint.IsPressed() ? SprintMultiplier : 1f);
 
-        Vector3 mv = _move.ReadValue<Vector3>();
+        // Not while a text field has the keyboard (the debug overlay's jump), or typing a
+        // coordinate would fly the camera.
+        Vector3 mv = GUIUtility.keyboardControl == 0 ? _move.ReadValue<Vector3>() : Vector3.zero;
         if (mv.sqrMagnitude > 0f)
         {
             Vector3 worldMove = transform.right   * mv.x
@@ -187,9 +200,13 @@ public class TopologyFlyCamera : MonoBehaviour
     // ground's height above it directly below, and the clearance above the ground, or above the
     // sea where it covers the ground. With an ocean, the height above the sea too. All are last
     // Update's, measured before that frame's move.
-    void OnGUI()
+    //
+    // Drawn from FlyCameraReadout's OnGUI, a second component enabled only while the readout is
+    // shown (M6b, step 2). A component with an OnGUI costs an IMGUI pass a frame whether or not it
+    // draws, about 1.2 KB of garbage in a development build, so this one has none.
+    public void DrawReadout()
     {
-        if (!ShowHeightReadout || Event.current.type != EventType.Repaint) return;
+        if (Event.current.type != EventType.Repaint) return;
 
         if (_readoutStyle == null)
             _readoutStyle = new GUIStyle(GUI.skin.box)

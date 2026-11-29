@@ -184,6 +184,51 @@ namespace Sonoma.Tests
             Assert.AreEqual(new Vector3(500f, -20f, -75f), new Vector3(after.x, after.y, after.z));
         }
 
+        // The debug overlay's jump (M6b, step 4) puts the origin on an absolute point in double.
+        // Chunks still sit at (float3)(Anchor - WorldOrigin) to the bit, and the origin is the target
+        // to the bit, where a float shift of the same delta lands half a metre or so away.
+        [Test]
+        public void RebaseToLandsTheOriginExactly()
+        {
+            double3 start  = new double3(0.0, EarthRadius, 0.0);
+            double3 target = new double3(0.6, -0.48, 0.64) * EarthRadius + new double3(0.37, -0.81, 0.29);
+            WorldOriginSystem.WorldOrigin = start;
+            var near = MakeChunk(target + new double3(120.0, -4.0, 75.0));
+            var far  = MakeChunk(start + new double3(30.0, 2.0, -9.0));
+
+            _origin.RebaseTo(target);
+            Assert.IsTrue(WorldOriginSystem.WorldOrigin.Equals(target), $"the origin is {WorldOriginSystem.WorldOrigin}, not {target}");
+            Assert.AreEqual(Expected(near), near.transform.position);
+            Assert.AreEqual(Expected(far),  far.transform.position);
+
+            // What RebaseTo saves the jump from.
+            WorldOriginSystem.WorldOrigin = start;
+            _origin.ShiftOrigin((Vector3)(float3)(target - start));
+            Assert.Greater(math.distance(WorldOriginSystem.WorldOrigin, target), 0.01,
+                "a float shift of the same delta landed on the target too, so the test shows nothing");
+        }
+
+        // A frozen LOD (M6b, step 3) measures from an absolute point, taken back into render space
+        // against the current origin each frame, so the rebases a camera flying away from it makes
+        // do not move it.
+        [Test]
+        public void FrozenViewNamesTheSamePointThroughRebases()
+        {
+            WorldOriginSystem.WorldOrigin = new double3(0.0, EarthRadius, 0.0);
+            double3 frozen = WorldOriginSystem.WorldOrigin + new double3(12.5, 3.0, -7.25);
+            var rng = new System.Random(20261128);
+            for (int i = 0; i < 200; i++)
+            {
+                var d = (float3)RandomVector(rng, i % 10 == 0 ? 2.0e6 : 1500.0);
+                _origin.ShiftOrigin(new Vector3(d.x, d.y, d.z));
+                Vector3 render = TerrainRoot.FrozenRenderPosition(frozen, WorldOriginSystem.WorldOrigin);
+                double3 back   = WorldOriginSystem.WorldOrigin + new double3(render.x, render.y, render.z);
+                double  error  = math.distance(back, frozen);
+                double  reach  = math.length(frozen - WorldOriginSystem.WorldOrigin);
+                Assert.LessOrEqual(error, 1e-3 + reach * 1.2e-7, $"after rebase {i + 1} the frozen point moved {error} m");
+            }
+        }
+
         // A fixed 1000 m threshold rebases every frame at 50 km/s, each rebase a pass over every
         // chunk. Scaled by the camera's clearance it rebases only as often as precision needs:
         // never below RebaseThreshold, RebasePerClearance x clearance above it.

@@ -755,6 +755,24 @@ namespace Sonoma.Core.Quadtree
         // -- Test and debug access -------------------------------------------
 
         public bool TryGetState(NodeId node, out NodeState state) => _nodes.TryGetValue(node, out state);
+
+        // The tree by depth, for the debug overlay (M6b, step 1): how many nodes each depth wants,
+        // holds a chunk for and shows. A walk over every node, so only when the overlay asks, a
+        // few times a second; it allocates nothing. Each array needs a slot for every depth to
+        // MaxDepth; the counts in it are replaced.
+        public void CountByDepth(int[] wanted, int[] resident, int[] visible)
+        {
+            System.Array.Clear(wanted, 0, wanted.Length);
+            System.Array.Clear(resident, 0, resident.Length);
+            System.Array.Clear(visible, 0, visible.Length);
+            foreach (var kv in _nodes)
+            {
+                int d = kv.Key.Depth;
+                wanted[d]++;
+                if (HasChunk(kv.Value)) resident[d]++;
+                if (kv.Value.Shown)     visible[d]++;
+            }
+        }
         public bool IsVisible(NodeId node)  => _nodes.TryGetValue(node, out var s) && s.Shown;
         public bool IsResident(NodeId node) => _nodes.TryGetValue(node, out var s) && s.Chunk != null;
 

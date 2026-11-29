@@ -399,3 +399,147 @@ step 5 finds out.
       the rest is rendering 5,160 chunks.
     - **The decision on a Burst pass.** Not needed for the settled tree. The descent's over-budget
       frames are generation spikes and `Descend` under a moving camera, and those come first.
+
+11. **The generation spikes look like the main thread losing its core, not like work.**
+    - **How rare.** `ScheduleWork` is a median 0.048 ms while anything is in flight, p99 0.24 and
+      p99.9 3.5. It went over 2 ms in 13 frames of 25,846, and `Upload` over 1 ms in 14.
+    - **Without work to account for it.** Two of the 13 came after the tree had settled, 2.1 and
+      2.3 ms with nothing left queued, so at most a few nodes were scheduled. A schedule is ten
+      native allocations, `Mesh.AllocateWritableMeshData` and three job schedules, about 0.05 ms.
+      None of the spike frames allocated more than 25 KB on the main thread.
+    - **What fits.** `ScheduleWork` ends in `JobHandle.ScheduleBatchedJobs`, which wakes the
+      workers, and `Upload` hands a mesh to the render thread. This machine has 4 cores, and Unity
+      runs 3 job workers there besides the main and render threads, so when the workers wake the
+      operating system can take the main thread off its core for a few milliseconds.
+    - **How to tell.** A capture of the busy part of the descent would show whether the spike is
+      the marker's own time with no child samples. A cheaper test is the frame log with one
+      worker fewer (`JobsUtility.JobWorkerCount`), at the cost of a third of the generation
+      throughput.
+    - **Where it stands.** M6a closes without it. What a player sees is a frame now and then a
+      few milliseconds long during a descent, and the fix, if it is the core count, belongs with
+      chunk throughput, which this trades against.
+
+---
+
+## M6b — Debug overlay
+
+A screen of what the terrain is doing, and four tools for looking at it, for the work M6c, `ocean-c`
+and M7 will do in the selector and the scheduler. Its own branch, `m6-debug-overlay`, cut from
+`m6-frame-budget`, because it reads the selector and the scheduler M6a changed.
+
+### Ground rules
+
+- **Off costs nothing.** With the overlay hidden, a frame does no work for it and allocates nothing.
+  That means no `OnGUI` at all, because a component with one costs an IMGUI pass a frame whether or
+  not it draws. Amendments 6 and 7 found the height readout doing exactly that, 1.2–1.5 KB a frame.
+- **Nothing in `Sonoma.Core` depends on it.** The overlay is a tool in `Assets/Scripts/Tools/`. Core
+  gains only read-only stats and the three controls below, each usable from a test.
+- **Selection is unchanged unless frozen.** `SelectionMatchesTheReferenceSelector` still passes, and
+  the frozen path has a test of its own.
+- **Shown, it stays cheap.** Text is rebuilt a few times a second, as the height readout's is.
+  Per-depth counts walk the tree only then.
+
+### Steps
+
+1. **Stats.** `TerrainRoot.GetStats(ref TerrainStats)` fills a struct the caller owns, with no
+   allocation:
+   - wanted, resident, visible, and the resident kinds;
+   - in flight and queued;
+   - `TerrainRoot.Update`'s own time last frame, from a `Stopwatch` timestamp, so it works in a
+     release build where the markers do not;
+   - uploads and their total time since startup, counted in `CollectResults`; the overlay turns the
+     difference over its window into a rate and a time per chunk;
+   - rebases, from `WorldOriginSystem.RebaseCount`.
+
+   `LodSelector.CountByDepth(int[] wanted, int[] resident, int[] visible)` walks the nodes when
+   asked. A test holds it to `WantedNodes`, `IsResident` and `IsVisible`.
+2. **The overlay.** `TerrainDebugOverlay`: F4 shows and hides it. It holds the key in its `Update`
+   and draws from a second component, enabled only while it is shown, so a hidden overlay has no
+   `OnGUI`.
+   - **What it shows.** The counts, a table by depth (wanted, resident, visible), the terrain's time
+     against 2 ms, uploads per second and milliseconds per upload, rebases, and the camera's
+     altitude.
+   - **The height readout.** It gets the same split, which takes the last per-frame allocation out
+     of the stress scenes.
+3. **LOD freeze.** `TerrainRoot.FreezeLod`. While it is on, selection and the morph both measure
+   from the absolute position the camera had when it froze, each frame taken back into render space
+   against the current origin, so a rebase does not move it. That lets the camera fly out and look
+   at the frozen tree. Freezing the selection alone would crack every boundary, since the morph
+   would measure from somewhere else.
+   - **The test.** With the freeze on, the camera moving and the origin rebasing, the selector's
+     wanted set stays as it was, and the pushed view position names the frozen point.
+4. **Jump to a coordinate.** On a sphere, latitude, longitude and height above the ground; inside a
+   cylinder, angle, distance along the axis and height; on a plane, x, z and height. The jump
+   rebases the origin onto the target in double, rather than moving the camera megametres in float
+   and letting the next rebase round it. It also faces the camera along the local horizon. The
+   conversions are pure (`SurfaceCoordinates`), with round-trip tests on every topology.
+5. **Force regenerate.** `TerrainRoot.Rebuild(bool macro)` tears the terrain down as `OnDestroy`
+   does and builds it again from the current settings, so a value changed in the inspector during
+   play takes effect.
+   - **What it keeps.** With `macro` false it keeps the macro maps, the 2.2 s of Earth's startup; a
+     change to the macro or continent settings needs `macro` true.
+   - **The test.** Two rebuilds in a row leave no native allocation, pooled chunk or job behind,
+     and the rebuilt tree converges to the same nodes as the first.
+6. **A depth tint (optional).** `_SonomaDebugView`, a global float that the terrain's ForwardLit
+   pass reads in a uniform branch: 0 draws as now, 1 tints by depth, 2 by morph factor. It is not a
+   keyword, so no variants are added and the other passes are untouched.
+
+### Definition of done
+
+- Steps 1–5 in, every test green in the Editor, and step 6 in or left out on the record.
+- With the overlay hidden, `FramesDoNotAllocateOnceThePoolIsWarm` holds, and a development build's
+  frame log shows no main-thread allocation in a settled frame, or a capture attributes what is
+  left to something outside the terrain and its tools.
+- The overlay checked by eye in `EarthStress` and one cylinder scene, frozen and jumping.
+
+## Amendments from implementing M6b
+
+1. **The branch.** `m6-debug-overlay` is cut from `m6-frame-budget` at a50666b, with this plan
+   uncommitted on it.
+
+2. **Steps 1–5 are in; step 6, the depth tint, is left out for now.** The overlay's table by depth
+   already says what the tint would show by colour, and the tint means a shader change.
+   - **Stats.** `TerrainStats`, filled by `TerrainRoot.GetStats`. `GenerationScheduler` counts
+     uploads and their main-thread time by `Stopwatch` timestamps (`UploadCount`,
+     `UploadMilliseconds`), and `TerrainRoot` times its own frame the same way, so both read in a
+     release build. `LodSelector.CountByDepth` fills the table; `CountByDepthMatchesTheNodes` holds
+     it to `WantedNodes`, `IsResident` and `IsVisible` part way through a fill, and to no allocation.
+   - **The overlay.** `TerrainDebugOverlay` reads F4 and F5 in its `Update` and rebuilds its text
+     four times a second; `TerrainDebugOverlayGui`, enabled only while shown, draws it in the top
+     right with the controls. `TopologyFlyCamera` adds an overlay at `Start` when the scene has none,
+     so every scene it flies has one and no scene file changed.
+   - **The readout.** `FlyCameraReadout` draws the height readout, enabled only while F3 has it shown;
+     the fly camera's `OnGUI` became `DrawReadout`. The fly camera ignores WASD while a text field has
+     the keyboard, and the overlay hands the keyboard back on a jump or when hidden.
+   - **The freeze.** `TerrainRoot.FreezeLod` holds the absolute point; `RunFrame` measures from
+     `FrozenRenderPosition(frozen, origin)` while it is on, for the selector and the morph alike.
+   - **The jump.** `SurfaceCoordinates` converts both ways and gives the surface's up;
+     `WorldOriginSystem.RebaseTo` puts the origin on the target in double; `ShiftOrigin` is now that
+     rebase by its float delta, the same bits as before. A jump lands the given height above the
+     ground, or above the sea where it covers the ground, and clamps to a cylinder's rims and a plane
+     grid's edges. "Here" fills the fields from the camera.
+   - **The rebuild.** `Start` and `OnDestroy` became `Build`, `Teardown` and `Shutdown`, and
+     `Update` calls `RunFrame`. `Rebuild(macro)` tears down and builds again, keeping the macro maps
+     unless asked; the frame log carries on across it.
+   - **For the tests.** `RunFrame`, `Shutdown`, `WantedNodes` and `WorldOriginSystem.MakeActive` are
+     public, so a test can build and drive a real terrain in edit mode, where `Start`, `Update` and
+     `OnDestroy` do not run.
+
+3. **The tests: nine new, 309 in all, green in the Editor.**
+   - `SurfaceCoordinatesTests`, four, pure: the round trip on each topology, the sphere's convention,
+     and that each coordinate names a point on the base surface whose up is `SurfaceFrame`'s normal.
+   - `WorldOriginTests.RebaseToLandsTheOriginExactly`, with a float shift of the same delta landing
+     elsewhere as its mutation, and `FrozenViewNamesTheSamePointThroughRebases`, over 200 rebases.
+   - `TerrainRootTests`, Editor-only, on SampleScene's settings: a rebuild keeping the maps and one
+     not both converge on the first build's tree and leave no chunk behind, and a freeze holds the
+     tree, and the pushed view position, through a camera move and rebases, while thawing lets it
+     follow.
+   - `LodSelectorTests.CountByDepthMatchesTheNodes`.
+
+4. **A smoke run in play mode.** A temporary Editor script drove `EarthStress`: it showed the
+   overlay, jumped to latitude 10, longitude 20 at 500 m, froze, moved the camera 3 km up, thawed,
+   rebuilt the chunks and hid the overlay, with no exception. The jump landed on the coordinates to
+   five decimals, 500 m over the sea. The frozen tree held 4,690 nodes while the camera climbed, the
+   rebuild kept the macro maps and refilled, and the hidden overlay's drawing component was disabled.
+   Not yet done: the check by eye, and a development build's frame log for the settled frame's
+   allocations.
