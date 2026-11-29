@@ -467,3 +467,64 @@ Valleys darker than ridges, through a per-vertex cavity term. Its own branch and
   - Every terrain, ocean and skybox pass compiles with no warning, with the keyword on and off.
   - The Editor's suite passed 346 and failed the four from assets edited in memory. The look in play is not
     yet judged.
+- **In play (2026-11-29).** The user found the night side lit. The cause was that `_SONOMA_SKY` was off,
+  unsaved, in the Editor's copies of `TerrainBiomes.mat` and `Ocean.mat`, so the plain path's uniform
+  Trilight ambient lit both hemispheres. With it back on the night side is dark.
+
+### 5. Building Step 6 (2026-11-29)
+
+- **Unity's convention, measured.** `SphericalHarmonicsL2` holds its coefficients already convolved for a
+  diffuse surface, in the order 1, y, z, x, then L2:
+  - `AddAmbientLight(C)` stores `[0] = C`, and `Evaluate` gives C in every direction;
+  - a light from straight up evaluates to 2.0 up and 0.1176 down, the cosine-convolved ratio of 17, not
+    radiance's 3.
+
+  So `Evaluate(n)`, and the shader's `SampleSH(n)`, is `c0 + c1 n.y + c2 n.z + c3 n.x` plus the L2 terms.
+  The shader's ambient, `lerp(ground, sky, (1 + n·up) / 2) + night`, is linear in n, so L0 and L1 hold it
+  exactly: `L0 = (sky + ground) / 2 + night` and `L1 = (sky − ground) / 2` along the up
+  (`AtmosphereTables.ProbeCoefficients`). The L2 terms are 0.
+- **Only Skybox mode draws a probe a script sets.** Measured on a quad a camera drew:
+  - in Skybox mode `SampleSH` drew the script's probe to the fourth decimal;
+  - in Trilight and Flat mode Unity rebuilt the probe from the scene's colours and drew those.
+
+  So the five stress scenes and `ContinentSandbox` run Skybox mode. `SampleScene` keeps Trilight, and
+  `TerrainRoot` sets the probe only in Skybox mode, so a scene opts in by its mode.
+  `AtmosphereSkyTests.AScriptSetProbeIsDrawnOnlyInSkyboxMode` holds Unity to this behaviour.
+- **What a frame does.** `TerrainRoot.PushAmbientProbe`, in `RunFrame`, takes the real camera, not a frozen
+  LOD's, and `RenderSettings.sun`. It reads the tables at the camera through `AtmosphereTables.AmbientAt`,
+  which is `SonomaAmbient`'s arithmetic. It multiplies by the light's colour, as `ml.color` has it: linear,
+  times the intensity, and times the colour temperature where the pipeline uses one. Then it sets
+  `RenderSettings.ambientProbe`. A settled frame allocates nothing.
+- **The CPU reads the tables the GPU reads.** Every bake copies the half-precision texels into
+  `AtmosphereLuts.TransmittanceTable` and `AmbientTable`, filled in place.
+- **The ambient bake took more steps.** The probe's test against the model found the sky's ambient on the
+  ring 12% over the exact model, with the sun 6° up. The error was the bake's, not the probe's: the steps
+  along each ray, not the directions. With the sun low, the long rays near the horizon dominate, and 12
+  steps along a ring's chords overcount, as these figures for a surface facing up 400 m above the floor
+  show:
+
+  | | 12 steps | 24 | 48 |
+  |---|---|---|---|
+  | the ring | 0.100 | 0.088 | 0.085 |
+  | Earth | 0.070 | 0.066 | 0.065 |
+
+  `AmbientSteps` went from 12 to 32. The bake went from 17 to 44 ms on Earth, 41 on the ring and 36 on a
+  plane: over the 30 ms target, though it runs only at a build and when the settings change. Step 5's
+  terrain and sea read the same table, so their ambient at a low sun changed with it.
+- **The tables away from the ring's middle.** They assume the sky depends on the altitude and the sun's
+  angle alone. Inside a cylinder that holds only half way along, where the tables are baked: 125 km
+  towards a rim, the probe facing up was 12% over the exact model with the sun 6° up (A3).
+- **Tests.**
+  - `AtmosphereTableTests.ProbeCoefficientsAreTheShadersAmbient`, pure: the coefficients are the shader's
+    ambient for every normal and up.
+  - `AtmosphereLutTests.TheProbeIsTheShadersAmbient`: the probe through Unity's `Evaluate` is the shader's
+    ambient to 1e-5, on a sphere and a ring, by day, at sunset and at night. Facing up it is within 8% of
+    the model integrated to convergence.
+  - `TerrainRootTests.AFrameSetsTheSceneAmbientAtTheCamera`: a frame sets the probe at the camera,
+    coefficient for coefficient, turned to the camera's up, and 20 settled frames allocate nothing.
+  - The render check's ambient case now goes through `AmbientAt` and `ProbeCoefficients`, so the shader's
+    ambient and the scene's probe are held to one formula.
+  - `EverySceneDrawsTheAtmosphereSkybox` holds the stress scenes to Skybox mode and `SampleScene` to
+    Trilight.
+  - The Editor's suite passed 353. It failed two, from assets the Editor still holds edited in memory:
+    Earth's `HazeColor` and Grassland's colour.

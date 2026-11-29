@@ -87,11 +87,66 @@ namespace Sonoma.Tests
                 Assert.AreEqual(sunExact.z, sunRead.z, 0.005 + 0.02 * sunExact.z, $"the sun's blue at {alt} m, {deg} degrees");
 
                 AtmosphereTables.Frame(Earth, model.Air.Height, alt, mu, out double3 p, out double3 toSun);
-                double3 skyExact = model.SkyAmbient(p, toSun, 8, 12, 24);
+                double3 skyExact = model.SkyAmbient(p, toSun, 12, 16, 48);
                 double3 skyRead  = AtmosphereTables.Sample(aTable, AtmosphereTables.AmbientWidth, AtmosphereTables.AmbientHeight,
                     AtmosphereTables.Coordinates(alt, mu, model.Air.Height, AtmosphereTables.AmbientWidth, AtmosphereTables.AmbientHeight));
                 Assert.AreEqual(skyExact.z, skyRead.z, 0.002 + 0.08 * skyExact.z, $"the sky's blue ambient at {alt} m, {deg} degrees");
                 Assert.AreEqual(skyExact.x, skyRead.x, 0.002 + 0.08 * skyExact.x, $"the sky's red ambient at {alt} m, {deg} degrees");
+            }
+        }
+
+        // The scene's ambient probe (A7), read back through Unity's own SphericalHarmonicsL2.Evaluate,
+        // which is what SampleSH draws in a Skybox-mode scene (AtmosphereSkyTests.AScriptSetProbeIsDrawn):
+        // for a surface of any normal it is the terrain shader's ambient there, lerp(ground, sky,
+        // (1 + n.up) / 2) + night, from the same tables, in the light's colour, on a sphere and a ring.
+        [TestCase(0)]
+        [TestCase(1)]
+        public void TheProbeIsTheShadersAmbient(int world)
+        {
+            SurfaceDef surface = world == 0 ? Earth : Ring;
+            var model = AtmosphereModel.Create(surface, AtmosphereScattering.EarthLike);
+            _luts = new AtmosphereLuts();
+            _luts.Bake(model);
+
+            // On the ring, half way along: the tables assume the sky depends on the altitude and the sun's
+            // angle alone, which inside a cylinder holds only where the table was baked. 125 km towards
+            // a rim the probe facing up is 12% over the exact model with the sun 6 degrees up (A3).
+            double3 p = world == 0 ? math.normalize(new double3(0.3, 0.8, -0.5)) * (Earth.Radius + 400.0)
+                                   : new double3(math.cos(2.0), math.sin(2.0), 0.0) * (Ring.Radius - 400.0) + new double3(0, 0, 0.5 * Ring.Length);
+            var light = new Color(1.2f, 1.0f, 0.7f);
+            var normals = new Vector3[64];
+            var rng = new Unity.Mathematics.Random(7);
+            for (int i = 0; i < normals.Length; i++) normals[i] = (Vector3)(float3)math.normalize(rng.NextFloat3Direction());
+
+            foreach (double sunDegrees in new[] { 50.0, 6.0, -15.0 })
+            {
+                model.Altitude(p, out double3 up);
+                double3 helper = math.abs(up.z) < 0.9 ? new double3(0, 0, 1) : new double3(1, 0, 0);
+                double3 east   = math.normalize(math.cross(helper, up));
+                double  e      = math.radians(sunDegrees);
+                double3 toSun  = up * math.sin(e) + east * math.cos(e);
+
+                var sh = _luts.AmbientProbe(model, p, toSun, light);
+                var got = new Color[normals.Length];
+                sh.Evaluate(normals, got);
+
+                AtmosphereTables.AmbientAt(model, _luts.SunTable(model.Air.Height), _luts.AmbientTable, p, toSun,
+                                           out double3 sky, out double3 ground, out _);
+                for (int i = 0; i < normals.Length; i++)
+                {
+                    double  skyView = 0.5 + 0.5 * math.dot((double3)(float3)normals[i], up);
+                    double3 want    = (math.lerp(ground, sky, skyView) + model.Air.NightAmbient) * new double3(light.r, light.g, light.b);
+                    var     g       = new double3(got[i].r, got[i].g, got[i].b);
+                    Assert.IsTrue(math.all(math.abs(g - want) <= 1e-6 + 1e-5 * want),
+                        $"world {world}, sun {sunDegrees} degrees, normal {normals[i]}: {g} against {want}");
+                }
+                // Against the model integrated exactly, through the shader's split: within the ambient
+                // table's 8%, facing up.
+                double3 exact = model.SkyAmbient(p, toSun, 12, 16, 48) + model.Air.NightAmbient;
+                var upward = new Color[1];
+                sh.Evaluate(new[] { (Vector3)(float3)up }, upward);
+                Assert.AreEqual(exact.z * light.b, upward[0].b, 0.002 + 0.08 * exact.z * light.b,
+                    $"world {world}, sun {sunDegrees} degrees: the probe facing up against the model's sky ambient");
             }
         }
 

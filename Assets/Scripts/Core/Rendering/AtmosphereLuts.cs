@@ -4,6 +4,7 @@ using Unity.Collections;
 using Unity.Jobs;
 using Unity.Mathematics;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace Sonoma.Core.Rendering
 {
@@ -15,9 +16,10 @@ namespace Sonoma.Core.Rendering
     // milliseconds, which is what lets TerrainRoot bake again whenever the settings change, during play
     // and in edit mode. The arrays live only for the bake; the textures are kept and refilled.
     //
-    // Textures, not a persistent NativeArray, because nothing else reads them on the CPU, and because
-    // an edit-mode owner that the domain reload forgets must not leak native memory: a texture with
-    // HideAndDontSave is only a texture.
+    // Textures, not a persistent NativeArray, because an edit-mode owner that the domain reload forgets
+    // must not leak native memory: a texture with HideAndDontSave is only a texture. The CPU reads the
+    // tables from managed copies, SunTable and AmbientTable, the texels the textures hold to their
+    // half precision, so the scene's ambient probe (A7) reads the numbers the shader reads.
     public sealed class AtmosphereLuts : IDisposable
     {
         public const string TransmittanceGlobal = "_SonomaTransmittanceLut";
@@ -37,6 +39,14 @@ namespace Sonoma.Core.Rendering
         public Texture2D Transmittance { get; private set; }
         public Texture2D Ambient       { get; private set; }
 
+        // The last bake's tables on the CPU, as the textures hold them. Filled in place by every bake,
+        // so a reader made once stays current and nothing allocates after the first.
+        public ArrayTable TransmittanceTable { get; }
+        public ArrayTable AmbientTable       { get; }
+
+        // The sun's light read from the last bake, as SonomaSunTable reads it.
+        public TableSun<ArrayTable> SunTable(double top) => new TableSun<ArrayTable> { Table = TransmittanceTable, Top = top };
+
         // The last bake's time on the main thread, from scheduling to the textures' upload.
         public double LastBakeMs { get; private set; }
 
@@ -44,6 +54,22 @@ namespace Sonoma.Core.Rendering
         {
             Transmittance = Make("Sonoma Atmosphere Transmittance", AtmosphereTables.TransmittanceWidth, AtmosphereTables.TransmittanceHeight);
             Ambient       = Make("Sonoma Atmosphere Ambient",       AtmosphereTables.AmbientWidth,       AtmosphereTables.AmbientHeight);
+            TransmittanceTable = new ArrayTable
+            {
+                Data  = new double3[AtmosphereTables.TransmittanceWidth * AtmosphereTables.TransmittanceHeight],
+                Width = AtmosphereTables.TransmittanceWidth,
+            };
+            AmbientTable = new ArrayTable
+            {
+                Data  = new double3[AtmosphereTables.AmbientWidth * AtmosphereTables.AmbientHeight],
+                Width = AtmosphereTables.AmbientWidth,
+            };
+        }
+
+        static void Copy(NativeArray<half4> from, double3[] to)
+        {
+            for (int i = 0; i < to.Length; i++)
+                to[i] = new double3(from[i].x, from[i].y, from[i].z);
         }
 
         static Texture2D Make(string name, int width, int height) =>
@@ -73,6 +99,8 @@ namespace Sonoma.Core.Rendering
                 Transmittance.Apply(updateMipmaps: false, makeNoLongerReadable: false);
                 Ambient.SetPixelData(ambient, 0);
                 Ambient.Apply(updateMipmaps: false, makeNoLongerReadable: false);
+                Copy(transmittance, TransmittanceTable.Data);
+                Copy(ambient, AmbientTable.Data);
             }
             finally
             {
@@ -131,6 +159,38 @@ namespace Sonoma.Core.Rendering
         }
 
         static Vector4 Rgb(double3 c) => new Vector4((float)c.x, (float)c.y, (float)c.z, 0f);
+
+        // The scene's ambient probe at the absolute point p (A7): the ambient the terrain's shader gives a
+        // surface there, for a surface of any normal, from the last bake's tables, times the main light's
+        // colour as the shader multiplies by it. AtmosphereTables.ProbeCoefficients has the convention.
+        // A struct; nothing allocates.
+        public SphericalHarmonicsL2 AmbientProbe(in AtmosphereModel model, double3 p, double3 toSun, Color light)
+        {
+            AtmosphereTables.AmbientAt(model, SunTable(model.Air.Height), AmbientTable, p, toSun,
+                                       out double3 sky, out double3 ground, out double3 up);
+            AtmosphereTables.ProbeCoefficients(sky, ground, model.Air.NightAmbient, out double3 l0, out double3 l1);
+            var sh = new SphericalHarmonicsL2();
+            for (int c = 0; c < 3; c++)
+            {
+                double k = light[c];
+                sh[c, 0] = (float)(l0[c] * k);
+                sh[c, 1] = (float)(l1[c] * up.y * k);
+                sh[c, 2] = (float)(l1[c] * up.z * k);
+                sh[c, 3] = (float)(l1[c] * up.x * k);
+            }
+            return sh;
+        }
+
+        // The main light's colour as the shader's ml.color has it: linear and times its intensity in a
+        // linear project, with its colour temperature where the pipeline uses one.
+        public static Color LightColour(Light light, bool linear)
+        {
+            Color c = (linear ? light.color.linear : light.color) * light.intensity;
+            if (GraphicsSettings.lightsUseColorTemperature && light.useColorTemperature)
+                c *= Mathf.CorrelatedColorTemperatureToRGB(light.colorTemperature);
+            c.a = 1f;
+            return c;
+        }
 
         public void Dispose()
         {

@@ -74,6 +74,24 @@ namespace Sonoma.Tests
             }
         }
 
+        // The probe's L0 and L1 (A7) are the shader's ambient, lerp(ground, sky, (1 + n.up) / 2) + night,
+        // for every normal and up, since that is linear in n: Unity's convolved convention evaluates them
+        // as L0 + L1 (n . up).
+        [Test]
+        public void ProbeCoefficientsAreTheShadersAmbient()
+        {
+            var rng = new Unity.Mathematics.Random(11);
+            for (int i = 0; i < 200; i++)
+            {
+                double3 sky = rng.NextDouble3(), ground = rng.NextDouble3(), night = 0.02 * rng.NextDouble3();
+                double3 up = math.normalize(rng.NextDouble3Direction()), n = math.normalize(rng.NextDouble3Direction());
+                AtmosphereTables.ProbeCoefficients(sky, ground, night, out double3 l0, out double3 l1);
+                double3 want = math.lerp(ground, sky, 0.5 + 0.5 * math.dot(n, up)) + night;
+                double3 got  = l0 + l1 * math.dot(n, up);
+                Assert.IsTrue(math.all(math.abs(got - want) < 1e-12), $"{got} against {want}");
+            }
+        }
+
         // The sun read from a table baked by the texel function agrees with the model between texels,
         // away from the horizon, where the sphere's ground cuts it off within a texel.
         [Test]

@@ -24,7 +24,7 @@ RenderSettings:
   m_AmbientEquatorColor: {r: 0.519, g: 0.581, b: 0.642, a: 1}
   m_AmbientGroundColor: {r: 0.35, g: 0.2, b: 0.05, a: 1}
   m_AmbientIntensity: 1
-  m_AmbientMode: 1
+  m_AmbientMode: 0
   m_SubtractiveShadowColor: {r: 0.42, g: 0.478, b: 0.627, a: 1}
   m_SkyboxMaterial: {fileID: 2100000, guid: dd22cdd0972142f5875dbf8444070dea, type: 2}
   m_HaloStrength: 0.5

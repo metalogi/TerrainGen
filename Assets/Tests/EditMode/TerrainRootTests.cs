@@ -88,6 +88,67 @@ namespace Sonoma.Tests
         List<NodeId> Wanted() =>
             _root.WantedNodes().OrderBy(n => n.Quad).ThenBy(n => n.Depth).ThenBy(n => n.X).ThenBy(n => n.Y).ToList();
 
+        // The scene's ambient probe (Docs/Atmosphere_Plan.md, A7): in a scene whose ambient mode is
+        // Skybox a frame sets it at the camera from the atmosphere's tables, the ambient the terrain's
+        // shader gives a surface there for every normal, turned to the surface's up, in the main light's
+        // colour. AtmosphereLutTests holds the probe's arithmetic to the tables; this holds the frame to
+        // the probe, coefficient for coefficient.
+        [Test]
+        public void AFrameSetsTheSceneAmbientAtTheCamera()
+        {
+            var sunObject = new GameObject("TerrainRootTestSun", typeof(Light));
+            var sun = sunObject.GetComponent<Light>();
+            sun.type      = LightType.Directional;
+            sun.color     = new Color(1f, 0.9f, 0.8f);
+            sun.intensity = 1.5f;
+            sun.useColorTemperature = false;
+            sunObject.transform.rotation = Quaternion.LookRotation(-new Vector3(0.6f, 0.5f, 0.2f).normalized);
+            // A camera off every axis, so the probe's up is no basis vector.
+            _cameraObject.transform.position = new Vector3(120f, 300f, -170f);
+
+            var modeBefore  = RenderSettings.ambientMode;
+            var probeBefore = RenderSettings.ambientProbe;
+            var luts        = new AtmosphereLuts();
+            try
+            {
+                RenderSettings.sun         = sun;
+                RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Skybox;
+                _root.Rebuild(true);
+                _root.RunFrame();
+                var got = RenderSettings.ambientProbe;
+
+                bool linear = QualitySettings.activeColorSpace == ColorSpace.Linear;
+                var model = AtmosphereModel.Create(SurfaceDef.CubeSphere(_root.Radius), _root.Settings.Atmosphere.ToScattering(linear));
+                luts.Bake(model);
+                Vector3 c = _cameraObject.transform.position, f = sunObject.transform.forward;
+                var want = luts.AmbientProbe(model, new double3(c.x, c.y, c.z), -math.normalize(new double3(f.x, f.y, f.z)),
+                                             AtmosphereLuts.LightColour(sun, linear));
+                for (int ch = 0; ch < 3; ch++)
+                for (int k = 0; k < 9; k++)
+                    Assert.AreEqual(want[ch, k], got[ch, k], 1e-6f, $"coefficient [{ch}, {k}]");
+
+                // Turned to the camera's up: L1 lies along it, so the probe is brightest towards the sky
+                // or the ground, and no world axis.
+                var l1 = new Vector3(got[2, 3], got[2, 1], got[2, 2]);
+                Assert.Greater(Mathf.Abs(Vector3.Dot(l1.normalized, c.normalized)), 0.9999f, "L1 is not along the camera's up");
+                Assert.Greater(got[2, 0], 0f, "the ambient is black");
+
+                // A settled frame, the probe included, allocates nothing.
+                Settle();
+                System.Action frames = () => { for (int i = 0; i < 20; i++) _root.RunFrame(); };
+                int allocations = GcAllocations.Count(frames);
+                Assert.AreEqual(0, allocations, $"20 settled frames setting the ambient probe made {allocations} allocations");
+            }
+            finally
+            {
+                luts.Dispose();
+                RenderSettings.ambientMode  = modeBefore;
+                RenderSettings.ambientProbe = probeBefore;
+                RenderSettings.sun          = null;
+                Object.DestroyImmediate(sunObject);
+            }
+        }
+
         // A rebuild, keeping the macro maps or not, converges on the tree the first build did, and
         // tearing it down leaves no chunk behind.
         [Test]

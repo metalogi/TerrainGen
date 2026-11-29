@@ -536,6 +536,28 @@ namespace Sonoma.Core.Quadtree
 
         static bool Linear => QualitySettings.activeColorSpace == ColorSpace.Linear;
 
+        // The scene's ambient for everything that is not terrain (Docs/Atmosphere_Plan.md, A7): an L2
+        // probe built every frame at the camera from the atmosphere's tables, the ambient the terrain's
+        // shader gives a surface there, turned to the surface's up, since world Y is up only at a pole.
+        // The collider test ball, and M7's vegetation, take it through SampleSH.
+        //
+        // Only in a scene whose ambient mode is Skybox, the one mode in which Unity draws a probe a
+        // script sets: in Trilight and Flat it rebuilds the probe from the scene's colours. So a scene
+        // opts in by its ambient mode, and SampleScene, Trilight, keeps its ambient. The camera is the
+        // real one, not a frozen LOD's. Nothing allocates.
+        void PushAmbientProbe()
+        {
+            if (!_hasAir || RenderSettings.ambientMode != UnityEngine.Rendering.AmbientMode.Skybox) return;
+            Light sun = RenderSettings.sun;
+            Camera cam = WorldOriginSystem.ActiveCamera;
+            if (sun == null || cam == null) return;
+
+            Vector3 c = cam.transform.position, f = sun.transform.forward;
+            double3 p = WorldOriginSystem.WorldOrigin + new double3(c.x, c.y, c.z);
+            double3 toSun = -math.normalize(new double3(f.x, f.y, f.z));
+            RenderSettings.ambientProbe = _luts.AmbientProbe(_air, p, toSun, AtmosphereLuts.LightColour(sun, Linear));
+        }
+
         static void PushSky(TerrainSettings settings, in SurfaceDef surface, in AtmosphereParams atmosphere)
         {
             bool  linear  = QualitySettings.activeColorSpace == ColorSpace.Linear;
@@ -731,7 +753,11 @@ namespace Sonoma.Core.Quadtree
                               WorldOriginSystem.WorldOrigin + new double3(camera.x, camera.y, camera.z),
                               WorldOriginSystem.ActiveViewClearance);
 
-            using (s_PushGlobals.Auto()) PushShaderGlobals(view);
+            using (s_PushGlobals.Auto())
+            {
+                PushShaderGlobals(view);
+                PushAmbientProbe();
+            }
             using (s_Select.Auto())      _selector.Run(WorldOriginSystem.WorldOrigin + new double3(view.x, view.y, view.z));
             using (s_Generate.Auto())    _scheduler.Update();
 
