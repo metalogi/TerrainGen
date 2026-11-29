@@ -541,5 +541,7 @@ and M7 will do in the selector and the scheduler. Its own branch, `m6-debug-over
    rebuilt the chunks and hid the overlay, with no exception. The jump landed on the coordinates to
    five decimals, 500 m over the sea. The frozen tree held 4,690 nodes while the camera climbed, the
    rebuild kept the macro maps and refilled, and the hidden overlay's drawing component was disabled.
-   Not yet done: the check by eye, and a development build's frame log for the settled frame's
-   allocations.
+
+5. **Checked by eye in `EarthStress`** by the user, 2026-11-28: it looks right. The overlay starts
+   hidden, and F4 needs the Game view to have focus in the Editor. Not yet done: a cylinder scene,
+   and a development build's frame log for the settled frame's allocations.
