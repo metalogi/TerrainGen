@@ -12,7 +12,19 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: da97352eaf4c4c48a0e562e4605623fa, type: 3}
   m_Name: RingworldAtmosphere
   m_EditorClassIdentifier: Sonoma.Core::Sonoma.Systems.Configuration.AtmosphereSettings
-  Thickness: 15000
-  FadeDistance: 45000
-  HazeColor: {r: 0.5, g: 0.6, b: 0.75, a: 1}
-  SkyGradientHeight: 0.35
+  Height: 80000
+  RayleighScatter: {x: 5.8, y: 13.5, z: 33.1}
+  RayleighScaleHeight: 8000
+  MieScatter: 6
+  MieAbsorption: 0.1
+  MieScaleHeight: 1200
+  MieAnisotropy: 0.76
+  SkyIntensity: 1
+  MultiScatter: 0.5
+  GroundAlbedo: {r: 0.484, g: 0.484, b: 0.484, a: 1}
+  NightSky: {r: 0.0194, g: 0.0258, b: 0.0509, a: 1}
+  NightAmbient: {r: 0.0999, g: 0.112, b: 0.1426, a: 1}
+  RimStrength: 0
+  SunAngularRadius: 0.5
+  SunDiscIntensity: 20
+  SunGlowStrength: 0.5

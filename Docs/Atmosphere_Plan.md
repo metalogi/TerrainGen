@@ -528,3 +528,47 @@ Valleys darker than ridges, through a per-vertex cavity term. Its own branch and
     Trilight.
   - The Editor's suite passed 353. It failed two, from assets the Editor still holds edited in memory:
     Earth's `HazeColor` and Grassland's colour.
+
+### 6. Building Step 7 (2026-11-29)
+
+- **The user's hand-edits went first, at their word:** the materials, Grassland's colour, the default volume
+  profile's temperature, Earth's atmosphere and terrain settings, the waves and the sandbox's continents,
+  back to what git holds. The build profile, `PC_Renderer` and `ProjectSettings`, configuration rather than
+  tuning, were left as they were.
+- **One home.** `AtmosphereSettings` holds only the model's fields. `Thickness`, `FadeDistance`,
+  `HazeColor` and `SkyGradientHeight` are gone, and so is `AtmosphereParams`, with its fade and its tests,
+  since `AtmosphereModel.Create` validates the model. `TerrainSettings` loses `SkyAmbient`,
+  `GroundAmbient`, `HazeVisibility` and `HazeScaleHeight`, and `TerrainRoot` pushes only `_SonomaSurface`
+  beside the model's globals. The assets were rewritten without the old keys.
+- **The worlds.**
+
+  | world | top of the air | Rayleigh, per million metres; scale height | Mie; scale height |
+  |---|---|---|---|
+  | Earth, the small planet | 80 km | 5.8, 13.5, 33.1; 8 km | 20; 1.2 km |
+  | the ring, the narrow ring | 80 km | the same | 6; 1.2 km |
+  | the terrarium | 10 km, its radius: the drum is full | the same | 20; 2 km |
+  | `SampleScene` | 500 m | ×160: 928, 2,160, 5,296; 50 m | 3,200; 7.5 m |
+
+  - **Mie from the old visibility.** The old haze set Mie on each world: extinction 3.912 / visibility,
+    less Rayleigh's green. Earth's 120 km gives `EarthLike`'s 20, and the rings' 200 km gives 6.
+  - **The terrarium's haze was lightened.** Its old 30 km gives about 100, and at that the noon zenith was
+    grey, (0.20, 0.22, 0.26). At 20 over 2 km it is blue, with blue 2.3 times red, the horizon is pale, and
+    5 km along the floor still keeps about 80%.
+  - **`SampleScene`, a 300 m sphere, shrinks Earth's air by 160.** Shrunk by 20, the vertical depths were
+    Earth's but the horizon was darker than the zenith. A horizontal path is about √(2 R H) long, nearly
+    the vertical one on so small a world, so nothing whitens it. At 160 the horizon is paler and brighter
+    than the zenith, with red over blue 0.30 against 0.28, and a 5° sun reddens to (0.85, 0.77, 0.59).
+  - **The rest are `EarthLike`.** The light, night and sun fields are its values on every world.
+- **Bloom.** `StressSceneProfile.asset` is `SampleSceneProfile` with its bloom at a threshold of 2,
+  intensity 0.6 and scatter 0.7, so the disc and the glints bloom and the brightest sky does not. The five
+  stress scenes and `ContinentSandbox` run it; `SampleScene` keeps its own.
+- **Tests.**
+  - `EveryWorldHasItsAtmosphere` builds each scene's surface from its file. It holds each world's air to
+    the model's acceptance, to no old keys, and to a noon sky blue overhead and paler at the horizon. It
+    also holds the planets' and rings' air at 80 km, and the terrarium's to its radius.
+  - `TheStressScenesBloomTheSun` holds the profile and the scenes, reading both as text, since the test
+    assembly references no render pipeline.
+  - `MacroMapsTests` asks for the stress scenes' air rather than their haze.
+  - The Editor's suite passed 350 with no failures, the first green run of the pass, now that the
+    hand-edits are gone.
+- **Tuning by eye is next,** world by world, with the user.
