@@ -689,3 +689,37 @@ the main thread, and an unbaked collider is over a quarter of the frame budget f
    - the bakes' cost in a development build's frame log;
    - a look by eye;
    - an agent walking on the NavMesh through a rebase.
+
+6. **From the review of PR #31: physics now follows a rebase at once, and the unmorphed collider's
+   gap is measured and accepted.**
+   - **The rebase.** Auto Sync Transforms is off in this project (`DynamicsManager.asset`), so after a
+     rebase in `LateUpdate` PhysX held every collider where it was until the next fixed step, and
+     above 50 fps many frames have none. A raycast or `CharacterController.Move` in the next `Update`
+     found the ground a whole shift away, while `TerrainNavMesh` had already moved. The PR's raycast
+     tests had hidden it by calling `Physics.SyncTransforms()` themselves. `WorldOriginSystem.MoveOrigin`
+     now calls it after moving the chunks and tracked transforms, and
+     `CollidersAndTheNavMeshCoverTheGroundUnderTheCamera` casts a ray straight after a rebase: within
+     2 cm of the moved ground with the sync, 1.16 m off without it. The test registers the terrain's
+     chunks with `TerrainChunk.AllChunks` by hand for the rebase, as `WorldOriginTests` does, since
+     `Awake` does not run in edit mode; unregistered, the rebase moved none of them.
+   - **The morph.** The collider is the fine grid and does not morph, while the drawn chunk at k is
+     the fine grid moved k of the way to its parent's surface. `ColliderTests.ColliderGapUnderTheMorphIsBounded`
+     measures the gap at k = 1, the fine height over the parent's surface at every vertex, on each
+     stress scene's real eroded terrain over 150 random chunks per collider depth:
+
+     | scene | `MaxDepth − 1`: median / p90 / worst | `MaxDepth`: worst | pinned |
+     |---|---|---|---|
+     | `EarthStress` | 0.251 / 0.325 / 0.432 m | 0.227 m | 0.65 m |
+     | `SmallPlanetStress` | 0.259 / 0.331 / 0.511 m | 0.255 m | 0.77 m |
+     | `RingworldStress` | 0.162 / 0.202 / 0.241 m | 0.136 m | 0.37 m |
+     | `NarrowRingStress` | 0.088 / 0.114 / 0.139 m | 0.065 m | 0.21 m |
+     | `TerrariumStress` | 0.236 / 0.282 / 0.328 m | 0.180 m | 0.50 m |
+
+     A fifth to a third of a vertex spacing, halving with each depth. The review's estimate, 0.3–1 m,
+     was high. The gap is largest where a chunk has fully morphed, at its parent's split distance:
+     on Earth 318 m from the camera at depth 18 and 159 m at depth 19, about 1.3 pixels at 1080p
+     with a 60° field of view. It is 0 where the morph has not started, which is where play happens.
+     Accepted, and recorded in CLAUDE.md; a morphing collider would mean re-cooking on every morph
+     step, and its cost is not worth it at these figures. A sample, not the population, so the pins
+     are half again over each scene's worst.
+   - **Tests.** Five new cases, 322 in all; the pure count stays 224.

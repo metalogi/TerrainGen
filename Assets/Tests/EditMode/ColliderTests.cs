@@ -166,5 +166,84 @@ namespace Sonoma.Tests
                 }
             }
         }
+
+        // The gap the collider leaves under the morph (M6c review). The collider is the fine grid and
+        // does not morph, while the drawn chunk at morph factor k is the fine grid moved k of the way to
+        // its parent's surface, so at k = 1 the two differ by the fine grid's height over the parent's
+        // surface. That surface at a fine vertex is the parent's vertex on an even one and the mean of
+        // two on an odd one: the edge's ends, or the diagonal (i00, i11)'s for a vertex odd both ways,
+        // the triangulation ChunkMeshLayout.BuildIndices draws. Both surfaces are flat over each fine
+        // triangle, so the largest difference is at a vertex, and this is it, along the base normal.
+        //
+        // Measured on each stress scene's real terrain -- its eroded maps from the Burst build, its
+        // height parameters -- over 150 random chunks at each collider depth, MaxDepth - 1 and
+        // MaxDepth at the default ColliderDepths 2. The gap at depth d is reached where a depth-d chunk
+        // has fully morphed, at its parent's split distance; nearer the camera k falls to 0 and so does
+        // the gap. Each scene's worst is pinned half again over its own sample's (2026-11-29), in the
+        // way the relief factors are: a sample, not the population, so a retune that roughens the
+        // fine octaves fails here.
+        //
+        // Measured (worst at MaxDepth - 1 / MaxDepth, median at MaxDepth - 1): Earth 0.432 / 0.227 m,
+        // median 0.251; the small planet 0.511 / 0.255, 0.259; the ring 0.241 / 0.136, 0.162; the
+        // narrow ring 0.139 / 0.065, 0.088; the terrarium 0.328 / 0.180, 0.236. About a fifth to a
+        // third of a vertex spacing, halving with each depth as the spacing does.
+        [TestCase("EarthStress",       0.65)]
+        [TestCase("SmallPlanetStress", 0.77)]
+        [TestCase("RingworldStress",   0.37)]
+        [TestCase("NarrowRingStress",  0.21)]
+        [TestCase("TerrariumStress",   0.50)]
+        public void ColliderGapUnderTheMorphIsBounded(string scene, double pinned)
+        {
+            var m     = MacroTests.For(scene);
+            var hp    = MacroTests.SceneParams(m, MacroTests.RoughParams(m.Scene));
+            var c     = m.ErodedConfig;
+            var p     = MacroParams.Create(m.Surface, hp, c);
+            var roots = SurfaceMath.BuildRoots(m.Surface);
+            using var maps = MacroMaps.Build(m.Surface, roots, p, ContinentParams.Create(m.Surface, p, c),
+                                             hp, ErosionParams.Create(m.Surface, hp, p, c));
+            int R = hp.Resolution;
+            const int Chunks = 150;
+            var random = new System.Random(20261129);
+            float worst = 0f;
+            for (int d = m.MaxDepth - 1; d <= m.MaxDepth; d++)
+            {
+                var gaps = new float[Chunks];
+                int span = 1 << d;
+                NodeId worstNode = default;
+                for (int n = 0; n < Chunks; n++)
+                {
+                    var node = new NodeId(random.Next(roots.Length), d, random.Next(span), random.Next(span));
+                    gaps[n] = ChunkGap(ChunkJobRunner.Build(m.Surface, roots, hp, node, maps), R);
+                    if (gaps[n] >= worst) { worst = gaps[n]; worstNode = node; }
+                }
+                System.Array.Sort(gaps);
+                double vertexSpacing = hp.S0 / (1 << d) / (R - 1);
+                TestContext.WriteLine($"{scene} depth {d} ({vertexSpacing:F2} m between vertices): gap median " +
+                                      $"{gaps[Chunks / 2]:F3} m, p90 {gaps[Chunks * 9 / 10]:F3} m, worst {gaps[Chunks - 1]:F3} m" +
+                                      (gaps[Chunks - 1] >= worst ? $" at q{worstNode.Quad} ({worstNode.X},{worstNode.Y})" : ""));
+            }
+            Assert.Greater(worst, 0f, $"{scene}: no chunk differs from its parent, so nothing was measured");
+            if (pinned > 0.0)
+                Assert.LessOrEqual(worst, pinned, $"{scene}: the collider's gap under the morph grew past its pin");
+        }
+
+        static float ChunkGap(in ChunkJobRunner.Built b, int R)
+        {
+            float worst = 0f;
+            for (int j = 0; j < R; j++)
+            for (int i = 0; i < R; i++)
+            {
+                bool oi = (i & 1) == 1, oj = (j & 1) == 1;
+                float parent = !oi && !oj ? Coarse(b, i, j, R)
+                             :  oi && !oj ? 0.5f * (Coarse(b, i - 1, j, R) + Coarse(b, i + 1, j, R))
+                             : !oi &&  oj ? 0.5f * (Coarse(b, i, j - 1, R) + Coarse(b, i, j + 1, R))
+                             :              0.5f * (Coarse(b, i - 1, j - 1, R) + Coarse(b, i + 1, j + 1, R));
+                worst = math.max(worst, math.abs(b.Heights[ChunkJobRunner.Sample(i, j, R)] - parent));
+            }
+            return worst;
+        }
+
+        static float Coarse(in ChunkJobRunner.Built b, int i, int j, int R) =>
+            b.CoarseHeights[ChunkJobRunner.CoarseSample(i, j, R)];
     }
 }

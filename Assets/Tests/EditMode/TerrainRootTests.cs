@@ -220,10 +220,33 @@ namespace Sonoma.Tests
             Assert.Less(Vector3.Distance(navHit.position, hit.point), 0.5f);
             Assert.IsFalse(nav.Tick(10f, synchronous: true), "it rebuilt with nothing changed");
 
-            // A rebase moves the NavMesh with the ground it was built on.
-            var shift = new Vector3(3.5f, -2.25f, 1.75f);
-            _origin.ShiftOrigin(shift);
-            Vector3 moved = hit.point - shift;
+            // A rebase moves the NavMesh with the ground it was built on, and the colliders at once:
+            // a ray cast straight after it, with no fixed step and no hand-made sync between, lands
+            // on the ground where the world moved it. Auto Sync Transforms is off in this project, so
+            // without the rebase's own sync PhysX still holds the chunks a whole shift away.
+            //
+            // The chunks are registered with TerrainChunk.AllChunks by hand for the rebase, as
+            // WorldOriginTests does: Awake, which registers them, does not run for a component added
+            // outside play mode, so unregistered the rebase would move none of them.
+            var shift  = new Vector3(3.5f, -2.25f, 1.75f);
+            var chunks = _host.GetComponentsInChildren<TerrainChunk>(true);
+            foreach (var chunk in chunks) TerrainChunk.AllChunks.Add(chunk);
+            Vector3 moved;
+            RaycastHit movedRay;
+            bool got;
+            try
+            {
+                _origin.ShiftOrigin(shift);
+                moved = hit.point - shift;
+                got   = Physics.Raycast(camera - shift, down, out movedRay, 10f);
+            }
+            finally
+            {
+                foreach (var chunk in chunks) TerrainChunk.AllChunks.Remove(chunk);
+            }
+            Assert.IsTrue(got, "straight after a rebase a ray down hit no ground");
+            Assert.Less(Vector3.Distance(movedRay.point, moved), 0.02f,
+                        "straight after a rebase the collider is where the ground was, not where it is");
             Assert.IsTrue(UnityEngine.AI.NavMesh.SamplePosition(moved, out var movedHit, 1f, UnityEngine.AI.NavMesh.AllAreas),
                           "after a rebase there is no NavMesh at the ground the world moved");
             Assert.Less(Vector3.Distance(movedHit.position - navHit.position, -shift), 1e-3f,
