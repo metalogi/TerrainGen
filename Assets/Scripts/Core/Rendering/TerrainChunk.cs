@@ -37,8 +37,77 @@ namespace Sonoma.Core.Rendering
         }
 
         void OnDestroy()  { AllChunks.Remove(this); AllActive.Remove(this); }
-        void OnEnable()   { AllActive.Add(this); }
-        void OnDisable()  { AllActive.Remove(this); }
+        void OnEnable()   { AllActive.Add(this);    if (HasCollider) ColliderVersion++; }
+        void OnDisable()  { AllActive.Remove(this); if (HasCollider) ColliderVersion++; }
+
+        // -- The collider (M6c) ----------------------------------------------
+
+        // Moves whenever a chunk with a collider is shown or hidden, or a shown one gains or loses
+        // its collider: a NavMesh builder compares it with the value it last collected at
+        // (TerrainRoot.CollectNavMeshSources). It counts across every terrain, which costs a
+        // builder at most a spare collection.
+        public static int ColliderVersion { get; private set; }
+
+        MeshCollider _collider;
+        Mesh         _colliderMesh;
+
+        // Whether the chunk collides: a collider attached, with its baked mesh, and enabled. It
+        // collides only while the GameObject is active too, which is the selector's visibility.
+        public bool HasCollider => _collider != null && _collider.enabled;
+
+        // The collider's mesh, made on first use and kept for the chunk's life, as its drawn mesh
+        // is; null for a chunk that has never been at a collider depth. ChunkPool destroys it.
+        public Mesh ColliderMesh => _colliderMesh;
+
+        // Makes the collider mesh and a disabled MeshCollider now, rather than the first time the
+        // chunk lands at a collider depth: ChunkPool does it as it creates a chunk for a terrain with
+        // colliders, so creating them stays the pool's cost and a warm frame allocates nothing.
+        public void PrepareCollider()
+        {
+            EnsureColliderMesh();
+            if (_collider == null)
+            {
+                _collider = gameObject.AddComponent<MeshCollider>();
+                _collider.enabled = false;
+            }
+        }
+
+        public Mesh EnsureColliderMesh()
+        {
+            if (_colliderMesh == null)
+            {
+                _colliderMesh = new Mesh { name = "ChunkCollider" };
+                _colliderMesh.MarkDynamic();
+            }
+            return _colliderMesh;
+        }
+
+        // Disables the collider before its mesh is written again, so nothing collides with a mesh
+        // half way to another node's, and nothing cooks it on the main thread meanwhile.
+        //
+        // Disabled, not emptied: in Unity 6000.4 a MeshCollider that has held a mesh, had sharedMesh
+        // set to null, and is then given the same mesh back once it has changed, reads null and
+        // collides with nothing, baked or not, active or not (amendment 2). Disabled with the mesh
+        // kept, the rewrite cooks nothing (measured: the rewrite costs what the vertex copy does)
+        // and AttachCollider's reassignment picks up the new bake.
+        public void DetachCollider()
+        {
+            if (_collider == null) return;
+            bool had = HasCollider && gameObject.activeInHierarchy;
+            _collider.enabled = false;
+            if (had) ColliderVersion++;
+        }
+
+        // Attaches the baked collider mesh. The bake used ColliderBakeJob.Options, and so must the
+        // collider, or it finds no cooked data to reuse and cooks on the spot.
+        public void AttachCollider(MeshColliderCookingOptions options)
+        {
+            PrepareCollider();
+            _collider.cookingOptions = options;
+            _collider.sharedMesh     = _colliderMesh;
+            _collider.enabled        = true;
+            if (gameObject.activeInHierarchy) ColliderVersion++;
+        }
 
         // What the chunk draws (ocean-a, A7): terrain, terrain and water, or water. A chunk the
         // pool creates starts as Land with the terrain material.

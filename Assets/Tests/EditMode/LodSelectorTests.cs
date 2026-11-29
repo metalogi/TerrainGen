@@ -50,8 +50,10 @@ namespace Sonoma.Tests
         // for the kind-count test.
         //
         // cols lays tiles in a row along +x, for the reference comparison's jumps; one otherwise.
+        //
+        // colliderMinDepth gives chunks at that depth and deeper colliders (M6c); none by default.
         void Build(int maxResidentChunks, int maxInFlightJobs = 16, float morphStart = 0.12f,
-                   OceanParams ocean = default, int cols = 1)
+                   OceanParams ocean = default, int cols = 1, int colliderMinDepth = int.MaxValue)
         {
             _surface = SurfaceDef.PlaneGrid(TileSize, cols, 1);
             _roots   = SurfaceMath.BuildRoots(_surface);
@@ -78,9 +80,10 @@ namespace Sonoma.Tests
                 _oceanMaterial   = new Material(Shader.Find("Sonoma/Ocean")) { name = "Water" };
                 _terrainMaterial = new Material(_oceanMaterial) { name = "Ground" };
             }
-            _pool      = new ChunkPool(_host.transform, _terrainMaterial, Resolution, _oceanMaterial);
+            _pool      = new ChunkPool(_host.transform, _terrainMaterial, Resolution, _oceanMaterial,
+                                       colliders: colliderMinDepth != int.MaxValue);
             _scheduler = new GenerationScheduler(_surface, _roots, p, _pool, true, 1f, 0f, maxInFlightJobs, 100f,
-                                                 null, ocean);
+                                                 null, ocean, colliderMinDepth);
             _selector  = new LodSelector(_surface, _roots, _lod, _scheduler, _pool, maxResidentChunks);
             _scheduler.ChunkReady += _selector.OnChunkReady;
 
@@ -606,11 +609,16 @@ namespace Sonoma.Tests
         //
         // With the chunks named, as in the Editor, the same frames allocate: that is the
         // measurement seeing the uploads, and the name is what a build drops.
-        [Test]
-        public void FramesDoNotAllocateOnceThePoolIsWarm([Values(false, true)] bool names)
+        //
+        // With colliders at the two finest depths (M6c) the bakes, their bookkeeping and the
+        // attachments allocate nothing either.
+        [TestCase(false, false)]
+        [TestCase(true,  false)]
+        [TestCase(false, true)]
+        public void FramesDoNotAllocateOnceThePoolIsWarm(bool names, bool colliders)
         {
             const int cols = 8;
-            Build(maxResidentChunks: 0, cols: cols);
+            Build(maxResidentChunks: 0, cols: cols, colliderMinDepth: colliders ? MaxDepth - 1 : int.MaxValue);
             _scheduler.NameChunks = names;
 
             int uploads = 0;
@@ -651,6 +659,80 @@ namespace Sonoma.Tests
                 Assert.Greater(allocated, 0L, "naming the chunks allocated nothing, so the measurement cannot see uploads");
             else
                 Assert.AreEqual(0L, allocated, $"{allocated} allocations over {measured} frames and {measuredUploads} uploads");
+        }
+
+        // Colliders follow the depth and arrive with the chunk (M6c, steps 1–3). On every frame of a
+        // flight that builds, releases and reuses chunks across depths: a resident chunk at a
+        // collider depth collides, with its own baked collider mesh of the grid alone, and a chunk
+        // above them does not, a pooled chunk that last drew at a collider depth included. So nothing
+        // at a collider depth is ever drawn without collision. Settled, a ray down from above hits a
+        // terrain collider within the heights its chunk drew, and nothing is left baking.
+        [Test]
+        public void CollidersArriveWithTheChunkAtTheFinestDepths()
+        {
+            // A row of tiles and the flight that jumps along it, so the deep chunks of the tile the
+            // camera leaves go back to the pool while the next tile's coarse nodes are built.
+            const int minDepth = MaxDepth - 1, cols = 8;
+            Build(maxResidentChunks: 0, cols: cols, colliderMinDepth: minDepth);
+            Assert.AreEqual(minDepth, _scheduler.ColliderMinDepth);
+
+            int colliding = 0, bare = 0, sawBaking = 0, reusedBare = 0;
+            var collidedBefore = new HashSet<TerrainChunk>();
+            var owners = new Dictionary<TerrainChunk, NodeId>();
+            for (int frame = 0; frame < FlightFrames; frame++)
+            {
+                _camera = Flight(frame, cols);
+                Frame();
+                if (_scheduler.BakingCount > 0) sawBaking++;
+
+                owners.Clear();
+                foreach (var node in _selector.ResidentNodes())
+                {
+                    Assert.IsTrue(_selector.TryGetState(node, out var state));
+                    var chunk = state.Chunk;
+                    if (owners.TryGetValue(chunk, out var other))
+                        Assert.Fail($"frame {frame}: {node} and {other} hold the same chunk");
+                    owners[chunk] = node;
+                    if (node.Depth >= minDepth)
+                    {
+                        Assert.IsTrue(chunk.HasCollider, $"frame {frame}: {node} is resident at a collider depth with no collider");
+                        var mc = chunk.GetComponent<MeshCollider>();
+                        Assert.AreSame(chunk.ColliderMesh, mc.sharedMesh,
+                            $"frame {frame}: {node} collides with another mesh (colliders {chunk.GetComponents<MeshCollider>().Length}, " +
+                            $"enabled {mc.enabled}, active {chunk.gameObject.activeSelf}, shown {_selector.IsVisible(node)}, " +
+                            $"collider mesh {(chunk.ColliderMesh != null ? chunk.ColliderMesh.vertexCount : -1)} vertices, " +
+                            $"baking {_scheduler.BakingCount})");
+                        Assert.AreEqual(Resolution * Resolution, chunk.ColliderMesh.vertexCount, "the collider is not the grid alone");
+                        Assert.AreEqual(ChunkMeshLayout.GridIndexCount(Resolution), (int)chunk.ColliderMesh.GetIndexCount(0));
+                        Assert.AreEqual(ColliderBakeJob.Options, mc.cookingOptions);
+                        collidedBefore.Add(chunk);
+                        colliding++;
+                    }
+                    else
+                    {
+                        Assert.IsFalse(chunk.HasCollider, $"frame {frame}: {node} collides above the collider depths");
+                        if (collidedBefore.Contains(chunk)) reusedBare++;
+                        bare++;
+                    }
+                }
+            }
+            TestContext.WriteLine($"{colliding} colliding and {bare} bare resident chunk-frames, {reusedBare} of them a " +
+                                  $"chunk that had collided; bakes in flight on {sawBaking} frames");
+            Assert.Greater(colliding, 0);
+            Assert.Greater(sawBaking, 0, "no frame saw a bake in flight, so nothing tested the hold");
+            Assert.Greater(reusedBare, 0, "no chunk went from a collider depth to one above it, so the detach is untested");
+
+            _camera = new double3(TileSize * 0.5, 15.0, TileSize * 0.5);
+            DriveToSteadyState();
+            Assert.AreEqual(0, _scheduler.BakingCount);
+            Physics.SyncTransforms();
+            var from = new Vector3((float)(TileSize * 0.5) + 1.3f, 100f, (float)(TileSize * 0.5) - 2.1f);
+            Assert.IsTrue(Physics.Raycast(from, Vector3.down, out var hit, 200f), "a ray down hit no terrain");
+            var hitChunk = hit.collider.GetComponent<TerrainChunk>();
+            Assert.IsNotNull(hitChunk, "the ray hit something that is not a chunk");
+            Assert.IsTrue(hitChunk.gameObject.activeInHierarchy);
+            var b = hitChunk.ColliderMesh.bounds;
+            Assert.That(hit.point.y, Is.InRange(b.min.y - 1e-3f, b.max.y + 1e-3f), "the hit is outside the heights the chunk drew");
         }
 
         // The selector caches each node's bounding sphere (M6a, step 2) and per frame takes only

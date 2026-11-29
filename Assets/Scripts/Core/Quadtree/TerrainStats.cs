@@ -11,6 +11,10 @@ namespace Sonoma.Core.Quadtree
         // Generation: jobs in flight and nodes waiting for one.
         public int InFlight, Queued;
 
+        // Collision (M6c): drawn chunks with a collider, collider meshes cooking on workers, and the
+        // shallowest depth with colliders, -1 for none.
+        public int Colliders, Baking, ColliderMinDepth;
+
         // TerrainRoot.Update's own time in its last frame, in milliseconds, timed by Stopwatch
         // timestamps, so it reads in a release build too.
         public float UpdateMs;

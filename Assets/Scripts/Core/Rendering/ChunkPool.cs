@@ -31,9 +31,16 @@ namespace Sonoma.Core.Rendering
         // per submesh, terrain then water.
         readonly Material[] _land, _coast, _ocean;
 
+        // Whether each chunk is made with its collider mesh and a disabled MeshCollider (M6c).
+        readonly bool _colliders;
+
         // oceanMaterial is the water's, or null for a scene with no ocean, whose chunks are all Land.
-        public ChunkPool(Transform parent, Material material, int resolution, Material oceanMaterial = null)
+        // colliders is whether the terrain has collider depths: each chunk is then created with its
+        // collider ready, so a chunk's first collider is the pool's allocation, not a frame's.
+        public ChunkPool(Transform parent, Material material, int resolution, Material oceanMaterial = null,
+                         bool colliders = false)
         {
+            _colliders  = colliders;
             _parent     = parent;
             _material   = material;
             _resolution = resolution;
@@ -75,6 +82,7 @@ namespace Sonoma.Core.Rendering
             mesh.MarkDynamic();
             mesh.indexFormat = ChunkMeshBuffers.IndexFormatFor(_resolution);
             chunk.SetMesh(mesh);
+            if (_colliders) chunk.PrepareCollider();
 
             _all.Add(chunk);
             return chunk;
@@ -90,6 +98,7 @@ namespace Sonoma.Core.Rendering
             {
                 if (chunk == null) continue;
                 Destroy(chunk.Mesh);
+                Destroy(chunk.ColliderMesh);
                 Destroy(chunk.gameObject);
             }
             _all.Clear();

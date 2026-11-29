@@ -83,6 +83,14 @@ namespace Sonoma.Systems.Configuration
                  "caps it at roughly 390 MB.")]
         public int MaxResidentChunks = 4000;
 
+        [Header("Collision")]
+        [Tooltip("How many of the finest depths have colliders (M6c): depths MaxDepth - ColliderDepths + 1 " +
+                 "to MaxDepth. 0 is none. The tree reaches them only near the camera and near the ground, " +
+                 "so a camera far above the terrain has no collision under it. Each collider is a second, " +
+                 "position-only mesh of the chunk's grid, cooked by Physics.BakeMesh on a worker before " +
+                 "the chunk is shown.")]
+        public int ColliderDepths = 2;
+
         [Header("Skirts")]
         [Tooltip("Skirts are the fallback for transient states where the tree is briefly more " +
                  "than one depth apart across an edge. Geomorphing is the real mechanism; turn " +

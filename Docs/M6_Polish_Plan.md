@@ -545,3 +545,147 @@ and M7 will do in the selector and the scheduler. Its own branch, `m6-debug-over
 5. **Checked by eye in `EarthStress`** by the user, 2026-11-28: it looks right. The overlay starts
    hidden, and F4 needs the Game view to have focus in the Editor. Not yet done: a cylinder scene,
    and a development build's frame log for the settled frame's allocations.
+
+## M6c — Colliders and a NavMesh hook
+
+Collision at the finest depths, where something can stand on the ground, and a hook a game can
+build a NavMesh from. Its own branch, `m6-colliders`, off main at 201ae60.
+
+### What was measured first
+
+A spike in the Editor, on a 33 × 33 position-only grid: `Physics.BakeMesh` in an `IJob` takes
+0.6–0.7 ms on a worker, with or without `CookForFasterSimulation`. Attaching the baked mesh to a
+`MeshCollider` and activating it then costs 0.016 ms on the main thread, against 0.57 ms for a mesh
+nobody baked, which `MeshCollider` cooks on the spot. So a bake moves 97% of a collider's cost off
+the main thread, and an unbaked collider is over a quarter of the frame budget for a single chunk.
+
+### Ground rules
+
+- **Collision follows what is drawn.** A chunk at a collider depth gets its collider before it is
+  handed to the selector, so the atomic swap that changes what is drawn changes what collides in
+  the same frame, and nothing at those depths is ever drawn without collision.
+- **No cooking on the main thread.** Every collider mesh is baked by a job before it is attached,
+  and detached before its mesh is rewritten, since a mesh modified under an attached collider is
+  cooked again on the main thread.
+- **Nothing else changes.** The visual mesh, its job and its bits are untouched; a scene with no
+  collider depths builds what it built. The selector and the reference comparison are unchanged.
+- **A warm frame still allocates nothing,** colliders included.
+
+### Steps
+
+1. **Which depths.** `TerrainSettings.ColliderDepths`, the number of finest depths with colliders,
+   default 2 (§4.3's "finest 1–2 depths"): depths `MaxDepth − ColliderDepths + 1` to `MaxDepth`. 0 is
+   none. Depth, not distance, for the same reason as everything else in the LOD: the tree near the
+   camera reaches `MaxDepth` only when the camera is near the ground, which is where collision is
+   wanted. A camera kilometres up has no collision under it; anything that needs collision far
+   from the camera needs nodes requested there, which is not this milestone.
+2. **The collider mesh.** A second mesh per chunk, positions only, the R × R grid and nothing else:
+   no skirts, which are walls under every edge, and no water, which would make the sea a floor. Its
+   indices are the grid's, the prefix of the shared index buffer, so the winding is the drawn one
+   and raycasts, which ignore back faces, hit it from the side it is seen from. `ChunkColliderJob`
+   writes it from the fine samples with the visual mesh's own position expression, so its vertices
+   are the drawn grid's to the bit. It depends on the sample jobs and runs beside the mesh job.
+   Every kind gets one, Ocean too: the sea floor is still a heightfield.
+3. **The bake.** At upload a collider chunk's two meshes are applied, the collider detached and the
+   chunk hidden, and a `ColliderBakeJob` scheduled on the collider mesh. `CollectResults` polls the
+   bakes beside the generation jobs, under the same upload budget: a finished bake is attached and
+   enabled, and only then does `ChunkReady` fire. A node no longer wanted when its bake finishes
+   goes back to the pool. A chunk reused at a depth without colliders has its collider disabled.
+4. **What it costs.** The selector sees a collider chunk a frame or more later than it would, which
+   preload hides. The stats and the overlay gain the active colliders and the bakes in flight.
+5. **The NavMesh hook.** In `Sonoma.Core`, with nothing from the AI Navigation package:
+   - `TerrainRoot.CollectNavMeshSources(centre, radius, list)` adds a `NavMeshBuildSource` for every
+     drawn chunk with a collider whose bounds reach the sphere, from the collider mesh, in render
+     space. `TerrainChunk.ColliderVersion` changes whenever a collider is shown or hidden, so a
+     builder knows when to collect again.
+   - `TerrainNavMesh`, a component, keeps a NavMesh round a target (the camera by default): it
+     collects the sources, builds with `NavMeshBuilder.UpdateNavMeshDataAsync` when they change or
+     the target has moved, in a frame turned to the surface's up at the target, since on a planet
+     world Y is up only at a pole, and moves the data with the world on a rebase.
+   - **What it does not do.** Agents are game code: a `NavMeshAgent` moved by a rebase has to be
+     warped, and the hook says so rather than doing it.
+
+### Definition of done
+
+- Steps 1–5 in, every test green in the Editor:
+  - the collider mesh is the drawn grid to the bit, with the grid's triangles and nothing else;
+  - a chunk at a collider depth arrives with an enabled baked collider, and one above them with none;
+  - over a settled `SampleScene` terrain, every drawn chunk at a collider depth collides, a ray down
+    from the camera hits the ground `HeightAt` gives, and a rebuild leaves no bake behind;
+  - `FramesDoNotAllocateOnceThePoolIsWarm` holds with colliders on;
+  - a NavMesh built from the hook's sources covers the ground under the camera.
+- Checked in play in `EarthStress`: the bakes' cost in the frame log or a capture, and something
+  dropped on the ground stays on it.
+
+## Amendments from implementing M6c
+
+1. **The branch.** `m6-colliders`, off main at 201ae60, with this plan uncommitted on it.
+
+2. **Steps 1–5 are in, as planned, with five differences.**
+   - **The collider is disabled, never emptied.** The first build detached a reused chunk's
+     collider by setting `sharedMesh` to null. The coverage test failed at frame 201: a resident
+     chunk at a collider depth had an enabled collider with no mesh. A spike in the Editor showed
+     why. In Unity 6000.4 a `MeshCollider` that has held a mesh, been set to null, and is then given
+     the same mesh back once it has changed reads null and collides with nothing. That happens baked
+     or not, and with the GameObject active or not. Disabling it instead, keeping the mesh, cooks
+     nothing during the rewrite: the rewrite costs only the vertex copy. A reassignment after the
+     bake then collides with the new shape exactly, against a fresh collider, at 0.009 ms on the main
+     thread. `TerrainChunk.DetachCollider` disables it, and `AttachCollider` reassigns and enables it.
+   - **The pool makes each chunk's collider.** `ChunkPool` creates a chunk's collider mesh and a
+     disabled `MeshCollider` with the chunk when the terrain has collider depths. A chunk's first
+     collider is then the pool's allocation, which `FramesDoNotAllocateOnceThePoolIsWarm` leaves
+     out, rather than an upload's.
+   - **The version lives on the chunk.** It is `TerrainChunk.ColliderVersion`, static, which moves
+     in `OnEnable` and `OnDisable` of a colliding chunk and on every attach and detach of a shown
+     one. It counts across every terrain, which costs a builder at most a spare collection.
+   - **Bakes land first.** `CollectResults` hands over finished bakes before it uploads anything,
+     under the same budget: their chunks are a frame older and are what the tree waits on. A node
+     whose bake is in flight is neither queued nor scheduled again.
+   - **The NavMesh component.** `TerrainNavMesh` is `[ExecuteAlways]` only so that its `OnEnable`
+     and `OnDisable` run in edit mode, where the test drives it through `Tick(now, synchronous)`. It
+     builds by itself only in play. It sits in `Sonoma.Core.Navigation`, a runtime component a game
+     adds, rather than in `Tools`.
+
+3. **The tests: five new, 317 in all, green in the Editor.** All are Editor-only; the pure count
+   stays 224.
+   - `ColliderTests.ColliderIsTheDrawnGrid`, on a cube sphere, a plane and a cylinder. The collider's
+     vertices are the drawn grid's to the bit, and its indices are the grid's prefix. Its bounds are
+     the vertices' box. A Coast chunk and an Ocean chunk get the same collider as a Land chunk.
+   - `ColliderTests.ColliderFacesTheSideItIsSeenFrom`. A job-baked collider is hit by a ray coming
+     down the surface's up and missed by one going up through it, on all three topologies.
+   - `LodSelectorTests.CollidersArriveWithTheChunkAtTheFinestDepths`, over the eight-tile flight
+     with jumps. On every frame, every resident chunk at a collider depth collides with its own grid
+     mesh, every one above collides with nothing, and no chunk has two owners. Some frames have bakes
+     in flight, and some chunks go from a collider depth to one above it. Settled, a ray down hits a
+     chunk within its drawn heights.
+     - **Mutations.** Nulling the mesh on detach fails at frame 201, the bug above. Firing
+       `ChunkReady` at upload rather than after the bake fails at frame 0.
+   - `FramesDoNotAllocateOnceThePoolIsWarm`, a third case with colliders on: no allocation.
+   - `TerrainRootTests.CollidersAndTheNavMeshCoverTheGroundUnderTheCamera`. The camera is 2 m above
+     `SampleScene`'s ground, off every axis.
+     - The overlay's collider count is the drawn chunks at the collider depths.
+     - A ray down lands within 2 cm of the ground `HeightAt` gives.
+     - A rebuild with bakes in flight leaves none.
+     - A synchronous build from the hook's sources is turned to the surface's up and has a NavMesh
+       within 0.5 m of the ground under the camera.
+     - A rebase moves the NavMesh by the shift to 1 mm, and destroying the component removes it.
+
+4. **A driven play check in `EarthStress`,** Editor play mode. A temporary script jumped the camera
+   2 m above land at latitude 10, longitude −170, 1,760.6 m up, and dropped a ball. Two markers
+   time the work: `ColliderBakeJob.Bake` on the workers and `GenerationScheduler.AttachCollider`
+   on the main thread.
+   - **The tree.** It settled in 14.6 s over 1,344 frames: 5,566 wanted, 4,176 drawn, and 536
+     colliders. That is exactly the drawn chunks at depths 18 and 19, 216 and 320.
+   - **The bakes.** 616 bakes took 0.857 ms each on workers. 616 attaches took 0.0028 ms each on the
+     main thread; the worst frame's attaches summed to 0.611 ms. 5,079 uploads took 0.128 ms each.
+   - **The frame.** `TerrainRoot.Update` took a median 2.15 ms while filling (p90 2.76, max 9.79)
+     and 1.08 ms settled. These are Editor figures, not a build's, and nothing compares them to a
+     run without colliders yet.
+   - **The ball.** It fell 1 m onto mountain ground and rolled downhill on it. After 6 s it was
+     moving at 5.7 m/s, with its centre 0.515 m above the ground `HeightAt` gives, against a radius
+     of 0.5: on the collider, which is the drawn grid rather than the continuous function.
+
+5. **Not yet done:**
+   - the bakes' cost in a development build's frame log;
+   - a look by eye;
+   - an agent walking on the NavMesh through a rebase.
