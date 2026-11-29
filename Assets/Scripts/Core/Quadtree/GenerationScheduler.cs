@@ -232,6 +232,11 @@ namespace Sonoma.Core.Quadtree
                 : _indices;
         }
 
+        // TerrainSettings.ColliderDepths as the shallowest depth with colliders: the finest
+        // colliderDepths depths of maxDepth, and int.MaxValue for none.
+        public static int ColliderMinDepthFor(int maxDepth, int colliderDepths) =>
+            colliderDepths <= 0 ? int.MaxValue : math.max(0, maxDepth - colliderDepths + 1);
+
         // Requests a node, or re-prices one already queued.
         //
         // The re-pricing is not an optimisation. Priority is distance / node size and the
@@ -243,11 +248,6 @@ namespace Sonoma.Core.Quadtree
         // from -- so the atomic swap held the parent at coarse LOD exactly as it did before
         // preload existed. LodSelector.Want calls this every frame for a node that has no
         // chunk yet, which is what keeps the queue ordered by where the camera is now.
-        // TerrainSettings.ColliderDepths as the shallowest depth with colliders: the finest
-        // colliderDepths depths of maxDepth, and int.MaxValue for none.
-        public static int ColliderMinDepthFor(int maxDepth, int colliderDepths) =>
-            colliderDepths <= 0 ? int.MaxValue : math.max(0, maxDepth - colliderDepths + 1);
-
         public void Enqueue(NodeId node, double priority)
         {
             _wanted.Add(node);
