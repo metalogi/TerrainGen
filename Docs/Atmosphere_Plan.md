@@ -623,3 +623,22 @@ Valleys darker than ridges, through a per-vertex cavity term. Its own branch and
   - The settings' defaults are held to `EarthLike`'s ozone.
   - The render checks push ozone, so they hold the shader's ozone to the C#'s.
   - The Editor's suite passed 352 with no failures.
+
+### 8. Tuning the small planet (2026-11-29)
+
+- **Earth's tuned values, kept at the user's word:** `SkyIntensity` 2, Mie 8, and a 1° sun at disc
+  intensity 5, with Earth's ozone.
+- **What they give.** Viewed at noon over land, at sunset over the sea, and from orbit at 750 km:
+  - **Noon:** a clear blue gradient to a pale horizon.
+  - **Sunset:** paler and yellower than Earth's. A low sun's path through the air is about √(2 R H) long,
+    so a planet a quarter of Earth's radius gives it about half the path and less reddening. Doubling the
+    scale heights would restore Earth's sunset; the user kept the smaller world's own.
+  - **Orbit:** the 80 km shell is a thicker blue rim against the smaller disc.
+- **The bake's time.** Since the ambient's 32 steps and ozone, a bake on Earth measures 44–70 ms in the
+  Editor, and higher with the Editor's window in the background, where an ozone-free bake took 61 ms. Ozone
+  itself costs about 6%. `ABakeIsQuick`'s ceiling went from 60 to 100 ms: a bake runs at a build and when the
+  settings change, never in a frame, and the test is there to catch a bake gone managed, not a slow machine.
+  The plan's first target of 30 ms is not met.
+- **How the views are taken.** A temporary, uncommitted Editor helper, `AtmosphereViews`, places the camera
+  relative to the sun and captures through a float target. The 8-bit capture's highlight clipping is
+  described in amendment 7.
