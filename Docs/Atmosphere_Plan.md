@@ -415,3 +415,55 @@ Valleys darker than ridges, through a per-vertex cavity term. Its own branch and
       `AtmosphereTables`' sizes, and nothing fades.
   - `TheSkyboxCompiles` now passes with no warning.
   - The Editor's suite passed 345 and failed the four from assets edited in memory.
+
+### 4. Building Step 5 (2026-11-29)
+
+- **Four functions, one per thing ForwardLit takes from the model,** all in `SonomaSky.hlsl`, per unit of
+  the light, multiplied by `ml.color` at the call:
+  - `SonomaSunLight`, the transmittance table at the fragment's altitude and sun angle;
+  - `SonomaAmbient`, `AtmosphereModel.Ambient` with the ambient table for the sky;
+  - `SonomaAerialPerspective`, the 6-step in-scatter from the camera to the fragment;
+  - `SonomaSkyLight`, the sea's reflection, a 4-step march.
+- **The night sky in the haze.** The aerial perspective adds the night sky by `1 − T`, so fully hazed ground
+  is exactly what the skybox draws behind it, by night as by day.
+- **The reflection starts a metre up and no lower than the horizon.** A float position puts the sea's
+  surface on either side of the base surface, so a ray from it could start in the ground. A ray reflected
+  below the horizon, off a wave's back, is lifted to it and takes the horizon's colour, as the old gradient
+  did.
+- **The aerial perspective has a core that takes the eye**, `SonomaAerialPerspectiveFrom`, which the probe
+  calls with no camera. The terrain and sea call the wrapper, which takes the eye from
+  `_WorldSpaceCameraPos` and the ray from render space.
+- **The sun in the sea's light.** `light`, which the diffuse, the glint, the crests' backlight and the foam
+  share, takes the sun's transmittance once. The foam's ambient is the model's.
+- **No air.** The sun's light is 1, the ambient 0, the haze nothing and the reflection black, so a world with
+  no `AtmosphereSettings` is lit by its light alone under a black sky.
+- **The plain path keeps its bits.** `SampleScene`'s direct light is still written operation for operation
+  as before, so it is not reassociated, and `ShaderSkyIsAForwardLitFeature` holds it.
+- **The old haze is gone from the shaders:** `SonomaApplyHaze`, `SonomaHazeLight`, `SonomaOpticalDepth`,
+  the old `SonomaSkyLight`, and the declarations of `_SonomaSkyAmbient`, `_SonomaGroundAmbient`, `_SonomaHaze`
+  and `_SonomaAtmosphere`. `TerrainRoot` still pushes them, which nothing reads, until Step 7 removes their
+  settings.
+- **The render check for the ground and sea.** `TheGroundAndSeaFollowTheModel` runs the four functions
+  through the probe in 27 cases across the four worlds, against the model reading the same tables. Every case
+  agreed within about 0.1%, against the test's 3%. On Earth at noon, per unit of light:
+
+  | case | rgb |
+  |---|---|
+  | the sun's light | (0.99, 0.98, 0.96) |
+  | the sun 4° up | (0.43, 0.22, 0.04) |
+  | the ambient facing up | (0.067, 0.107, 0.200) |
+  | the ambient facing down | (0.193, 0.201, 0.220) |
+  | the sea reflecting 10° above the horizon | (0.094, 0.172, 0.309) |
+  | the sea reflecting the horizon | (0.21, 0.28, 0.32) |
+  | ground 60 km off, hazed | (0.21, 0.21, 0.24) |
+
+  Ground of albedo 0.2 bounces more than the sky gives from above. That is physical for a clear sky, and is
+  for the tuning in Step 7: `SkyIntensity` and `MultiScatter` raise the sky's share.
+- **Tests.**
+  - `GeomorphTests.ShaderSkyIsAForwardLitFeature` and `OceanShaderTests.OceanSkyIsAForwardLitFeature` check
+    the model's globals and calls, and that nothing reads the old ambient.
+  - `OceanShadingReadsTheWaves` checks the reflection is the model's march along the reflected ray, lifted
+    off a wave's back.
+  - Every terrain, ocean and skybox pass compiles with no warning, with the keyword on and off.
+  - The Editor's suite passed 346 and failed the four from assets edited in memory. The look in play is not
+    yet judged.

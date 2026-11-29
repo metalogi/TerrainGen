@@ -22,13 +22,14 @@
 // bands are unused; the cliff overlay stays. Only ForwardLit reads colour, so only it changes.
 //
 // The sky is a second feature keyword of the same kind, _SONOMA_SKY, on in TerrainBiomes.mat
-// and off in SampleScene's material (M5b). Under it ForwardLit takes its ambient from the
-// local up -- sky colour from above, ground colour from below, by the hemisphere a tilted
+// and off in SampleScene's material (M5b). Under it ForwardLit is lit by the atmosphere's
+// scattering model (Docs/Atmosphere_Plan.md, A6; SonomaSky.hlsl), the one the skybox draws: the
+// sun through the air above the fragment, reddened at sunset and gone at night; an ambient from
+// the local up -- the sky's from above, the ground's from below, by the hemisphere a tilted
 // surface faces -- rather than from world-space SH, whose up is world Y and so is the local up
-// only at a planet's north pole. And it adds aerial haze: the colour fades towards the light
-// the air scatters, by the transmittance of an exponential atmosphere along the view ray. That
-// is the cue that separates one ridge from the ridge behind it, which a directional light
-// alone shows only near the terminator.
+// only at a planet's north pole; and aerial perspective, the air between the camera and the
+// fragment fading it to the sky behind it. That is the cue that separates one ridge from the
+// ridge behind it, which a directional light alone shows only near the terminator.
 //
 // Per-frame globals. All but _SonomaBiomeColors are declared in two includes, so that the ocean
 // shader (ocean-a) can share them: the morph's in SonomaCommon.hlsl, the sky's in SonomaSky.hlsl.
@@ -56,13 +57,10 @@
 //   are; written into a material instead it would, in the Editor, permanently edit the .mat
 //   asset from play mode.
 //
-//   _SonomaSkyAmbient, _SonomaGroundAmbient, _SonomaHaze and _SonomaSurface (float4 each),
-//   from TerrainRoot.PushShaderGlobals out of the scene's TerrainSettings: the ambient from
-//   straight up and straight down, the haze colour (its Atmosphere's) and its density at the
-//   base surface, and the surface's type, radius and the haze's inverse scale height. Read only
-//   under _SONOMA_SKY. Globals because they are per scene and the material is shared by four.
-//   _SonomaAtmosphere (float4), the atmosphere's thickness, inverse fade distance and sky
-//   gradient, is read by the sea's reflection and the skybox (SonomaSkybox.shader), not here.
+//   _SonomaSurface (float4), from TerrainRoot.PushShaderGlobals: the surface's type, radius and,
+//   for a cylinder, length. The atmosphere's tables and coefficients, from AtmosphereLuts, every
+//   frame; SonomaSky.hlsl lists them. Read only under _SONOMA_SKY. Globals because they are per
+//   scene and the material is shared by four.
 //
 //   _SonomaViewPosition (float3), from TerrainRoot.PushShaderGlobals — the position the
 //   morph measures distance from, in render space, and the same one LodSelector selected
@@ -348,18 +346,21 @@ Shader "Sonoma/TerrainTriplanar"
                 // project bakes nothing, and CALCULATE_BAKED_SHADOWS is not defined here.
                 Light  ml      = GetMainLight(shadowCoord, input.positionWS, half4(1, 1, 1, 1));
                 half   NdotL   = saturate(dot(N, ml.direction));
-                half3  direct  = albedo * ml.color * (ml.distanceAttenuation * ml.shadowAttenuation) * NdotL;
 
                 #if defined(_SONOMA_SKY)
-                    // The sky by the local up: a surface tilted from it sees the sky in proportion
-                    // (1 + cos tilt) / 2 and the ground in the rest.
-                    half  skyView = 0.5 + 0.5 * dot(N, topoUp);
-                    half3 ambient = albedo * lerp(_SonomaGroundAmbient.rgb, _SonomaSkyAmbient.rgb, skyView);
-                    half3 color   = direct + ambient;
-
-                    // Aerial perspective; see SonomaSky.hlsl.
-                    color = SonomaApplyHaze(color, input.positionWS, topoUp, ml);
+                    // The model's light (Docs/Atmosphere_Plan.md, A6; SonomaSky.hlsl): the sun
+                    // through the air above the fragment, reddened at sunset and gone at night; the
+                    // ambient of the sky above and the ground below, by the hemisphere a surface
+                    // tilted from the local up faces; and the air between the camera and the
+                    // fragment, which fades it to the sky behind it.
+                    float3 positionAbs = input.positionWS + _SonomaWorldOrigin;
+                    half3  sun     = ml.color * (ml.distanceAttenuation * ml.shadowAttenuation);
+                    half3  direct  = albedo * sun * SonomaSunLight(positionAbs, topoUp, ml.direction) * NdotL;
+                    half3  ambient = albedo * ml.color * SonomaAmbient(N, topoUp, positionAbs, ml.direction);
+                    half3  color   = SonomaAerialPerspective(direct + ambient, input.positionWS, ml.direction, ml.color);
                 #else
+                    // As it always was, operation for operation, so SampleScene keeps its bits.
+                    half3 direct  = albedo * ml.color * (ml.distanceAttenuation * ml.shadowAttenuation) * NdotL;
                     half3 ambient = albedo * SampleSH(N) * 0.5;
                     half3 color   = direct + ambient;
                 #endif

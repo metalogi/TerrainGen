@@ -52,17 +52,17 @@
 //            _GlintFarDistance with the log of the distance, so the sea from orbit shows a broad
 //            highlight rather than a point too small to rasterise; widened further by the slope
 //            variance of the waves the normal no longer resolves
-//   Fresnel  Schlick, towards the sky the wave reflects: under _SONOMA_SKY a gradient by the
-//            reflected ray's height above the local horizon, the lit haze at the horizon rising to
-//            the sky's ambient by the atmosphere's sky gradient (SonomaSkyLight, shared with the
-//            skybox, so the sea reflects the sky the camera sees), so a wave's slope
-//            reads as light and dark; without it, the spherical harmonics in that direction
+//   Fresnel  Schlick, towards the sky the wave reflects: under _SONOMA_SKY the scattering model
+//            marched along the reflected ray (SonomaSkyLight, the skybox's model, so the sea
+//            reflects the sky the camera sees), pale at the horizon and blue above, so a wave's
+//            slope reads as light and dark; without it, the spherical harmonics in that direction
 //   shallows the floor shows through by T = 1 - smoothstep(0, _ShoreFadeDepth, depth), behind
 //            the reflection: opacity 1 - (1 - F) T, so the coast is a gradient, not a line
 //   foam     whitecaps where the Gerstner sum pinches the surface, 1 - dot(wave normal, up), from
 //            _FoamStart to _FoamFull, by _FoamStrength: diffuse, lit by the sun and the ambient,
 //            and replacing the reflected colour (Docs/Ocean_B_Shading_Plan.md, S3)
-//   sky      under _SONOMA_SKY, the hemisphere ambient and the haze, as the terrain has them
+//   sky      under _SONOMA_SKY, the sun through the air, the model's ambient and its aerial
+//            perspective, as the terrain has them (Docs/Atmosphere_Plan.md, A6)
 Shader "Sonoma/Ocean"
 {
     Properties
@@ -269,6 +269,13 @@ Shader "Sonoma/Ocean"
                 #endif
                 Light  ml    = GetMainLight(shadowCoord, input.positionWS, half4(1, 1, 1, 1));
                 half3  light = ml.color * (ml.distanceAttenuation * ml.shadowAttenuation);
+                #if defined(_SONOMA_SKY)
+                    // The sun through the air above the sea, as the ground beside it is lit
+                    // (Docs/Atmosphere_Plan.md, A6): the diffuse, the glint, the crests' backlight and
+                    // the foam all take it, so the sea reddens at sunset and goes dark at night.
+                    float3 positionAbs = input.positionWS + _SonomaWorldOrigin;
+                    light *= SonomaSunLight(positionAbs, topoUp, ml.direction);
+                #endif
                 half   NdotL = saturate(dot(N, ml.direction));
                 half3  color = albedo * light * NdotL;
 
@@ -289,21 +296,20 @@ Shader "Sonoma/Ocean"
                 // A crest seen against the sun glows with the light through it (S2, optional).
                 color += _CrestColor.rgb * light * (_CrestBacklight * crestUp * pow(saturate(dot(V, -ml.direction)), 4.0));
 
-                // The sky: the hemisphere ambient by the local up, which a flat sea faces, and the
-                // sky's colour the Fresnel term reflects at grazing angles.
+                // The sky: the ambient of the sky above and the ground below, by the hemisphere the
+                // wave faces about the local up, and the sky the Fresnel term reflects.
                 #if defined(_SONOMA_SKY)
-                    half  skyView = 0.5 + 0.5 * dot(N, topoUp);
-                    color += albedo * lerp(_SonomaGroundAmbient.rgb, _SonomaSkyAmbient.rgb, skyView);
-                    // The sky the wave reflects, by how high above the local horizon the reflected
-                    // ray climbs: the lit haze at the horizon, which the haze below also fades the
-                    // far sea to, so there is no seam there, rising to the sky's ambient. A slope
-                    // of a few degrees swings the reflected ray across most of that range, which is
+                    half3 foamAmbient = ml.color * SonomaAmbient(N, topoUp, positionAbs, ml.direction);
+                    color += albedo * foamAmbient;
+                    // The sky the wave reflects, marched along the reflected ray from the sea: the
+                    // pale horizon, which the haze also fades the far sea to, so there is no seam
+                    // there, rising to the blue overhead, and the sunset where the sun is. A slope of
+                    // a few degrees swings the reflected ray across most of that range, which is
                     // what makes waves read in a still frame (Ocean_B_Shading_Plan.md, S1). A ray
                     // reflected below the horizon, off a wave's back, takes the horizon's colour.
-                    // The skybox draws the same function along the view ray.
+                    // The skybox draws the same model along the view ray.
                     float3 R    = reflect(-V, N);
-                    half3  sky  = SonomaSkyLight(R, topoUp, ml);
-                    half3  foamAmbient = lerp(_SonomaGroundAmbient.rgb, _SonomaSkyAmbient.rgb, skyView);
+                    half3  sky  = ml.color * SonomaSkyLight(positionAbs, topoUp, R, ml.direction);
                 #else
                     color += albedo * SampleSH(N) * 0.5;
                     half3 sky = SampleSH(reflect(-V, N));
@@ -350,7 +356,7 @@ Shader "Sonoma/Ocean"
                     // Aerial perspective, the same composite as the terrain's, so the sea and the
                     // coast behind it fade alike; see SonomaSky.hlsl. The floor showing through is
                     // hazed by the terrain's own pass along nearly the same path.
-                    color = SonomaApplyHaze(color, input.positionWS, topoUp, ml);
+                    color = SonomaAerialPerspective(color, input.positionWS, ml.direction, ml.color);
                 #endif
 
                 return half4(color, alpha);
