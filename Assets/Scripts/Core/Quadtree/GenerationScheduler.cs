@@ -47,8 +47,22 @@ namespace Sonoma.Core.Quadtree
             public NativeArray<float>   HeightBounds;
             public NativeArray<float3>  VertexBounds;
 
+            // A collider depth's second mesh (M6c), written by ChunkColliderJob beside the mesh job;
+            // not created elsewhere.
+            public bool                 Collides;
+            public Mesh.MeshDataArray   ColliderData;
+            public NativeArray<float3>  ColliderBounds;
+
+            // The writable mesh data nobody applied, for a result thrown away.
+            public void DisposeMeshData()
+            {
+                MeshData.Dispose();
+                if (Collides) ColliderData.Dispose();
+            }
+
             public void DisposeBuffers()
             {
+                if (ColliderBounds.IsCreated) ColliderBounds.Dispose();
                 if (BasePoints.IsCreated)    BasePoints.Dispose();
                 if (BaseNormals.IsCreated)   BaseNormals.Dispose();
                 if (Heights.IsCreated)       Heights.Dispose();
@@ -76,6 +90,7 @@ namespace Sonoma.Core.Quadtree
         readonly bool         _ownsMacro;
         readonly OceanParams  _ocean;
         readonly bool         _skirts;
+        readonly int          _colliderMinDepth;
 
         // What the mesh job sizes its buffers with (S1): the vertex layout, allocated once for the
         // scheduler's life rather than a Temp per chunk, and the index buffers for this resolution
@@ -88,6 +103,21 @@ namespace Sonoma.Core.Quadtree
         // would free the array again.
         NativeArray<VertexAttributeDescriptor> _attributes;
         NativeArray<ushort> _indices, _doubledIndices;
+        // The collider mesh's one position attribute (M6c), made only with collider depths.
+        NativeArray<VertexAttributeDescriptor> _colliderAttributes;
+
+        // A chunk uploaded at a collider depth whose collider mesh is being cooked on a worker
+        // (M6c, step 3). It is held here, hidden, and handed to the selector only once its collider
+        // is attached, so nothing at a collider depth is ever drawn without collision.
+        struct Baking
+        {
+            public TerrainChunk Chunk;
+            public JobHandle    Handle;
+            public float        MinHeight, MaxHeight;
+        }
+
+        readonly Dictionary<NodeId, Baking> _baking      = new Dictionary<NodeId, Baking>();
+        readonly List<NodeId>               _bakesLanded = new List<NodeId>();
 
         readonly List<Request>                _heap     = new List<Request>();
         // Where each queued node sits in _heap, maintained by every swap. It is what makes
@@ -107,6 +137,8 @@ namespace Sonoma.Core.Quadtree
         // so its excess over Upload is the completion polling and the "still wanted" checks.
         static readonly ProfilerMarker s_Schedule = new ProfilerMarker("GenerationScheduler.ScheduleWork");
         static readonly ProfilerMarker s_Collect  = new ProfilerMarker("GenerationScheduler.CollectResults");
+        // One sample per baked collider attached (M6c), inside CollectResults.
+        static readonly ProfilerMarker s_Attach   = new ProfilerMarker("GenerationScheduler.AttachCollider");
 
         // What the mesh job measured, handed on with the chunk. The selector needs the
         // height bounds for its bounding sphere and would otherwise have to walk the mesh
@@ -135,6 +167,10 @@ namespace Sonoma.Core.Quadtree
 
         public int QueuedCount   => _heap.Count;
         public int InFlightCount => _inFlight.Count;
+        // Collider bakes on workers, whose chunks are uploaded and not yet handed over (M6c).
+        public int BakingCount   => _baking.Count;
+        // The shallowest depth with colliders, int.MaxValue for none.
+        public int ColliderMinDepth => _colliderMinDepth;
 
         // Every chunk uploaded since this scheduler was made, and the main thread's time in them,
         // for the debug overlay (M6b, step 1), which turns the difference over its window into a
@@ -157,11 +193,18 @@ namespace Sonoma.Core.Quadtree
         // chord sag hangs whenever skirts are on (ChunkMeshLayout.WaterChordSag), so with skirts
         // defaulting on, a caller turning them off the old way would get a water skirt kilometres
         // long at coarse depths while the terrain hung none.
+        //
+        // colliderMinDepth is the shallowest depth whose chunks collide (M6c), from
+        // ColliderMinDepthFor; int.MaxValue, the default, gives no chunk a collider.
         public GenerationScheduler(in SurfaceDef surface, RootQuad[] roots, in HeightParams p,
                                    ChunkPool pool, bool skirts, float skirtDepth, float skirtFraction,
                                    int maxInFlight, float uploadBudgetMs, MacroMaps macro = null,
-                                   OceanParams ocean = default)
+                                   OceanParams ocean = default, int colliderMinDepth = int.MaxValue)
         {
+            _colliderMinDepth = colliderMinDepth;
+            if (colliderMinDepth != int.MaxValue)
+                _colliderAttributes = new NativeArray<VertexAttributeDescriptor>(
+                                          ChunkColliderJob.ColliderAttributes(), Allocator.Persistent);
             _surface        = surface;
             _roots          = roots;
             _params         = p;
@@ -200,10 +243,16 @@ namespace Sonoma.Core.Quadtree
         // from -- so the atomic swap held the parent at coarse LOD exactly as it did before
         // preload existed. LodSelector.Want calls this every frame for a node that has no
         // chunk yet, which is what keeps the queue ordered by where the camera is now.
+        // TerrainSettings.ColliderDepths as the shallowest depth with colliders: the finest
+        // colliderDepths depths of maxDepth, and int.MaxValue for none.
+        public static int ColliderMinDepthFor(int maxDepth, int colliderDepths) =>
+            colliderDepths <= 0 ? int.MaxValue : math.max(0, maxDepth - colliderDepths + 1);
+
         public void Enqueue(NodeId node, double priority)
         {
             _wanted.Add(node);
-            if (_inFlight.ContainsKey(node)) return;
+            // A node whose collider is baking is built already: it lands when the bake does.
+            if (_inFlight.ContainsKey(node) || _baking.ContainsKey(node)) return;
 
             if (_heapAt.TryGetValue(node, out int at))
             {
@@ -241,7 +290,7 @@ namespace Sonoma.Core.Quadtree
 
                 // First "still wanted?" check: nodes cancelled while queued never start.
                 if (!_wanted.Contains(req.Node)) continue;
-                if (_inFlight.ContainsKey(req.Node)) continue;
+                if (_inFlight.ContainsKey(req.Node) || _baking.ContainsKey(req.Node)) continue;
 
                 _inFlight[req.Node] = Schedule(req.Node);
             }
@@ -317,6 +366,23 @@ namespace Sonoma.Core.Quadtree
                 Mesh = data, HeightBounds = p.HeightBounds, VertexBounds = p.VertexBounds,
             }.Schedule(JobHandle.CombineDependencies(fine, coarseJob));
 
+            // A collider depth's collider mesh, from the fine samples alone, beside the mesh job:
+            // both only read them (M6c, step 2).
+            if (node.Depth >= _colliderMinDepth)
+            {
+                p.Collides       = true;
+                p.ColliderData   = Mesh.AllocateWritableMeshData(1);
+                p.ColliderBounds = new NativeArray<float3>(2, Allocator.Persistent);
+                var collider = new ChunkColliderJob
+                {
+                    Resolution = R, Anchor = p.Anchor,
+                    BasePoints = p.BasePoints, BaseNormals = p.BaseNormals, Heights = p.Heights,
+                    VertexAttributes = _colliderAttributes, Indices = _indices,
+                    Mesh = p.ColliderData[0], Bounds = p.ColliderBounds,
+                }.Schedule(fine);
+                mesh = JobHandle.CombineDependencies(mesh, collider);
+            }
+
             p.Handle = mesh;
             JobHandle.ScheduleBatchedJobs();
             return p;
@@ -325,6 +391,8 @@ namespace Sonoma.Core.Quadtree
         void CollectResults()
         {
             _clock.Restart();
+            // Bakes first: their chunks were built a frame or more ago, and are what the tree waits on.
+            if (_baking.Count > 0) CollectBakes();
             _finished.Clear();
 
             foreach (var kv in _inFlight)
@@ -346,12 +414,43 @@ namespace Sonoma.Core.Quadtree
                 // been collapsed; if so its buffers go back and nothing is ever shown.
                 if (!_wanted.Contains(node))
                 {
-                    p.MeshData.Dispose();
+                    p.DisposeMeshData();
                     p.DisposeBuffers();
                     continue;
                 }
 
                 Upload(p);
+            }
+        }
+
+        // Hands over each chunk whose collider has cooked (M6c, step 3), under the same budget as
+        // the uploads: attaching is main-thread work, if a small one once the mesh is baked.
+        void CollectBakes()
+        {
+            _bakesLanded.Clear();
+            foreach (var kv in _baking)
+                if (kv.Value.Handle.IsCompleted)
+                    _bakesLanded.Add(kv.Key);
+
+            foreach (var node in _bakesLanded)
+            {
+                if (_clock.Elapsed.TotalMilliseconds > _uploadBudgetMs) break;
+
+                var b = _baking[node];
+                _baking.Remove(node);
+                b.Handle.Complete();
+
+                // The third "still wanted?" check, for a node collapsed while its collider cooked.
+                if (!_wanted.Contains(node))
+                {
+                    _pool.Release(b.Chunk);
+                    continue;
+                }
+
+                long started = Stopwatch.GetTimestamp();
+                using (s_Attach.Auto()) b.Chunk.AttachCollider(ColliderBakeJob.Options);
+                UploadMilliseconds += (Stopwatch.GetTimestamp() - started) * 1000.0 / Stopwatch.Frequency;
+                ChunkReady?.Invoke(new Result(node, b.Chunk, b.MinHeight, b.MaxHeight));
             }
         }
 
@@ -382,10 +481,29 @@ namespace Sonoma.Core.Quadtree
             chunk.Rebase(WorldOriginSystem.WorldOrigin);
             if (NameChunks) chunk.gameObject.name = $"Chunk_q{p.Node.Quad}_d{p.Node.Depth}_{p.Node.X}_{p.Node.Y}";
 
+            // The collider (M6c). Disabled first in either case: a chunk from the pool may still
+            // carry the collider of the node it last drew, which must not collide while its mesh is
+            // rewritten, or at all at a depth without colliders (TerrainChunk.DetachCollider).
+            chunk.DetachCollider();
+            if (p.Collides)
+            {
+                var colliderMesh = chunk.EnsureColliderMesh();
+                Mesh.ApplyAndDisposeWritableMeshData(p.ColliderData, colliderMesh, MeshUpdateFlags.DontRecalculateBounds);
+                float3 clo = p.ColliderBounds[0], chi = p.ColliderBounds[1];
+                colliderMesh.bounds = new Bounds((Vector3)(0.5f * (clo + chi)), (Vector3)(chi - clo));
+
+                // Hidden while it cooks: the pool handed it over active, and the selector, which
+                // hides what it is given, will not see it until the bake lands.
+                chunk.gameObject.SetActive(false);
+                var handle = new ColliderBakeJob { MeshId = colliderMesh.GetEntityId() }.Schedule();
+                JobHandle.ScheduleBatchedJobs();
+                _baking.Add(p.Node, new Baking { Chunk = chunk, Handle = handle, MinHeight = minH, MaxHeight = maxH });
+            }
+
             p.DisposeBuffers();
             UploadCount++;
             UploadMilliseconds += (Stopwatch.GetTimestamp() - started) * 1000.0 / Stopwatch.Frequency;
-            ChunkReady?.Invoke(new Result(p.Node, chunk, minH, maxH));
+            if (!p.Collides) ChunkReady?.Invoke(new Result(p.Node, chunk, minH, maxH));
         }
 
         // Play-mode teardown. Every in-flight job must be completed before its buffers are
@@ -397,10 +515,15 @@ namespace Sonoma.Core.Quadtree
             {
                 var p = kv.Value;
                 p.Handle.Complete();
-                p.MeshData.Dispose();
+                p.DisposeMeshData();
                 p.DisposeBuffers();
             }
             _inFlight.Clear();
+            // A bake reads its chunk's collider mesh, which the pool destroys after this; the chunks
+            // themselves are the pool's.
+            foreach (var kv in _baking) kv.Value.Handle.Complete();
+            _baking.Clear();
+            if (_colliderAttributes.IsCreated) _colliderAttributes.Dispose();
             _heap.Clear();
             _heapAt.Clear();
             _wanted.Clear();

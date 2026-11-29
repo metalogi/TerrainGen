@@ -153,6 +153,87 @@ namespace Sonoma.Tests
             }
         }
 
+        // Collision on a settled terrain, standing on the ground (M6c). Two metres over SampleScene's
+        // ground, off every axis so the NavMesh's frame is turned:
+        // - every drawn chunk at a collider depth collides, and the overlay's count is theirs;
+        // - a ray down the surface's up from the camera lands on the ground HeightAt gives;
+        // - a rebuild while bakes are in flight leaves none behind and collides again once settled;
+        // - a NavMesh built from the hook's sources reaches the ground under the camera.
+        [Test]
+        public void CollidersAndTheNavMeshCoverTheGroundUnderTheCamera()
+        {
+            _root.Rebuild(true);
+            var dir = math.normalize(new double3(1.0, 1.5, 0.4));
+            double3 basePoint = dir * _root.Radius;
+            double  groundR   = _root.Radius + _root.HeightAt(basePoint);
+            var camera = (Vector3)(float3)(dir * (groundR + 2.0));
+            _cameraObject.transform.position = camera;
+            Settle();
+
+            var stats = new TerrainStats();
+            _root.GetStats(ref stats);
+            int minDepth = _root.Settings.MaxDepth - _root.Settings.ColliderDepths + 1;
+            Assert.AreEqual(minDepth, stats.ColliderMinDepth);
+            var wanted = new int[stats.MaxDepth + 1]; var resident = new int[stats.MaxDepth + 1]; var visible = new int[stats.MaxDepth + 1];
+            _root.CountByDepth(wanted, resident, visible);
+            int drawnAtColliderDepths = 0;
+            for (int d = minDepth; d <= stats.MaxDepth; d++) drawnAtColliderDepths += visible[d];
+            Assert.Greater(visible[stats.MaxDepth], 0, "the tree never reached MaxDepth under a camera on the ground");
+            Assert.AreEqual(drawnAtColliderDepths, stats.Colliders, "drawn chunks at the collider depths and colliders differ");
+            Assert.AreEqual(0, stats.Baking);
+
+            Physics.SyncTransforms();
+            var down = -(Vector3)(float3)dir;
+            Assert.IsTrue(Physics.Raycast(camera, down, out var hit, 10f), "a ray down from the camera hit no ground");
+            double hitR = math.length((double3)(float3)hit.point);
+            Assert.AreEqual(groundR, hitR, 0.02, "the collider is not where the ground is");
+
+            // A rebuild with bakes in flight: move off along the ground until some are.
+            var across = (Vector3)(float3)math.normalize(math.cross(dir, new double3(0, 0, 1)));
+            for (int i = 0; i < 200 && stats.Baking == 0; i++)
+            {
+                _cameraObject.transform.position = camera + across * (0.5f * i);
+                _root.RunFrame();
+                _root.GetStats(ref stats);
+            }
+            Assert.Greater(stats.Baking, 0, "no bake was ever in flight to rebuild over");
+            _root.Rebuild(false);
+            _root.GetStats(ref stats);
+            Assert.AreEqual(0, stats.Baking, "the rebuild kept a bake");
+            _cameraObject.transform.position = camera;
+            Settle();
+            _root.GetStats(ref stats);
+            Assert.Greater(stats.Colliders, 0);
+
+            var nav = _host.AddComponent<Sonoma.Core.Navigation.TerrainNavMesh>();
+            nav.Terrain = _root;
+            nav.Target  = _cameraObject.transform;
+            nav.Extent  = 8f;
+            nav.HeightExtent = 8f;
+            Assert.IsTrue(nav.Tick(0f, synchronous: true), "the NavMesh did not build");
+            Assert.Greater(nav.SourceCount, 0, "the hook gave no sources");
+            Assert.IsNotNull(nav.Data);
+            Assert.Less(Quaternion.Angle(nav.Data.rotation, Quaternion.FromToRotation(Vector3.up, -down)), 1e-2f,
+                        "the NavMesh is not turned to the surface's up");
+            Assert.IsTrue(UnityEngine.AI.NavMesh.SamplePosition(hit.point, out var navHit, 1f, UnityEngine.AI.NavMesh.AllAreas),
+                          "no NavMesh within a metre of the ground under the camera");
+            Assert.Less(Vector3.Distance(navHit.position, hit.point), 0.5f);
+            Assert.IsFalse(nav.Tick(10f, synchronous: true), "it rebuilt with nothing changed");
+
+            // A rebase moves the NavMesh with the ground it was built on.
+            var shift = new Vector3(3.5f, -2.25f, 1.75f);
+            _origin.ShiftOrigin(shift);
+            Vector3 moved = hit.point - shift;
+            Assert.IsTrue(UnityEngine.AI.NavMesh.SamplePosition(moved, out var movedHit, 1f, UnityEngine.AI.NavMesh.AllAreas),
+                          "after a rebase there is no NavMesh at the ground the world moved");
+            Assert.Less(Vector3.Distance(movedHit.position - navHit.position, -shift), 1e-3f,
+                        "the NavMesh did not move with the world");
+
+            Object.DestroyImmediate(nav);
+            Assert.IsFalse(UnityEngine.AI.NavMesh.SamplePosition(hit.point, out _, 1f, UnityEngine.AI.NavMesh.AllAreas),
+                           "the NavMesh outlived its component");
+        }
+
         // Frozen, the tree stays as it was while the camera flies away and the origin rebases, and
         // the view position the morph measures from names the frozen point. Thawed, it follows the
         // camera again, which is what shows the freeze was holding it.

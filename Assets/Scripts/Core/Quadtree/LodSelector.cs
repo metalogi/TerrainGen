@@ -773,6 +773,30 @@ namespace Sonoma.Core.Quadtree
                 if (kv.Value.Shown)     visible[d]++;
             }
         }
+        // The drawn chunks that collide (M6c), appended to into, which the caller owns and clears:
+        // what the NavMesh hook builds from. A walk over the drawn set alone; nothing allocates once
+        // the list has grown to it.
+        public void GatherDrawnColliders(List<TerrainChunk> into)
+        {
+            for (int i = 0; i < _visiblePrev.Count; i++)
+            {
+                var s = _visiblePrev[i];
+                if (s.Alive && s.Shown && HasChunk(s) && s.Chunk.HasCollider) into.Add(s.Chunk);
+            }
+        }
+
+        // How many drawn chunks collide, for the debug overlay. The same walk.
+        public int CountColliders()
+        {
+            int n = 0;
+            for (int i = 0; i < _visiblePrev.Count; i++)
+            {
+                var s = _visiblePrev[i];
+                if (s.Alive && s.Shown && HasChunk(s) && s.Chunk.HasCollider) n++;
+            }
+            return n;
+        }
+
         public bool IsVisible(NodeId node)  => _nodes.TryGetValue(node, out var s) && s.Shown;
         public bool IsResident(NodeId node) => _nodes.TryGetValue(node, out var s) && s.Chunk != null;
 

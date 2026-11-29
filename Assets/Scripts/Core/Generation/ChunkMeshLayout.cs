@@ -43,6 +43,11 @@ namespace Sonoma.Core.Generation
             (resolution - 1) * (resolution - 1) * 2 + 8 * (resolution - 1);
         public static int IndexCount(int resolution) => TriangleCount(resolution) * 3;
 
+        // The main grid's indices alone, the first GridIndexCount of BuildIndices' buffer, which
+        // lays the grid out before the skirts: what a collider mesh draws (M6c), over the R * R grid
+        // vertices and nothing else.
+        public static int GridIndexCount(int resolution) => (resolution - 1) * (resolution - 1) * 6;
+
         // UInt16 indices address at most 65,536 distinct vertices. That is the binding
         // constraint, not the triangle count -- SonomaRevisedPlan.md section 4.3 cites
         // R <= 181, which is where triangles reach 65,520 and constrains nothing.

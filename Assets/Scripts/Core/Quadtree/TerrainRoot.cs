@@ -129,6 +129,51 @@ namespace Sonoma.Core.Quadtree
             : TerrainHeightFunction.HeightAtPoint(Surface, surfacePoint, Settings.MaxDepth, _params,
                                                   _macro.Params, _macro.Reader);
 
+        // -- The NavMesh hook (M6c, step 5) -----------------------------------
+
+        readonly System.Collections.Generic.List<TerrainChunk> _navChunks =
+            new System.Collections.Generic.List<TerrainChunk>();
+
+        // Adds a NavMeshBuildSource to sources for every drawn chunk with a collider whose collider
+        // bounds come within radius of centre, both in render space: the collider mesh, which is the
+        // drawn grid without skirts or water, placed by the chunk's transform. Returns how many it
+        // added. A builder collects again when TerrainChunk.ColliderVersion has moved since it last
+        // did. Allocates nothing once sources has grown to the set.
+        public int CollectNavMeshSources(Vector3 centre, float radius,
+                                         System.Collections.Generic.List<UnityEngine.AI.NavMeshBuildSource> sources,
+                                         int area = 0)
+        {
+            if (_selector == null) return 0;
+            _navChunks.Clear();
+            _selector.GatherDrawnColliders(_navChunks);
+
+            int added = 0;
+            float r2 = radius * radius;
+            for (int i = 0; i < _navChunks.Count; i++)
+            {
+                var chunk = _navChunks[i];
+                Matrix4x4 toWorld = chunk.transform.localToWorldMatrix;
+                // Chunks are placed by translation alone, so the local box moves as a whole.
+                Bounds b = chunk.ColliderMesh.bounds;
+                b.center = toWorld.MultiplyPoint3x4(b.center);
+                if (b.SqrDistance(centre) > r2) continue;
+
+                sources.Add(new UnityEngine.AI.NavMeshBuildSource
+                {
+                    shape        = UnityEngine.AI.NavMeshBuildSourceShape.Mesh,
+                    sourceObject = chunk.ColliderMesh,
+                    transform    = toWorld,
+                    area         = area,
+                });
+                added++;
+            }
+            return added;
+        }
+
+        // The surface's up at an absolute point, outward on a sphere, towards the axis inside a
+        // cylinder: the frame a NavMesh has to be built in, since world Y is up only at a pole.
+        public double3 SurfaceUp(double3 absolutePoint) => SurfaceCoordinates.Up(Surface, absolutePoint);
+
         // Biome weights at a base-surface point, as the deepest chunks classify it; zero without a
         // macro layer or biomes. For tools (the fly camera's readout).
         public float4 BiomeWeightsAt(double3 surfacePoint)
@@ -219,6 +264,9 @@ namespace Sonoma.Core.Quadtree
             stats.UpdateMs = _updateMs;
             stats.Uploads  = _scheduler.UploadCount;
             stats.UploadMs = _scheduler.UploadMilliseconds;
+            stats.Baking   = _scheduler.BakingCount;
+            stats.ColliderMinDepth = _scheduler.ColliderMinDepth == int.MaxValue ? -1 : _scheduler.ColliderMinDepth;
+            stats.Colliders = _selector.CountColliders();
         }
 
         // The tree by depth (LodSelector.CountByDepth); each array needs MaxDepth + 1 slots.
@@ -362,7 +410,8 @@ namespace Sonoma.Core.Quadtree
             _waveGlobals = new OceanWaveGlobals(_waves, _lod.NominalSize(0) / (Settings.ChunkResolution - 1));
 
             _pool      = new ChunkPool(transform, ChunkMaterial, Settings.ChunkResolution,
-                                       _ocean.Enabled ? OceanMaterial : null);
+                                       _ocean.Enabled ? OceanMaterial : null,
+                                       colliders: Settings.ColliderDepths > 0);
             // Skirts are the fallback for transient states where the tree is briefly more
             // than one depth apart across an edge. Turned off, the scheduler zeroes their drop,
             // which leaves the skirt vertices in the mesh but flat against the edge, so the
@@ -370,7 +419,9 @@ namespace Sonoma.Core.Quadtree
             _scheduler = new GenerationScheduler(Surface, Roots, _params, _pool, Settings.SkirtsEnabled,
                                                  Settings.SkirtDepth, Settings.SkirtFraction,
                                                  Settings.MaxInFlightJobs, Settings.UploadBudgetMs,
-                                                 _macro, _ocean);
+                                                 _macro, _ocean,
+                                                 GenerationScheduler.ColliderMinDepthFor(Settings.MaxDepth,
+                                                                                         Settings.ColliderDepths));
             _selector  = new LodSelector(Surface, Roots, _lod, _scheduler, _pool,
                                          Settings.MaxResidentChunks);
             _scheduler.ChunkReady += _selector.OnChunkReady;

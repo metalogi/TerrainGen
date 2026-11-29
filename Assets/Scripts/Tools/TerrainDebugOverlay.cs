@@ -96,6 +96,11 @@ public class TerrainDebugOverlay : MonoBehaviour
         if (s.Coast + s.Ocean > 0)
             _text.AppendFormat(c, "Land {0:N0}  coast {1:N0}  ocean {2:N0}\n", s.Land, s.Coast, s.Ocean);
         _text.AppendFormat(c, "Jobs {0} in flight, {1:N0} queued\n", s.InFlight, s.Queued);
+        if (s.ColliderMinDepth >= 0)
+            _text.AppendFormat(c, "Colliders {0:N0} drawn from depth {1}, {2} baking\n",
+                               s.Colliders, s.ColliderMinDepth, s.Baking);
+        else
+            _text.Append("Colliders off\n");
         _text.AppendFormat(c, "Uploads {0:F0}/s, {1:F3} ms each\n", _uploadsPerSecond, _msPerUpload);
         _text.AppendFormat(c, "Rebases {0}\n", s.Rebases);
         _text.Append("depth  wanted  resident  visible\n");
