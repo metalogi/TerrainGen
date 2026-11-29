@@ -6,10 +6,10 @@ using Sonoma.Core.Surface;
 
 namespace Sonoma.Tests
 {
-    // The skybox's fade (AtmosphereParams, and SonomaSkyFactor in SonomaSky.hlsl, which repeats it
-    // in float): full sky inside the atmosphere, black above it, by the camera's altitude above the
-    // base surface; inside a cylinder the same from the wall towards the axis, and outside one from
-    // the wall itself. Pure, so it runs out of the Editor too.
+    // The skybox's old fade (AtmosphereParams), which no shader draws since Step 4 of
+    // Docs/Atmosphere_Plan.md and which Step 7 removes: full sky inside the atmosphere, black above it,
+    // by the camera's altitude above the base surface; inside a cylinder the same from the wall
+    // towards the axis, and outside one from the wall itself. Pure, so it runs out of the Editor too.
     public class AtmosphereTests
     {
         const double Thickness = 15000.0, Fade = 45000.0;

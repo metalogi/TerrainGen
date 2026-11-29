@@ -358,3 +358,60 @@ Valleys darker than ridges, through a per-vertex cavity term. Its own branch and
     `TheSettingsDefaultsAreEarthLike`, whose Rayleigh check asked for 1e-12 of a float.
   - With that check at a float's precision, the atmosphere fixtures passed 36 of 37. The 37th is the
     in-memory `HazeColor`.
+
+### 3. Building Step 4 (2026-11-29)
+
+- **The skybox draws one function.** `SonomaSkyView`, in `SonomaSky.hlsl`, gives the air's in-scatter along
+  the view ray, the night sky, and either the fallback ground or the sun's disc and glow. The skybox
+  multiplies it by the main light's colour, and names no other Sonoma function. `SonomaSkyFactor` and the
+  fade are gone from the shaders. `AtmosphereParams` keeps its C# fade, and its tests, until Step 7.
+- **The old haze stays beside the model until Step 5.** `SonomaApplyHaze`, `SonomaHazeLight` and
+  `SonomaSkyLight` still light the terrain and the sea, so their tests stand, and the sea still reflects the
+  old gradient for now. Until Step 5 the sky above the horizon and the haze in front of it are two models,
+  so a seam at the horizon is expected in play.
+- **The shell in float.** The discriminant is taken at the closest approach, `(r − |h|)(r + |h|)`, as well
+  as `c = (|p| − r)(|p| + r)`, so a grazing ray from orbit keeps its intersection: the C#'s `b² − c` would
+  lose kilometres of chord in float. The step depth switches to the midpoint form below a climb of 1e-3
+  scale heights rather than 1e-4, and `1 − exp(−x)` is a series below 1e-3, so a thin step keeps its light.
+- **One exit.** Written with the C#'s early returns, the D3D compiler warned of an uninitialised variable in
+  both cylinder branches, because it cannot follow an out parameter through an early return. The shell's
+  functions now compute every intersection and return once. HLSL's `&&` does not short-circuit anyway.
+- **The disc and the glow.**
+  - The disc is limb-darkened (`1 − 0.6 (1 − μ)`), its edge softened over its last tenth, and measured by
+    the chord `|dir − toSun|`, which keeps its digits where `1 − cos` does not.
+  - The glow falls to 1/e at six radii. It is weighted by `1 − ρM` at the camera, Mie's density there, so
+    it rises as the Mie halo it stands in for fades with altitude: 0 at the ground, nearly 1 a few scale
+    heights up, and 1 outside a ring.
+  - Both are in the colour of the sun above the air, dimmed by the view ray's transmittance.
+- **The render check.**
+  - `AtmosphereSkyTests.TheSkyboxDrawsTheModel` draws `SonomaSkyView` through a test-only probe shader,
+    `SonomaSkyProbe.shader`, one pixel per ray, into a one-row float target. It compares the pixels with
+    `AtmosphereModel` in double, at the same 16 steps and reading the same baked table.
+  - It draws 26 rays in four worlds:
+    - Earth by day, at sunset and at night, into the ground, at the sun's disc and halo, and from orbit at
+      the lit and backlit limb, the day side, space and the sun;
+    - the ring, across to its far side and out of a rim;
+    - the terrarium;
+    - a plane, from the ground and from above its air.
+  - Every ray agreed within 0.05%, against the test's 3%.
+  - The figures it prints, per unit of light:
+
+    | ray | rgb |
+    |---|---|
+    | the noon zenith | (0.045, 0.073, 0.145) |
+    | the horizon | (0.19, 0.26, 0.31) |
+    | the sunset horizon | (1.11, 0.44, 0.044) |
+    | the noon disc | 20.0 |
+    | the disc from orbit | (22.1, 23.5, 27.4) |
+    | the lit limb from orbit | (0.085, 0.18, 0.35) |
+    | the ring's far side at night | (0.17, 0.18, 0.19) |
+
+    The ring's far side is lit, because the sun that has set on the near floor is up over the far one.
+- **Tests.**
+  - `TheSkyboxDrawsTheSharedSky` is reworked:
+    - the skybox draws `SonomaSkyView` from the absolute camera, per unit of light, and names no other
+      Sonoma function;
+    - the include holds the model's functions, reads the tables `AtmosphereLuts` binds at
+      `AtmosphereTables`' sizes, and nothing fades.
+  - `TheSkyboxCompiles` now passes with no warning.
+  - The Editor's suite passed 345 and failed the four from assets edited in memory.

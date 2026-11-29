@@ -25,7 +25,7 @@ namespace Sonoma.Tests
             _luts = null;
         }
 
-        static double3[] Read(Texture2D t)
+        internal static double3[] Read(Texture2D t)
         {
             NativeArray<half4> data = t.GetPixelData<half4>(0);
             var result = new double3[data.Length];
