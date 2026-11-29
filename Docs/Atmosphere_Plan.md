@@ -280,3 +280,40 @@ Valleys darker than ridges, through a per-vertex cavity term. Its own branch and
 ---
 
 ## Amendments
+
+### 1. Building Step 2 (2026-11-28)
+
+- **The shell returns up to two pieces.** A ray across a ring leaves the band at its inner surface, crosses
+  the vacuum about the axis and enters the band again on the far side, so `AtmosphereShell.Air` returns
+  `Segments` with a count of 0, 1 or 2. A sphere and a plane always give at most one.
+- **Below the base surface.** A sphere's and a plane's air includes what lies below the base surface, as the
+  haze's does today, so a basin is hazed by the air above it. Densities read the altitude clamped at 0, so a
+  basin has the base surface's air rather than a density that grows without bound. A cylinder's air stops at
+  its wall: ground in a basin past the wall misses its last few kilometres of air. Accepted.
+- **The ground is met from the side the world is seen from:** a sphere from outside, a cylinder's wall from
+  inside, a plane from above. From outside a ring, or from a sphere's basin, a skybox ray never meets it.
+- **The step weights the species by their own depths across it.** First built with the midpoint's densities,
+  16 steps put the zenith 4% off a 512-step integration, because Mie's 1.2 km layer sits under the first 5 km
+  step. Weighted by each species' optical depth across the step it is within 3% at the zenith, 5% at the
+  horizon, and 3–5% over 30 and 120 km of ground at 6 steps (`FewStepsStayCloseToAFineIntegration`). The
+  horizon's transmittance is 4% off at 16 steps, the altitude being curved along a 1,000 km ray; only the
+  fallback ground and the sun's disc read it there.
+- **Units.** Everything is per unit of the scene's light, and radiances are in Unity's units, a physical
+  radiance times π, so a sky and a lit Lambert ground compare directly.
+- **What the defaults give** (`AtmosphereScattering.EarthLike` on Earth, 2 m up, linear, per unit of light):
+
+  | sun | zenith | horizon, away from the sun | sun's light at the ground |
+  |---|---|---|---|
+  | 60° | (0.042, 0.069, 0.141) | (0.20, 0.25, 0.29) | (0.99, 0.98, 0.96) |
+  | 20° | (0.022, 0.041, 0.080) | (0.21, 0.25, 0.23) | (0.87, 0.77, 0.58) |
+  | 5° | (0.017, 0.027, 0.037) | (0.14, 0.10, 0.03) | (0.50, 0.28, 0.07) |
+  | −3° | (0.0030, 0.0036, 0.0056) | | 0 |
+  | −20° | the night floor, (0.0015, 0.002, 0.004) | | 0 |
+
+  Ground of albedo 0.2 lit by the noon sun is about 0.17: darker than the horizon, brighter than the zenith.
+  The zenith brighter than the ground too is `SkyIntensity`'s, for the tuning in Step 7.
+- **Tests.** `AtmosphereModelTests`, 16 of them, pure: the shell on every topology and against a point test
+  along 1,600 random rays, the transmittance, the steps, and the user's requirements as numbers. 22 with
+  `AtmosphereTests` passed in the harness; the Editor's suite passed 334 with four failures, all four in tests
+  that read assets the Editor holds edited in memory (the sky off in `TerrainBiomes.mat` and `Ocean.mat`,
+  Earth's `HazeColor`, Grassland's colour), none touching these files.
