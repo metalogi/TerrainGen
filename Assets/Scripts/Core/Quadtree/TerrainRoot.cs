@@ -54,6 +54,8 @@ namespace Sonoma.Core.Quadtree
         LodSelector         _selector;
         ChunkPool           _pool;
         MacroMaps           _macro;
+        SurfaceDef          _macroSurface;      // what the kept maps were built for (Rebuild)
+        int                 _macroResolution;
         HeightParams        _params;
         OceanParams         _ocean;
         OceanWave[]         _waves;   // null for a flat sea or no ocean
@@ -233,7 +235,9 @@ namespace Sonoma.Core.Quadtree
         // a value changed in the inspector during play takes effect. With macro false the macro
         // maps are kept, Earth's 2.2 s of startup; a change to anything they are built from --
         // the macro, continent or erosion settings, or the height parameters erosion reads --
-        // needs macro true. The frame log carries on across it, and a freeze stays where it was.
+        // needs macro true. A changed surface or chunk resolution rebuilds them either way, since
+        // maps laid out for the old one would be read past their end. The frame log carries on
+        // across it, and a freeze stays where it was.
         public void Rebuild(bool macro)
         {
             Teardown(keepMacro: !macro);
@@ -314,8 +318,23 @@ namespace Sonoma.Core.Quadtree
             }
 
             // Before the scheduler, whose jobs read it; built on workers and waited for, once. A
-            // Rebuild that keeps the maps finds them here.
-            if (_macro == null) _macro = BuildMacro();
+            // Rebuild that keeps the maps finds them here -- unless the surface or the resolution
+            // has changed since they were built. The maps are addressed by root quad and laid out
+            // by resolution, and MacroLayout.Index does not clamp a quad, so maps built for six
+            // quads read past their end on an 8 x 4 cylinder, in every sample job and in HeightAt.
+            if (_macro != null && !(_macroSurface.Equals(Surface) && _macroResolution == Settings.ChunkResolution))
+            {
+                Debug.Log("[TerrainRoot] The surface or the chunk resolution changed since the macro maps " +
+                          "were built, so the rebuild builds them again.");
+                _macro.Dispose();
+                _macro = null;
+            }
+            if (_macro == null)
+            {
+                _macro           = BuildMacro();
+                _macroSurface    = Surface;
+                _macroResolution = Settings.ChunkResolution;
+            }
 
             // The flattened world the LOD measures in, which needs a bound on the terrain's height,
             // and so the macro layer's. Before the selector, which copies the LodMath.
