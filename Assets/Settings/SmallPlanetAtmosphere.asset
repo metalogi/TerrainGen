@@ -15,19 +15,19 @@ MonoBehaviour:
   Height: 80000
   RayleighScatter: {x: 5.8, y: 13.5, z: 33.1}
   RayleighScaleHeight: 8000
-  MieScatter: 20
+  MieScatter: 8
   MieAbsorption: 0.1
   MieScaleHeight: 1200
   MieAnisotropy: 0.76
   OzoneAbsorption: {x: 0.65, y: 1.881, z: 0.085}
   OzoneCentre: 25000
   OzoneWidth: 30000
-  SkyIntensity: 1
+  SkyIntensity: 2
   MultiScatter: 0.5
   GroundAlbedo: {r: 0.484, g: 0.484, b: 0.484, a: 1}
   NightSky: {r: 0.0194, g: 0.0258, b: 0.0509, a: 1}
   NightAmbient: {r: 0.0999, g: 0.112, b: 0.1426, a: 1}
   RimStrength: 0
-  SunAngularRadius: 0.5
-  SunDiscIntensity: 20
+  SunAngularRadius: 1
+  SunDiscIntensity: 5
   SunGlowStrength: 0.5
