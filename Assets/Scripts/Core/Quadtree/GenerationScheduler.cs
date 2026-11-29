@@ -136,6 +136,13 @@ namespace Sonoma.Core.Quadtree
         public int QueuedCount   => _heap.Count;
         public int InFlightCount => _inFlight.Count;
 
+        // Every chunk uploaded since this scheduler was made, and the main thread's time in them,
+        // for the debug overlay (M6b, step 1), which turns the difference over its window into a
+        // rate and a time per chunk. Timed by Stopwatch timestamps, so they run in a release build
+        // too, where the Upload marker records nothing.
+        public long   UploadCount        { get; private set; }
+        public double UploadMilliseconds { get; private set; }
+
         // macro is the terrain's macro maps, which must outlive this scheduler: Dispose
         // completes every job that reads them, and only then may they be freed. Null means no
         // macro layer, and the scheduler then makes and owns a disabled one-texel map, because
@@ -351,6 +358,7 @@ namespace Sonoma.Core.Quadtree
         void Upload(Pending p)
         {
             using var marker = s_Upload.Auto();
+            long started = Stopwatch.GetTimestamp();
 
             // The job wrote the indices and submeshes, for the kind it decided (S1); the chunk
             // takes that kind's materials, one per submesh.
@@ -375,6 +383,8 @@ namespace Sonoma.Core.Quadtree
             if (NameChunks) chunk.gameObject.name = $"Chunk_q{p.Node.Quad}_d{p.Node.Depth}_{p.Node.X}_{p.Node.Y}";
 
             p.DisposeBuffers();
+            UploadCount++;
+            UploadMilliseconds += (Stopwatch.GetTimestamp() - started) * 1000.0 / Stopwatch.Frequency;
             ChunkReady?.Invoke(new Result(p.Node, chunk, minH, maxH));
         }
 

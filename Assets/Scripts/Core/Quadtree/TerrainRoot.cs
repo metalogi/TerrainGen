@@ -162,7 +162,88 @@ namespace Sonoma.Core.Quadtree
         public int VisibleChunks  => _selector != null ? _selector.VisibleCount  : 0;
         public int InFlightJobs   => _scheduler != null ? _scheduler.InFlightCount : 0;
 
-        void Start()
+        // -- The debug overlay's controls and stats (M6b) ----------------------
+
+        // Whether the terrain is built: Start, or a Rebuild, got as far as the selector.
+        public bool IsBuilt => _selector != null;
+
+        // While on, LOD selection and the morph both measure from the absolute point the camera was
+        // at when it froze, so the camera can fly out and look at the frozen tree. Both, because a
+        // morph measured from somewhere else than the selection cracks every LOD boundary. The point
+        // is absolute, so a rebase does not move it: each frame takes it back into render space
+        // against the current origin (FrozenRenderPosition).
+        public bool FreezeLod
+        {
+            get => _frozen;
+            set
+            {
+                if (value && !_frozen)
+                {
+                    Vector3 camera = ViewPositionRenderSpace();
+                    _frozenView = WorldOriginSystem.WorldOrigin + new double3(camera.x, camera.y, camera.z);
+                }
+                _frozen = value;
+            }
+        }
+        bool    _frozen;
+        double3 _frozenView;
+
+        // The absolute point the LOD is frozen at; meaningful only while FreezeLod is on.
+        public double3 FrozenViewPoint => _frozenView;
+
+        // A frozen absolute point in render space against an origin: what Update measures from
+        // while frozen. Narrowed once, from the double difference.
+        public static Vector3 FrozenRenderPosition(double3 frozen, double3 origin) => (Vector3)(float3)(frozen - origin);
+
+        long  _updateTicks;
+        float _updateMs;
+
+        // Fills the caller's struct; nothing allocates. All zero until the terrain is built.
+        public void GetStats(ref TerrainStats stats)
+        {
+            stats          = default;
+            stats.Frozen   = _frozen;
+            stats.Rebases  = WorldOriginSystem.ActiveRebaseCount;
+            stats.MaxDepth = Settings != null ? Settings.MaxDepth : 0;
+            if (_selector == null) return;
+            stats.Wanted   = _selector.WantedCount;
+            stats.Resident = _selector.ResidentCount;
+            stats.Visible  = _selector.VisibleCount;
+            stats.Land     = _selector.ResidentLand;
+            stats.Coast    = _selector.ResidentCoast;
+            stats.Ocean    = _selector.ResidentOcean;
+            stats.InFlight = _scheduler.InFlightCount;
+            stats.Queued   = _scheduler.QueuedCount;
+            stats.UpdateMs = _updateMs;
+            stats.Uploads  = _scheduler.UploadCount;
+            stats.UploadMs = _scheduler.UploadMilliseconds;
+        }
+
+        // The tree by depth (LodSelector.CountByDepth); each array needs MaxDepth + 1 slots.
+        public void CountByDepth(int[] wanted, int[] resident, int[] visible)
+        {
+            if (_selector != null) _selector.CountByDepth(wanted, resident, visible);
+        }
+
+        // For tests and tools: every node wanted this frame. Allocates an iterator.
+        public System.Collections.Generic.IEnumerable<NodeId> WantedNodes() =>
+            _selector != null ? _selector.WantedNodes() : System.Array.Empty<NodeId>();
+
+        // Tears the terrain down and builds it again from the current settings (M6b, step 5), so
+        // a value changed in the inspector during play takes effect. With macro false the macro
+        // maps are kept, Earth's 2.2 s of startup; a change to anything they are built from --
+        // the macro, continent or erosion settings, or the height parameters erosion reads --
+        // needs macro true. The frame log carries on across it, and a freeze stays where it was.
+        public void Rebuild(bool macro)
+        {
+            Teardown(keepMacro: !macro);
+            enabled = true;
+            Build();
+        }
+
+        void Start() => Build();
+
+        void Build()
         {
             if (Settings == null)
             {
@@ -232,8 +313,9 @@ namespace Sonoma.Core.Quadtree
                 return;
             }
 
-            // Before the scheduler, whose jobs read it; built on workers and waited for, once.
-            _macro = BuildMacro();
+            // Before the scheduler, whose jobs read it; built on workers and waited for, once. A
+            // Rebuild that keeps the maps finds them here.
+            if (_macro == null) _macro = BuildMacro();
 
             // The flattened world the LOD measures in, which needs a bound on the terrain's height,
             // and so the macro layer's. Before the selector, which copies the LodMath.
@@ -274,10 +356,10 @@ namespace Sonoma.Core.Quadtree
                                          Settings.MaxResidentChunks);
             _scheduler.ChunkReady += _selector.OnChunkReady;
 
-            if (TerrainFrameLog.Active(FrameLog))
+            if (_frameLog == null && TerrainFrameLog.Active(FrameLog))
                 _frameLog = new TerrainFrameLog(FrameLogCapacity, gameObject.scene.name);
 
-            PushShaderGlobals(LodViewPosition(ViewPositionRenderSpace()));
+            PushShaderGlobals(LodViewPosition(MeasuredFrom()));
         }
 
         // Everything the vertex shader needs to run the morph.
@@ -450,14 +532,19 @@ namespace Sonoma.Core.Quadtree
             _                      => SurfaceDef.PlaneGrid(TileSize, Cols, Rows),
         };
 
-        void Update()
+        void Update() => RunFrame();
+
+        // One frame of the terrain: what Update does, public so a test can drive it in edit mode.
+        public void RunFrame()
         {
             if (_selector == null) return;
+            long started = System.Diagnostics.Stopwatch.GetTimestamp();
 
             // Read the camera once and feed both from it. The shader morphs by a per-vertex
             // distance and the selector splits by a per-node one; they are only guaranteed to
-            // describe the same world if they are measured from the same point.
-            Vector3 camera = ViewPositionRenderSpace();
+            // describe the same world if they are measured from the same point. While frozen that
+            // point is the frozen one, for both.
+            Vector3 camera = MeasuredFrom();
             Vector3 view   = LodViewPosition(camera);
 
             // The previous frame, before this one changes anything.
@@ -468,7 +555,14 @@ namespace Sonoma.Core.Quadtree
             using (s_PushGlobals.Auto()) PushShaderGlobals(view);
             using (s_Select.Auto())      _selector.Run(WorldOriginSystem.WorldOrigin + new double3(view.x, view.y, view.z));
             using (s_Generate.Auto())    _scheduler.Update();
+
+            _updateMs = (float)((System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000.0 /
+                                System.Diagnostics.Stopwatch.Frequency);
         }
+
+        // The point this frame measures from, in render space: the camera, or the frozen point.
+        Vector3 MeasuredFrom() =>
+            _frozen ? FrozenRenderPosition(_frozenView, WorldOriginSystem.WorldOrigin) : ViewPositionRenderSpace();
 
         // The three parts of Update (M6a, step 1); LodSelector and GenerationScheduler mark their
         // own phases inside the last two. Unity's own sample for this callback encloses all three,
@@ -507,12 +601,22 @@ namespace Sonoma.Core.Quadtree
             return cam != null ? cam.transform.position : Vector3.zero;
         }
 
-        void OnDestroy()
+        void OnDestroy() => Shutdown();
+
+        // Everything Start or a Rebuild made, gone. OnDestroy calls it; public for a test that
+        // builds the terrain in edit mode, where OnDestroy does not run.
+        public void Shutdown()
         {
             // First, so its summary lands with the selector's and the rebases'.
             _frameLog?.Finish();
             _frameLog = null;
+            Teardown(keepMacro: false);
+        }
 
+        // Everything Build made, in the order it has to go. With keepMacro the macro maps stay for
+        // the next Build, which then skips their build (Rebuild).
+        void Teardown(bool keepMacro)
+        {
             if (_scheduler != null && _selector != null)
                 _scheduler.ChunkReady -= _selector.OnChunkReady;
             // The rebase event is static and outlives this component.
@@ -521,11 +625,17 @@ namespace Sonoma.Core.Quadtree
 
             _selector?.Dispose();
             _scheduler?.Dispose();
+            _selector  = null;
+            _scheduler = null;
             // After the scheduler, which completes the in-flight jobs that read the maps.
             // Freed first, they throw in the Editor and are read after free in a build.
-            _macro?.Dispose();
-            _macro = null;
+            if (!keepMacro)
+            {
+                _macro?.Dispose();
+                _macro = null;
+            }
             _pool?.Dispose();
+            _pool = null;
         }
     }
 }

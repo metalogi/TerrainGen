@@ -104,6 +104,36 @@ namespace Sonoma.Tests
             _oceanMaterial = null; _terrainMaterial = null;
         }
 
+        // The debug overlay's table by depth (M6b, step 1) against the selector's own accessors, part
+        // way through a fill, so some nodes are wanted and not resident and some resident and
+        // hidden; and the count allocates nothing.
+        [Test]
+        public void CountByDepthMatchesTheNodes()
+        {
+            Build(maxResidentChunks: 0);
+            for (int i = 0; i < 6; i++) Frame();
+
+            var wanted   = new int[NodeId.MaxAddressableDepth + 1];
+            var resident = new int[wanted.Length];
+            var visible  = new int[wanted.Length];
+            _selector.CountByDepth(wanted, resident, visible);
+            int allocations = GcAllocations.Count(() => _selector.CountByDepth(wanted, resident, visible));
+
+            var w = new int[wanted.Length]; var r = new int[wanted.Length]; var v = new int[wanted.Length];
+            foreach (var node in _selector.WantedNodes())
+            {
+                w[node.Depth]++;
+                if (_selector.IsResident(node)) r[node.Depth]++;
+                if (_selector.IsVisible(node))  v[node.Depth]++;
+            }
+            CollectionAssert.AreEqual(w, wanted,   "wanted by depth");
+            CollectionAssert.AreEqual(r, resident, "resident by depth");
+            CollectionAssert.AreEqual(v, visible,  "visible by depth");
+            Assert.Less(r.Sum(), w.Sum(), "every node was resident, so the fill was not part way");
+            Assert.Less(v.Sum(), r.Sum(), "every resident node was visible");
+            Assert.AreEqual(0, allocations, "the count allocated");
+        }
+
         // One frame: the selector decides, then the scheduler lands whatever finished. That
         // is the order TerrainRoot uses, and the order the atomic-swap guarantee depends on.
         void Frame()

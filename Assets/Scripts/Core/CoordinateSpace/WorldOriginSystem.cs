@@ -97,6 +97,15 @@ namespace Sonoma.Core.CoordinateSpace
         // terrain's frame log; 0 with no system or nothing reporting.
         public static float ActiveViewClearance => _active != null ? _active.ViewClearance : 0f;
 
+        // The system in the scene, or null: for tools that move the world (the debug overlay's
+        // jump), and the rebases it has made, for the overlay's count.
+        public static WorldOriginSystem Active => _active;
+        public static int ActiveRebaseCount => _active != null ? _active.RebaseCount : 0;
+
+        // Makes this the scene's system, as Awake does in play: for one added in edit mode, where
+        // Awake does not run, so that a test's camera is the one the terrain measures from.
+        public void MakeActive() => _active = this;
+
         // Raised by ShiftOrigin after WorldOrigin has moved and every render-space position with
         // it, for render-space state that cannot be moved by adding a float delta and has to be
         // recomputed from the origin in double: the waves' phase offsets (OceanWaveGlobals).
@@ -185,12 +194,22 @@ namespace Sonoma.Core.CoordinateSpace
         // every chunk recomputed from its anchor, every tracked transform shifted by the delta,
         // and the view position the morph measures from. The camera is the caller's to move;
         // LateUpdate zeroes it.
-        public void ShiftOrigin(Vector3 shift)
+        public void ShiftOrigin(Vector3 shift) =>
+            MoveOrigin(WorldOrigin + new double3(shift.x, shift.y, shift.z), shift);
+
+        // Puts the origin exactly on an absolute point (M6b, step 4), for a jump of any distance:
+        // shifting by a float delta megametres long would land it up to half a metre off at Earth
+        // radius. The chunks are recomputed from their anchors against it, as on any rebase;
+        // tracked transforms and the view position move by the delta in float, which is all they
+        // have. The camera is the caller's to place.
+        public void RebaseTo(double3 origin) => MoveOrigin(origin, (Vector3)(float3)(origin - WorldOrigin));
+
+        void MoveOrigin(double3 origin, Vector3 shift)
         {
             using var marker = ShiftMarker.Auto();
             long started = System.Diagnostics.Stopwatch.GetTimestamp();
 
-            WorldOrigin += new double3(shift.x, shift.y, shift.z);
+            WorldOrigin = origin;
 
             // Every chunk, including any held inactive, so a chunk shown later is already
             // in the right place.
