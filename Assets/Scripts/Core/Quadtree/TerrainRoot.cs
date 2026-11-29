@@ -90,17 +90,10 @@ namespace Sonoma.Core.Quadtree
         static readonly int     BiomeColorsId   = Shader.PropertyToID("_SonomaBiomeColors");
         readonly        Vector4[] _biomeColors  = new Vector4[Biomes.MaxBiomes];
 
-        // The sky the _SONOMA_SKY shader path lights and hazes by, from this scene's
-        // TerrainSettings; globals because the material is shared by scenes with different skies.
-        static readonly int     SkyAmbientId    = Shader.PropertyToID("_SonomaSkyAmbient");
-        static readonly int     GroundAmbientId = Shader.PropertyToID("_SonomaGroundAmbient");
-        static readonly int     HazeId          = Shader.PropertyToID("_SonomaHaze");
+        // The surface the sky's shell is found on: its type, radius and a cylinder's length. A global,
+        // with the atmosphere's (AtmosphereLuts.PushModel), because the material is shared by scenes
+        // with different skies; pushed in every scene, so none inherits another's sky.
         static readonly int     SurfaceId       = Shader.PropertyToID("_SonomaSurface");
-        // The atmosphere the skybox fades by and the sky gradient it and the sea's reflection rise
-        // by (AtmosphereParams.ShaderParams); pushed in every scene, so none inherits another's sky.
-        public const string AtmosphereGlobal = "_SonomaAtmosphere";
-        static readonly int     AtmosphereId    = Shader.PropertyToID(AtmosphereGlobal);
-        AtmosphereParams        _atmosphere;
 
         // The scattering model and its baked tables (Docs/Atmosphere_Plan.md, A3), from the
         // Atmosphere's settings. Baked in Build and again whenever the settings' Version moves, so
@@ -121,11 +114,6 @@ namespace Sonoma.Core.Quadtree
         // 0 with no ocean, which keeps every skirt.
         public const string OceanOverlapGlobal = "_SonomaOceanOverlap";
         static readonly int     OceanOverlapId  = Shader.PropertyToID(OceanOverlapGlobal);
-
-        // Koschmieder's constant, ln 50: the optical depth at which haze has taken all but 2% of
-        // a dark object's contrast against the sky, which is what "visibility" means. So a
-        // visibility of V metres is a density of 3.912 / V per metre.
-        const float VisibilityOpticalDepth = 3.912f;
 
         // Terrain height above the base surface at a base-surface point, in metres, at full
         // detail. For tools: TopologyFlyCamera scales its speed by clearance above the ground,
@@ -349,17 +337,12 @@ namespace Sonoma.Core.Quadtree
                 _params = _params.WithShore(Settings.SeaLevel, Settings.ShoreLead, Settings.ShoreReferenceSize);
             _lod    = LodMath.Create(Surface, Settings, _params);
             FillBiomeColors();
-            // The atmosphere the skybox draws, validated once. Without one the sky is black, and so
-            // is the colour any haze fades to.
-            _atmosphere = ResolveAtmosphere(Settings);
+            // The atmosphere's model and tables, validated and baked. Without one the sky is black
+            // and nothing hazes.
             _airVersion = int.MinValue;
             RefreshAir();
             if (_hasAir)
                 Debug.Log($"[TerrainRoot] Baked the atmosphere's tables in {_luts.LastBakeMs:F1} ms.");
-            if (Settings.Atmosphere == null && Settings.HazeVisibility > 0f)
-                Debug.LogWarning("[TerrainRoot] The TerrainSettings have haze and no Atmosphere, which holds " +
-                                 "the haze's colour: the terrain fades to black with distance. Assign an " +
-                                 "AtmosphereSettings.");
 
             if (_params.IsOctaveStarved(Settings.MaxDepth))
                 Debug.LogWarning(
@@ -486,14 +469,12 @@ namespace Sonoma.Core.Quadtree
             Shader.SetGlobalFloat(OceanOverlapId, _ocean.Enabled ? _ocean.TerrainOverlap : 0f);
         }
 
-        // Every frame rather than once, like the morph ranges, and so that the sky can be tuned
-        // in the inspector during play. A handful of multiplies; nothing allocates.
-        //
-        // The atmosphere's extent is the one validated in Start; its colour is read live, as the
-        // other colours are, so it can be tuned in play.
+        // Every frame rather than once, like the morph ranges, and so that the sky can be tuned in the
+        // inspector during play: a change to the Atmosphere's settings bakes its tables again here.
+        // Otherwise a handful of global pushes; nothing allocates.
         void PushSky()
         {
-            PushSky(Settings, Surface, _atmosphere);
+            PushSurface(Surface);
             RefreshAir();
             if (_hasAir)
             {
@@ -558,28 +539,10 @@ namespace Sonoma.Core.Quadtree
             RenderSettings.ambientProbe = _luts.AmbientProbe(_air, p, toSun, AtmosphereLuts.LightColour(sun, Linear));
         }
 
-        static void PushSky(TerrainSettings settings, in SurfaceDef surface, in AtmosphereParams atmosphere)
-        {
-            bool  linear  = QualitySettings.activeColorSpace == ColorSpace.Linear;
-            Color sky     = linear ? settings.SkyAmbient.linear    : settings.SkyAmbient;
-            Color ground  = linear ? settings.GroundAmbient.linear : settings.GroundAmbient;
-            Color air     = settings.Atmosphere != null ? settings.Atmosphere.HazeColor : Color.black;
-            Color haze    = linear ? air.linear : air;
-            float density = settings.HazeVisibility > 0f ? VisibilityOpticalDepth / settings.HazeVisibility : 0f;
-            Shader.SetGlobalVector(SkyAmbientId,    new Vector4(sky.r, sky.g, sky.b, 0f));
-            Shader.SetGlobalVector(GroundAmbientId, new Vector4(ground.r, ground.g, ground.b, 0f));
-            Shader.SetGlobalVector(HazeId,          new Vector4(haze.r, haze.g, haze.b, density));
-            // w is a cylinder's length, where its air's rims are (AtmosphereShell).
-            Shader.SetGlobalVector(SurfaceId,       new Vector4((float)surface.Type, (float)surface.Radius,
-                                                                1f / Mathf.Max(settings.HazeScaleHeight, 1f),
-                                                                (float)surface.Length));
-            float4 a = atmosphere.ShaderParams;
-            Shader.SetGlobalVector(AtmosphereId,    new Vector4(a.x, a.y, a.z, a.w));
-        }
-
-        // The scene's atmosphere, or none: a black sky.
-        static AtmosphereParams ResolveAtmosphere(TerrainSettings settings) =>
-            settings.Atmosphere != null ? settings.Atmosphere.ToParams() : default;
+        // _SonomaSurface: (type, radius, 0, a cylinder's length), the length being where its air's
+        // rims are (AtmosphereShell).
+        static void PushSurface(in SurfaceDef surface) =>
+            Shader.SetGlobalVector(SurfaceId, new Vector4((float)surface.Type, (float)surface.Radius, 0f, (float)surface.Length));
 
         // The skybox reads the sky's globals in edit mode too, where nothing else pushes them, so the
         // Scene and Game views would show a black sky until play. OnValidate runs when the scene
@@ -599,7 +562,7 @@ namespace Sonoma.Core.Quadtree
             try
             {
                 SurfaceDef surface = BuildSurface();
-                PushSky(Settings, surface, ResolveAtmosphere(Settings));
+                PushSurface(surface);
                 AtmosphereSettings air = Settings.Atmosphere;
                 if (air == null)
                 {

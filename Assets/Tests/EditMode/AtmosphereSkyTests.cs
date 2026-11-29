@@ -75,8 +75,23 @@ namespace Sonoma.Tests
             }
         }
 
-        // Each scene runs its world's atmosphere, through its TerrainSettings, and each asset is one
-        // AtmosphereParams accepts.
+        // The surface a scene's TerrainRoot builds, read from the scene file.
+        static SurfaceDef SceneSurface(string scene)
+        {
+            string root = SceneConfig.TerrainRoot(scene);
+            double Number(string field) => double.Parse(SceneConfig.Field(root, field, @"(\S+)"), CultureInfo.InvariantCulture);
+            switch ((SurfaceType)(int)Number("Topology"))
+            {
+                case SurfaceType.CubeSphere: return SurfaceDef.CubeSphere(Number("Radius"));
+                case SurfaceType.Cylinder:   return SurfaceDef.Cylinder(Number("Radius"), Number("Length"), (int)Number("Cols"), (int)Number("Rows"));
+                default:                     return SurfaceDef.PlaneGrid(Number("TileSize"), (int)Number("Cols"), (int)Number("Rows"));
+            }
+        }
+
+        // Each scene runs its world's air (A8), through its TerrainSettings. Each asset is one the
+        // model accepts on that world's surface, holds none of the fields the model replaced, and gives
+        // a day sky that is blue overhead and paler at the horizon at the base surface. The planets'
+        // and rings' air reaches 80 km, Earth's; the terrarium's fills its drum.
         [Test]
         public void EveryWorldHasItsAtmosphere()
         {
@@ -88,27 +103,53 @@ namespace Sonoma.Tests
                 var atmosphere = AssetDatabase.LoadAssetAtPath<AtmosphereSettings>(s.Atmosphere);
                 Assert.IsNotNull(atmosphere, $"{s.Atmosphere} is missing or is not an AtmosphereSettings");
                 Assert.AreEqual(atmosphere, settings.Atmosphere, $"{path}: Atmosphere");
-                Assert.IsTrue(atmosphere.ToParams().Enabled, $"{s.Atmosphere}");
 
-                // The haze's colour moved here from TerrainSettings, unchanged, and the sea's
-                // gradient from Ocean.mat's default, so the terrain and the sea draw what they drew.
-                Assert.AreEqual(new Color(0.5f, 0.6f, 0.75f, 1f), atmosphere.HazeColor, $"{s.Atmosphere}: HazeColor");
-                Assert.AreEqual(0.35f, atmosphere.SkyGradientHeight, $"{s.Atmosphere}: SkyGradientHeight");
+                string text = System.IO.File.ReadAllText(s.Atmosphere);
+                foreach (string old in new[] { "Thickness:", "FadeDistance:", "HazeColor:", "SkyGradientHeight:" })
+                    StringAssert.DoesNotContain(old, text, $"{s.Atmosphere} still holds {old}");
+                foreach (string old in new[] { "SkyAmbient:", "GroundAmbient:", "HazeVisibility:", "HazeScaleHeight:" })
+                    StringAssert.DoesNotContain(old, System.IO.File.ReadAllText(path), $"{path} still holds {old}");
+
+                SurfaceDef surface = SceneSurface(s.Scene);
+                var model = AtmosphereModel.Create(surface, atmosphere.ToScattering(linear: true));
+                AtmosphereTables.Frame(surface, model.Air.Height, 2.0, math.sin(math.radians(60.0)), out double3 p, out double3 toSun);
+                double3 zenith  = model.Sky(p, new double3(0, 1, 0), toSun, 32);
+                double3 horizon = model.Sky(p, math.normalize(new double3(-1, 0.05, 0.3)), toSun, 32);
+                Assert.Greater(zenith.z, 1.5 * zenith.x, $"{s.Scene}: the noon sky overhead is not blue, {zenith}");
+                Assert.Greater(horizon.x / horizon.z, zenith.x / zenith.z, $"{s.Scene}: the horizon is not paler than the zenith");
+
+                if (s.Scene == "TerrariumStress")
+                    Assert.GreaterOrEqual((double)atmosphere.Height, surface.Radius, "the terrarium's axis is above its air");
+                else if (s.Scene != "SampleScene")
+                    Assert.AreEqual(80000f, atmosphere.Height, $"{s.Atmosphere}: Height");
             }
+        }
 
-            // The terrarium's air fills it: its axis, 10 km in, is inside the atmosphere.
-            var terrarium = AssetDatabase.LoadAssetAtPath<AtmosphereSettings>("Assets/Settings/TerrariumAtmosphere.asset");
-            double radius = double.Parse(SceneConfig.Field(SceneConfig.TerrainRoot("TerrariumStress"), "Radius", @"(\S+)"),
-                                         CultureInfo.InvariantCulture);
-            Assert.GreaterOrEqual((double)terrarium.Thickness, radius, "the terrarium's axis is above its air");
-            // The planets' and rings' air reaches past the haze's scale height many times, and the
-            // sky is black long before orbit.
-            foreach (string world in new[] { "Earth", "SmallPlanet", "Ringworld", "NarrowRing" })
+        // The stress scenes' bloom (A8): their volume runs StressSceneProfile, whose bloom starts above
+        // the brightest sky, so the sun's disc and glints bloom and the sky does not. SampleScene keeps
+        // SampleSceneProfile.
+        [Test]
+        public void TheStressScenesBloomTheSun()
+        {
+            const string stress = "Assets/Settings/StressSceneProfile.asset", sample = "Assets/Settings/SampleSceneProfile.asset";
+            // Read as text, as the scenes are: the test assembly references no render pipeline.
+            string text  = System.IO.File.ReadAllText(stress);
+            int    start = text.IndexOf("m_Name: Bloom", System.StringComparison.Ordinal);
+            Assert.GreaterOrEqual(start, 0, $"{stress} has no bloom");
+            int    end   = text.IndexOf("--- !u!", start, System.StringComparison.Ordinal);
+            string bloom = text.Substring(start, (end < 0 ? text.Length : end) - start);
+            float Value(string field) => float.Parse(System.Text.RegularExpressions.Regex.Match(bloom,
+                $@"\n  {field}:\s*\n\s*m_OverrideState: 1\s*\n\s*m_Value: (\S+)").Groups[1].Value, CultureInfo.InvariantCulture);
+            StringAssert.Contains("active: 1", bloom, "the bloom is off");
+            Assert.Greater(Value("threshold"), 1.5f, "bloom starts within the sky's brightness");
+            Assert.Greater(Value("intensity"), 0f, "no bloom");
+
+            foreach (var s in Scenes)
             {
-                var a = AssetDatabase.LoadAssetAtPath<AtmosphereSettings>($"Assets/Settings/{world}Atmosphere.asset");
-                var t = AssetDatabase.LoadAssetAtPath<TerrainSettings>($"Assets/Settings/{world}TerrainSettings.asset");
-                Assert.GreaterOrEqual(a.Thickness, 3f * t.HazeScaleHeight, $"{world}: the sky dims inside the haze");
-                Assert.LessOrEqual(a.Thickness + a.FadeDistance, 100000f, $"{world}: the sky is not black by 100 km");
+                string want = AssetDatabase.AssetPathToGUID(s.Scene == "SampleScene" ? sample : stress);
+                string scene = System.IO.File.ReadAllText($"Assets/Scenes/{s.Scene}.unity");
+                StringAssert.Contains($"sharedProfile: {{fileID: 11400000, guid: {want}, type: 2}}", scene,
+                    $"{s.Scene} does not run {(s.Scene == "SampleScene" ? sample : stress)}");
             }
         }
 

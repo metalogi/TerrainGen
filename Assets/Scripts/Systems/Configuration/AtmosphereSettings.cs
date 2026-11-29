@@ -4,48 +4,17 @@ using Sonoma.Core.Rendering;
 
 namespace Sonoma.Systems.Configuration
 {
-    // A world's atmosphere: how far it reaches, and the colour of its air. Referenced from
-    // TerrainSettings.Atmosphere, one asset per world.
+    // A world's air (Docs/Atmosphere_Plan.md, A8): the one home of its sky's settings, one asset per
+    // world, referenced from TerrainSettings.Atmosphere. None there is no air: a black sky and no haze.
     //
-    // The colour is the haze's, the one home it has: the terrain and the sea fade to it with
-    // distance under _SONOMA_SKY, and the skybox (SonomaSkybox.shader) is that same colour, lit the
-    // same way, at the horizon, rising to TerrainSettings.SkyAmbient overhead. So the far terrain
-    // meets the sky with no seam, and the sea reflects the sky the camera sees.
-    //
-    // Above the atmosphere the skybox is black: on a sphere by the camera's altitude above the base
-    // surface; inside a cylinder likewise, measured from the wall towards the axis; outside a
-    // cylinder from the wall itself, since the air is held inside. See AtmosphereParams.
-    //
-    // Validated once, by AtmosphereParams.Create, when the terrain starts.
+    // AtmosphereModel reads it, through ToScattering, and AtmosphereLuts bakes its tables from that;
+    // the skybox, the terrain and the sea all draw the one model, so the sky's colour, the sunlight,
+    // the ambient and the haze come from these fields alone. Validated by AtmosphereModel.Create when
+    // the terrain starts and whenever the inspector changes them; a value it refuses keeps the last
+    // good tables. Defaults are AtmosphereScattering.EarthLike, with colours in sRGB.
     [CreateAssetMenu(fileName = "Atmosphere", menuName = "Sonoma/Atmosphere Settings")]
     public class AtmosphereSettings : ScriptableObject
     {
-        [Header("Extent")]
-        [Tooltip("Metres above the base surface up to which the sky is at full colour. Inside a cylinder " +
-                 "it is measured from the wall towards the axis; a camera outside one fades from the wall.")]
-        [Min(0f)]
-        public float Thickness = 15000f;
-        [Tooltip("Metres past the Thickness, or past a cylinder's wall from outside, over which the sky " +
-                 "fades to black.")]
-        [Min(1f)]
-        public float FadeDistance = 45000f;
-
-        [Header("Colour")]
-        [Tooltip("The colour of the air: the haze the terrain and sea fade to with distance, and the sky " +
-                 "at the horizon. Lit by the sun on the day side and by TerrainSettings.SkyAmbient alone " +
-                 "on the night side.")]
-        public Color HazeColor = new Color(0.5f, 0.6f, 0.75f, 1f);
-        [Tooltip("The sine of the elevation at which the sky has risen from the haze at the horizon to " +
-                 "TerrainSettings.SkyAmbient overhead. The sea's reflection rises by the same gradient.")]
-        [Range(0.01f, 1f)]
-        public float SkyGradientHeight = (float)AtmosphereParams.DefaultSkyGradientHeight;
-
-        public AtmosphereParams ToParams() => AtmosphereParams.Create(Thickness, FadeDistance, SkyGradientHeight);
-
-        // ---- The scattering model (Docs/Atmosphere_Plan.md, A4 and A8) ---------------------------
-        // Read by AtmosphereModel and baked into its tables. The fields above go when the shaders read
-        // only these (Step 7). Defaults are AtmosphereScattering.EarthLike.
-
         [Header("Air")]
         [Tooltip("Metres above the base surface to the top of the air: where it stops scattering, and what a " +
                  "camera outside sees as the limb. Inside a cylinder, measured from the wall towards the axis; " +

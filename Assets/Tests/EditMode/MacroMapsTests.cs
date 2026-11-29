@@ -642,12 +642,12 @@ namespace Sonoma.Tests
                 }
 
                 // And the scene draws with the biome material, keyword on (C9), and with its sky:
-                // the sky keyword on and haze configured (M5b).
+                // the sky keyword on and its air assigned (M5b; Docs/Atmosphere_Plan.md, A8).
                 var material = SceneMaterial(root, out string materialPath);
                 Assert.AreEqual(BiomeMaterial, materialPath, $"{m.Scene}: chunk material");
                 Assert.IsTrue(material.IsKeywordEnabled(BiomeKeyword), $"{materialPath}: {BiomeKeyword} is off");
                 Assert.IsTrue(material.IsKeywordEnabled(SkyKeyword), $"{materialPath}: {SkyKeyword} is off");
-                Assert.Greater(settings.HazeVisibility, 0f, $"{m.Settings}: no haze");
+                Assert.IsNotNull(settings.Atmosphere, $"{m.Settings}: no air");
             }
 
             var sampleRoot = SceneConfig.TerrainRoot("SampleScene");
