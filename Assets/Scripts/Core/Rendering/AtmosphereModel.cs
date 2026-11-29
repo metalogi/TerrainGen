@@ -23,9 +23,13 @@ namespace Sonoma.Core.Rendering
         public double3 NightSky;            // radiance added to every sky ray: dark, not black
         public double3 NightAmbient;        // added to the ground's ambient
         public double  RimStrength;         // raises what a ray entering from outside scatters at grazing incidence
+        public double3 OzoneAbsorption;     // per metre at the ozone layer's peak, rgb; it absorbs and does not scatter
+        public double  OzoneCentre;         // metres: the altitude of the layer's peak
+        public double  OzoneWidth;          // metres: the layer's full width, a tent falling to 0 at half of it each side
 
         // Earth's air at Earth's scale heights, with Mie for a visibility of about 120 km at the
-        // surface, the haze the stress scenes ran before the model.
+        // surface, the haze the stress scenes ran before the model, and Earth's ozone: a layer peaking
+        // at 25 km, from 10 to 40 km, which absorbs orange and keeps the twilight sky blue.
         public static AtmosphereScattering EarthLike => new AtmosphereScattering
         {
             Height              = 80000.0,
@@ -41,6 +45,9 @@ namespace Sonoma.Core.Rendering
             NightSky            = new double3(0.0015, 0.002, 0.004),
             NightAmbient        = new double3(0.01, 0.012, 0.018),
             RimStrength         = 0.0,
+            OzoneAbsorption     = new double3(0.650e-6, 1.881e-6, 0.085e-6),
+            OzoneCentre         = 25000.0,
+            OzoneWidth          = 30000.0,
         };
     }
 
@@ -55,13 +62,15 @@ namespace Sonoma.Core.Rendering
     // pi. A sky radiance and a lit ground colour are then directly comparable.
     //
     // In-scatter is integrated step by step: each step adds sigma_s / sigma_t x T_start x (1 - T_step),
-    // the scattering integrated exactly against the extinction across the step, with the two species
+    // the scattering integrated exactly against the extinction across the step, with the species
     // weighted by their own optical depths across it and the sun's light taken at its midpoint. That
     // stays within a few percent of a fine integration at the shader's 16 and 6 steps
     // (AtmosphereModelTests.FewStepsStayCloseToAFineIntegration); weighting by the midpoint's
-    // densities instead missed Mie's 1.2 km layer under a 5 km step. The optical depth across a step is
-    // exact for an altitude linear within it, as SonomaOpticalDepth has it today. Densities read the altitude clamped at 0, so a basin below the base surface has the
-    // air of the base surface rather than a density that grows without bound.
+    // densities instead missed Mie's 1.2 km layer under a 5 km step. The optical depth across a step
+    // is exact for an altitude linear within it: exponentials for Rayleigh and Mie, and the tent's
+    // piecewise quadratic for ozone, which absorbs and does not scatter. Densities read the altitude
+    // clamped at 0, so a basin below the base surface has the air of the base surface rather than a
+    // density that grows without bound.
     public readonly struct AtmosphereModel
     {
         // The sphere's sun transmittance integrates its ray in this many steps; the tables use it.
@@ -108,6 +117,12 @@ namespace Sonoma.Core.Rendering
                 "the night ambient must be finite and at least 0");
             Check(air.RimStrength >= 0.0 && !double.IsInfinity(air.RimStrength), nameof(air.RimStrength), air.RimStrength,
                 "the rim strength must be finite and at least 0");
+            Check(NonNegative(air.OzoneAbsorption), nameof(air.OzoneAbsorption), air.OzoneAbsorption.y,
+                "ozone absorption must be finite and at least 0 in every channel");
+            Check(air.OzoneWidth > 0.0 && !double.IsInfinity(air.OzoneWidth), nameof(air.OzoneWidth), air.OzoneWidth,
+                "the ozone layer's width must be finite and above 0");
+            Check(!double.IsNaN(air.OzoneCentre) && !double.IsInfinity(air.OzoneCentre), nameof(air.OzoneCentre), air.OzoneCentre,
+                "the ozone layer's centre must be finite");
 
             var model = new AtmosphereModel(surface, air);
             Check(math.all(model.ZenithTransmittance > 1e-6), nameof(air.RayleighScatter), air.RayleighScatter.z,
@@ -126,15 +141,44 @@ namespace Sonoma.Core.Rendering
 
         public static double Density(double altitude, double scaleHeight) => math.exp(-math.max(altitude, 0.0) / scaleHeight);
 
-        public double3 Extinction(double2 depth) => Air.RayleighScatter * depth.x + MieExtinction * depth.y;
+        // Optical depths are (Rayleigh, Mie, ozone), each in metres of that species at its reference
+        // density: the base surface's for the two that scatter, the layer's peak for ozone.
+        public double3 Extinction(double3 depth) =>
+            Air.RayleighScatter * depth.x + MieExtinction * depth.y + Air.OzoneAbsorption * depth.z;
 
-        public double3 Transmittance(double2 depth) => math.exp(-Extinction(depth));
+        public double3 Transmittance(double3 depth) => math.exp(-Extinction(depth));
 
-        // The optical depth of one step from altitude a to altitude b, of length len, in metres of air
-        // at base-surface density, for each of Rayleigh (x) and Mie (y): exact for an altitude linear
-        // along the step.
-        public double2 StepDepth(double a, double b, double len) =>
-            new double2(StepDepth(a, b, len, Air.RayleighScaleHeight), StepDepth(a, b, len, Air.MieScaleHeight));
+        // The optical depth of one step from altitude a to altitude b, of length len, for each species:
+        // exact for an altitude linear along the step.
+        public double3 StepDepth(double a, double b, double len) =>
+            new double3(StepDepth(a, b, len, Air.RayleighScaleHeight), StepDepth(a, b, len, Air.MieScaleHeight),
+                        OzoneStepDepth(a, b, len, Air.OzoneCentre, 0.5 * Air.OzoneWidth));
+
+        // The ozone layer's density at an altitude: a tent, 1 at the centre, 0 half its width either side.
+        public static double OzoneDensity(double h, double centre, double halfWidth) =>
+            math.max(0.0, 1.0 - math.abs(h - centre) / halfWidth);
+
+        // The integral of OzoneDensity from below the layer up to h: piecewise quadratic, so a step's
+        // mean density is the difference of two of these over the climb.
+        public static double OzoneColumn(double h, double centre, double halfWidth)
+        {
+            double x = h - (centre - halfWidth);
+            if (x <= 0.0) return 0.0;
+            if (x <= halfWidth) return x * x / (2.0 * halfWidth);
+            if (x >= 2.0 * halfWidth) return halfWidth;
+            double y = 2.0 * halfWidth - x;
+            return halfWidth - y * y / (2.0 * halfWidth);
+        }
+
+        // A step's ozone depth, exact for an altitude linear along it. Below a climb of a metre, the
+        // tent at the step's middle, which is exact unless the step straddles a corner of the tent.
+        public static double OzoneStepDepth(double a, double b, double len, double centre, double halfWidth)
+        {
+            double db = b - a;
+            return len * (math.abs(db) > 1.0
+                ? (OzoneColumn(b, centre, halfWidth) - OzoneColumn(a, centre, halfWidth)) / db
+                : OzoneDensity(0.5 * (a + b), centre, halfWidth));
+        }
 
         static double StepDepth(double a, double b, double len, double scaleHeight)
         {
@@ -174,7 +218,9 @@ namespace Sonoma.Core.Rendering
             }
 
             if (mu <= 0.0) return new double3(0.0);
-            double2 depth = new double2(PlaneDepth(h, Air.RayleighScaleHeight), PlaneDepth(h, Air.MieScaleHeight)) / mu;
+            double halfWidth = 0.5 * Air.OzoneWidth;
+            double3 depth = new double3(PlaneDepth(h, Air.RayleighScaleHeight), PlaneDepth(h, Air.MieScaleHeight),
+                                        OzoneColumn(Air.Height, Air.OzoneCentre, halfWidth) - OzoneColumn(h, Air.OzoneCentre, halfWidth)) / mu;
             return Transmittance(depth);
         }
 
@@ -186,11 +232,11 @@ namespace Sonoma.Core.Rendering
         public double3 SunLight(double altitude, double mu) => SunTransmittance(altitude, mu) / ZenithTransmittance;
 
         // The optical depth along p + t d from ta to tb in the given number of steps.
-        public double2 Depth(double3 p, double3 d, double ta, double tb, int steps)
+        public double3 Depth(double3 p, double3 d, double ta, double tb, int steps)
         {
             double  len   = (tb - ta) / steps;
             double  a     = Altitude(p + d * ta, out _);
-            double2 depth = 0.0;
+            double3 depth = 0.0;
             for (int i = 1; i <= steps; i++)
             {
                 double b = Altitude(p + d * (ta + len * i), out _);
@@ -245,11 +291,12 @@ namespace Sonoma.Core.Rendering
                     double  tm    = ta + len * (i + 0.5);
                     double  b     = Altitude(p + d * (ta + len * (i + 1)), out _);
                     double  hm    = Altitude(p + d * tm, out double3 up);
-                    double2 depth = StepDepth(a, b, len);
+                    double3 depth = StepDepth(a, b, len);
 
-                    // The two species weighted by their own depths across the step, not by their
+                    // The species weighted by their own depths across the step, not by their
                     // densities at its midpoint: Mie's scale height is a fraction of a long step's.
-                    double3 sigmaT = Air.RayleighScatter * depth.x + MieExtinction * depth.y;
+                    // Ozone only absorbs, so it is in the extinction and not the scattering.
+                    double3 sigmaT = Extinction(depth);
                     double3 sigmaS = (phaseR + iso * Air.RayleighScatter) * depth.x + (phaseM + iso * Air.MieScatter) * depth.y;
                     double3 stepT  = math.exp(-sigmaT);
                     double3 sun    = sunLight.Light(hm, math.dot(up, toSun));

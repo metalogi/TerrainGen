@@ -206,6 +206,9 @@ namespace Sonoma.Tests
                 Assert.AreEqual(e.MieScaleHeight, a.MieScaleHeight);
                 Assert.AreEqual(e.MieAnisotropy, a.MieAnisotropy, 1e-7);
                 Assert.AreEqual(e.MultiScatter, a.MultiScatter);
+                Assert.IsTrue(math.all(math.abs(a.OzoneAbsorption - e.OzoneAbsorption) < 1e-6 * e.OzoneAbsorption + 1e-15), $"ozone {a.OzoneAbsorption}, to a float's precision");
+                Assert.AreEqual(e.OzoneCentre, a.OzoneCentre);
+                Assert.AreEqual(e.OzoneWidth, a.OzoneWidth);
                 Assert.IsTrue(math.all(math.abs(a.GroundAlbedo - e.GroundAlbedo) < 1e-3), $"albedo {a.GroundAlbedo}");
                 Assert.IsTrue(math.all(math.abs(a.NightSky - e.NightSky) < 1e-4), $"night sky {a.NightSky}");
                 Assert.IsTrue(math.all(math.abs(a.NightAmbient - e.NightAmbient) < 1e-4), $"night ambient {a.NightAmbient}");

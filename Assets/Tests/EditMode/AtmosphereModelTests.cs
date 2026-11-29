@@ -196,6 +196,7 @@ namespace Sonoma.Tests
             var none = Air;
             none.RayleighScatter = 0.0;
             none.MieScatter      = 0.0;
+            none.OzoneAbsorption = 0.0;
             var vacuum = AtmosphereModel.Create(Earth, none);
             Assert.AreEqual(new double3(1.0), vacuum.ZenithTransmittance, "no air, nothing lost");
             vacuum.InScatter(p, d, Sun(40), 400000.0, 16, out double3 clear);
@@ -382,7 +383,54 @@ namespace Sonoma.Tests
             AssertRefused("a negative night ambient", (ref AtmosphereScattering a) => a.NightAmbient = new double3(0, -0.1, 0));
             AssertRefused("a negative rim", (ref AtmosphereScattering a) => a.RimStrength = -1.0);
             AssertRefused("air too thick for the noon sun", (ref AtmosphereScattering a) => a.RayleighScatter = new double3(1e-2));
+            AssertRefused("negative ozone", (ref AtmosphereScattering a) => a.OzoneAbsorption = new double3(0, -1e-6, 0));
+            AssertRefused("an ozone layer of no width", (ref AtmosphereScattering a) => a.OzoneWidth = 0.0);
+            AssertRefused("a NaN ozone centre", (ref AtmosphereScattering a) => a.OzoneCentre = double.NaN);
             Assert.DoesNotThrow(() => AtmosphereModel.Create(Earth, Air), "the defaults");
+        }
+
+        // ---- Ozone ---------------------------------------------------------------------------------
+
+        // The layer's column is the tent's integral: half its width in all, and a step's depth is exact
+        // for an altitude linear along it, against a fine sum, on climbs across the tent's corners.
+        [Test]
+        public void TheOzoneColumnIsTheTentsIntegral()
+        {
+            const double centre = 25000.0, half = 15000.0;
+            Assert.AreEqual(0.0, AtmosphereModel.OzoneColumn(9000.0, centre, half));
+            Assert.AreEqual(half / 2.0, AtmosphereModel.OzoneColumn(centre, centre, half), 1e-9);
+            Assert.AreEqual(half, AtmosphereModel.OzoneColumn(41000.0, centre, half));
+            foreach (var (a, b) in new[] { (0.0, 80000.0), (5000.0, 12000.0), (24000.0, 26000.0), (38000.0, 45000.0), (25000.0, 25000.5), (60000.0, 20000.0) })
+            {
+                const int n = 200000;
+                double sum = 0.0, len = 1000.0;
+                for (int i = 0; i < n; i++)
+                    sum += AtmosphereModel.OzoneDensity(a + (b - a) * (i + 0.5) / n, centre, half) * len / n;
+                Assert.AreEqual(sum, AtmosphereModel.OzoneStepDepth(a, b, len, centre, half), 1e-6 * len,
+                    $"a step from {a} m to {b} m");
+            }
+        }
+
+        // Ozone absorbs orange, so with the sun just set the zenith, lit through the long low path of
+        // the sun's light, keeps its blue against red and green; and it changes the noon zenith little.
+        [Test]
+        public void OzoneKeepsTheTwilightZenithBlue()
+        {
+            var with = Model(Earth);
+            var noOzone = Air;
+            noOzone.OzoneAbsorption = 0.0;
+            var without = AtmosphereModel.Create(Earth, noOzone);
+            var eye = new double3(0, Earth.Radius + 2.0, 0);
+            var up  = new double3(0, 1, 0);
+
+            double3 twilightWith    = with.Sky(eye, up, Sun(-2.0), 32);
+            double3 twilightWithout = without.Sky(eye, up, Sun(-2.0), 32);
+            double BlueShare(double3 c) => c.z / (c.x + c.y + c.z);
+            Assert.Greater(BlueShare(twilightWith), BlueShare(twilightWithout) + 0.05,
+                $"twilight zenith with ozone {twilightWith}, without {twilightWithout}");
+
+            double3 noonWith = with.Sky(eye, up, Sun(60.0), 32), noonWithout = without.Sky(eye, up, Sun(60.0), 32);
+            Assert.AreEqual(noonWithout.z, noonWith.z, 0.05 * noonWithout.z, "the noon zenith's blue");
         }
 
         delegate void Mutation(ref AtmosphereScattering a);

@@ -572,3 +572,54 @@ Valleys darker than ridges, through a per-vertex cavity term. Its own branch and
   - The Editor's suite passed 350 with no failures, the first green run of the pass, now that the
     hand-edits are gone.
 - **Tuning by eye is next,** world by world, with the user.
+
+### 7. Tuning Earth (2026-11-29)
+
+- **How the views were taken.** In play in `EarthStress`, the camera was placed relative to the sun:
+  - noon over snow and over the sea;
+  - a sunset over the sea, facing the sun;
+  - orbit at 3,000 km, facing the lit limb.
+
+  Each was rendered from the camera.
+  - **Capture through a float target.** Rendered into an 8-bit sRGB target, URP clipped every highlight at
+    0.82 towards white, and the setting sun came out (0.82, 0.82, 0.79). Through a float target, then
+    converted to sRGB, it is (0.99, 0.89, 0.36), as the Game view draws it.
+- **As shipped.** The sky met the ground and sea with no seam, the sunset reddened, and the limb lit from
+  orbit. But at noon the sky was a dull slate, (0.33, 0.42, 0.57) in sRGB at the zenith, darker than snow.
+  At sunset the sky away from the sun was olive-grey.
+- **Why.** The model's noon zenith has blue only 3.2 times red. Rayleigh alone would give 5.7. Mie, the
+  haze carried over from the old 120 km visibility, and the grey half of the multiple-scatter term make up
+  the difference. Even with almost no Mie the zenith is at most 4.5 times as blue as red: a physical clear
+  sky, less saturated than a photograph's.
+- **The user's choices, all four.**
+  - **`SkyIntensity` 2.** The sky and its ambient are twice as bright against the ground.
+  - **Mie 8.** The noon zenith's blue over red goes from 3.2 to 4.2, the horizon whitens, and land 60 km
+    off keeps 26% of its contrast rather than 12%.
+  - **Ozone, added to the model.** `AtmosphereScattering.OzoneAbsorption`, `OzoneCentre` and `OzoneWidth`,
+    with the matching `AtmosphereSettings` fields:
+    - a tent from 10 to 40 km peaking at 25 km, absorbing 0.650, 1.881 and 0.085 per million metres at
+      its peak, in the extinction and not the scattering;
+    - a step's depth is exact for an altitude linear along it, through the tent's piecewise-quadratic
+      column (`OzoneColumn`);
+    - in the shader the threshold for the midpoint form is 10 m, against the C#'s 1 m, for float.
+
+    `EarthLike` carries Earth's ozone, and so do the planets and rings. The terrarium and `SampleScene`
+    have none, since their air ends below the layer.
+  - **A bigger, dimmer sun.** `SunAngularRadius` went from 0.5° to 1°. `SunDiscIntensity` went from 20 to
+    5: at 20 the setting disc, times the scene's light intensity of 2, was (16, 6, 0.9), which the neutral
+    tonemapper drives towards white. At 5 it stays cream-yellow at sunset and still blooms at noon.
+- **What they give.**
+  - Noon over the sea is brighter and bluer, with a pale horizon.
+  - The sunset has a cream-yellow disc, a golden glow and a gold glint path.
+  - Ozone moved the sunset sky away from the sun from olive to a grey-mauve. It is still not blue, and an
+    artistic saturation control would be the next lever.
+  - From orbit the day side is hazier and paler than at `SkyIntensity` 1, since the extra in-scatter also
+    brightens the view from above. About 1.5 would trade some noon brightness for a darker ocean from space.
+- **Tests.**
+  - `TheOzoneColumnIsTheTentsIntegral`: the column against a fine sum across the tent's corners.
+  - `OzoneKeepsTheTwilightZenithBlue`: blue's share of the zenith with the sun 2° down is over 5 points
+    higher with ozone, and the noon zenith moves under 5%.
+  - Create refuses negative ozone, a layer of no width and a NaN centre.
+  - The settings' defaults are held to `EarthLike`'s ozone.
+  - The render checks push ozone, so they hold the shader's ozone to the C#'s.
+  - The Editor's suite passed 352 with no failures.

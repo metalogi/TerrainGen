@@ -58,6 +58,8 @@
     float4 _SonomaAirGround;       // rgb: the ground's albedo
     float4 _SonomaSunAbove;        // rgb: the sun's light above the air, 1 / T(0, 1); w: 1 with air, 0 without
     float4 _SonomaSunDisc;         // x: cos of the disc's angular radius; y: its intensity; z: the glow's strength
+    float4 _SonomaAirOzone;        // rgb: ozone's absorption per metre at the layer's peak
+    float4 _SonomaAirOzoneLayer;   // x: the layer's centre, metres; y: its half width
     TEXTURE2D(_SonomaTransmittanceLut);
     SAMPLER(sampler_SonomaTransmittanceLut);
     TEXTURE2D(_SonomaAmbientLut);
@@ -245,9 +247,31 @@
         return len * (abs(db) > 1e-3 ? (exp(-a) - exp(-b)) / db : exp(-0.5 * (a + b)));
     }
 
-    float2 SonomaStepDepths(float a, float b, float len)
+    // AtmosphereModel.OzoneColumn: the integral of the ozone layer's tent from below it up to h.
+    float SonomaOzoneColumn(float h)
     {
-        return float2(SonomaStepDepth(a, b, len, _SonomaAirRayleigh.w), SonomaStepDepth(a, b, len, _SonomaAirMie.z));
+        float halfWidth = _SonomaAirOzoneLayer.y;
+        float x = h - (_SonomaAirOzoneLayer.x - halfWidth);
+        float y = 2.0 * halfWidth - x;
+        float column = x <= halfWidth ? x * x / (2.0 * halfWidth) : halfWidth - y * y / (2.0 * halfWidth);
+        return x <= 0.0 ? 0.0 : (x >= 2.0 * halfWidth ? halfWidth : column);
+    }
+
+    // AtmosphereModel.OzoneStepDepth: exact for an altitude linear along the step. The threshold is
+    // ten metres rather than the C#'s one, as the difference of two columns of kilometres loses its
+    // digits sooner in float; below it the tent at the step's middle.
+    float SonomaOzoneStepDepth(float a, float b, float len)
+    {
+        float db  = b - a;
+        float mid = max(0.0, 1.0 - abs(0.5 * (a + b) - _SonomaAirOzoneLayer.x) / _SonomaAirOzoneLayer.y);
+        return len * (abs(db) > 10.0 ? (SonomaOzoneColumn(b) - SonomaOzoneColumn(a)) / db : mid);
+    }
+
+    // The step's depths in Rayleigh, Mie and ozone.
+    float3 SonomaStepDepths(float a, float b, float len)
+    {
+        return float3(SonomaStepDepth(a, b, len, _SonomaAirRayleigh.w), SonomaStepDepth(a, b, len, _SonomaAirMie.z),
+                      SonomaOzoneStepDepth(a, b, len));
     }
 
     // 1 - exp(-x), channel by channel, without losing a thin step's light to float rounding.
@@ -325,11 +349,12 @@
                 float3 up;
                 float  b     = SonomaAltitude(p + d * (ta + len * (i + 1)));
                 float  hm    = SonomaAltitudeUp(p + d * (ta + len * (i + 0.5)), up);
-                float2 depth = SonomaStepDepths(a, b, len);
+                float3 depth = SonomaStepDepths(a, b, len);
 
-                // The two species weighted by their own depths across the step, not by their
-                // densities at its midpoint: Mie's scale height is a fraction of a long step's.
-                float3 sigmaT = betaR * depth.x + _SonomaAirMie.y * depth.y;
+                // The species weighted by their own depths across the step, not by their densities
+                // at its midpoint: Mie's scale height is a fraction of a long step's. Ozone only
+                // absorbs, so it is in the extinction and not the scattering.
+                float3 sigmaT = betaR * depth.x + _SonomaAirMie.y * depth.y + _SonomaAirOzone.rgb * depth.z;
                 float3 sigmaS = scatterR * depth.x + scatterM * depth.y;
                 float3 sun    = SonomaSunTable(hm, dot(up, toSun));
 
