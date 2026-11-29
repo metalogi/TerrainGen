@@ -642,3 +642,26 @@ Valleys darker than ridges, through a per-vertex cavity term. Its own branch and
 - **How the views are taken.** A temporary, uncommitted Editor helper, `AtmosphereViews`, places the camera
   relative to the sun and captures through a float target. The 8-bit capture's highlight clipping is
   described in amendment 7.
+
+### 9. Tuning the ring (2026-11-29)
+
+- **Values kept at the user's word.** Earth's `SkyIntensity` 2 and its 1° sun at disc intensity 5, with
+  the ring's own lighter haze, Mie 6. The views were taken halfway along, 30 m up: noon with the sun 50° up,
+  looking round the ring 12° above the floor, and a sunset over the sea with the sun 3° up.
+- **Noon.**
+  - **The arch.** It is a bright, pale channel of haze. Rays that stay inside the band run through
+    hundreds of kilometres of air before they reach the floor rising ahead. Above it, rays that climb out of
+    the band cross the empty middle of the ring and show the blue of the far side's air.
+  - **The hard edges** round the channel are the far floor's terminator, where the rays land past the far
+    side's sunset. They are not the march: along the ring's curve the 16-step sky is within about 6% of a
+    512-step one, and the brightness falls over 22–25° of pitch in both.
+  - **The cause.** The scene's sun is a directional light across the ring's axis, so the far side has a
+    night. A real ringworld's sun sits on its axis and keeps the whole floor lit, which CLAUDE.md already
+    records as needing shader work.
+- **Sunset.**
+  - **The colour.** Deep orange, deeper than the planets': on a concave floor a low sun's light runs through
+    more air.
+  - **Two straight lines across the sky** are where the camera's rays stop meeting the far floor and leave
+    through the ring's open rim instead: the edge of the ring's far side, in perspective.
+  - **Dark flecks on the water** are wave facets reflecting rays that cross the ring to its far floor, in
+    darkness at this sun.
