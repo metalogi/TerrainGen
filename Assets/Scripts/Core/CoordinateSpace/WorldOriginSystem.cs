@@ -237,6 +237,13 @@ namespace Sonoma.Core.CoordinateSpace
 
             PushOriginToShader();
 
+            // The physics scene too, or a query before the next fixed step finds the ground a whole
+            // shift away (M6c review). Auto Sync Transforms is off in this project, so PhysX keeps
+            // every chunk collider and tracked body where it was until the simulation next runs, and
+            // above 50 fps many frames have none: a raycast or CharacterController.Move in the next
+            // Update would miss the terrain, or fall through it, while the NavMesh has already moved.
+            Physics.SyncTransforms();
+
             // Last, so a listener reads the new origin: the waves' phase offsets (ocean-b, B1) are
             // render-space quantities that need double, and are recomputed from it.
             OriginShifted?.Invoke();
