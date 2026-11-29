@@ -102,6 +102,19 @@ namespace Sonoma.Core.Quadtree
         static readonly int     AtmosphereId    = Shader.PropertyToID(AtmosphereGlobal);
         AtmosphereParams        _atmosphere;
 
+        // The scattering model and its baked tables (Docs/Atmosphere_Plan.md, A3), from the
+        // Atmosphere's settings. Baked in Build and again whenever the settings' Version moves, so
+        // the sky can be tuned during play; a value the model refuses keeps the last good tables.
+        AtmosphereModel         _air;
+        bool                    _hasAir;
+        AtmosphereLuts          _luts;
+        int                     _airVersion = int.MinValue;
+        bool                    _airRefusedWarned;
+
+        // The tables edit mode draws the Scene and Game views' sky with, before play: one pair for
+        // the Editor, since every scene's TerrainRoot pushes the same globals.
+        static AtmosphereLuts   s_editorLuts;
+
         // The ocean shader drops the water's skirts wherever the water is shallower than this: only
         // an Ocean chunk, everything deeper than the overlap, draws no terrain for a crack to show,
         // and seen through the shallows' transparent surface a skirt is a wall of water under it.
@@ -339,6 +352,10 @@ namespace Sonoma.Core.Quadtree
             // The atmosphere the skybox draws, validated once. Without one the sky is black, and so
             // is the colour any haze fades to.
             _atmosphere = ResolveAtmosphere(Settings);
+            _airVersion = int.MinValue;
+            RefreshAir();
+            if (_hasAir)
+                Debug.Log($"[TerrainRoot] Baked the atmosphere's tables in {_luts.LastBakeMs:F1} ms.");
             if (Settings.Atmosphere == null && Settings.HazeVisibility > 0f)
                 Debug.LogWarning("[TerrainRoot] The TerrainSettings have haze and no Atmosphere, which holds " +
                                  "the haze's colour: the terrain fades to black with distance. Assign an " +
@@ -474,7 +491,50 @@ namespace Sonoma.Core.Quadtree
         //
         // The atmosphere's extent is the one validated in Start; its colour is read live, as the
         // other colours are, so it can be tuned in play.
-        void PushSky() => PushSky(Settings, Surface, _atmosphere);
+        void PushSky()
+        {
+            PushSky(Settings, Surface, _atmosphere);
+            RefreshAir();
+            if (_hasAir)
+            {
+                _luts.Push();
+                AtmosphereLuts.PushModel(_air, Settings.Atmosphere.SunDiscParams);
+            }
+            else
+                AtmosphereLuts.PushNone();
+        }
+
+        // Bakes the tables when the Atmosphere's settings have changed since the last bake: a version
+        // compare a frame. A value the model refuses is warned of once and the last tables stay.
+        void RefreshAir()
+        {
+            AtmosphereSettings air = Settings.Atmosphere;
+            if (air == null)
+            {
+                _hasAir = false;
+                return;
+            }
+            if (air.Version == _airVersion) return;
+            _airVersion = air.Version;
+            try
+            {
+                _air = AtmosphereModel.Create(Surface, air.ToScattering(Linear));
+            }
+            catch (System.ArgumentException e)
+            {
+                if (!_airRefusedWarned)
+                    Debug.LogWarning($"[TerrainRoot] The Atmosphere's settings were refused, so the sky keeps its " +
+                                     $"last tables: {e.Message}");
+                _airRefusedWarned = true;
+                return;
+            }
+            _airRefusedWarned = false;
+            _luts ??= new AtmosphereLuts();
+            _luts.Bake(_air);
+            _hasAir = true;
+        }
+
+        static bool Linear => QualitySettings.activeColorSpace == ColorSpace.Linear;
 
         static void PushSky(TerrainSettings settings, in SurfaceDef surface, in AtmosphereParams atmosphere)
         {
@@ -487,8 +547,10 @@ namespace Sonoma.Core.Quadtree
             Shader.SetGlobalVector(SkyAmbientId,    new Vector4(sky.r, sky.g, sky.b, 0f));
             Shader.SetGlobalVector(GroundAmbientId, new Vector4(ground.r, ground.g, ground.b, 0f));
             Shader.SetGlobalVector(HazeId,          new Vector4(haze.r, haze.g, haze.b, density));
+            // w is a cylinder's length, where its air's rims are (AtmosphereShell).
             Shader.SetGlobalVector(SurfaceId,       new Vector4((float)surface.Type, (float)surface.Radius,
-                                                                1f / Mathf.Max(settings.HazeScaleHeight, 1f), 0f));
+                                                                1f / Mathf.Max(settings.HazeScaleHeight, 1f),
+                                                                (float)surface.Length));
             float4 a = atmosphere.ShaderParams;
             Shader.SetGlobalVector(AtmosphereId,    new Vector4(a.x, a.y, a.z, a.w));
         }
@@ -502,12 +564,59 @@ namespace Sonoma.Core.Quadtree
         // loads in the Editor and whenever this component or its inspector changes; the origin is 0
         // there, so the camera's position is absolute. Settings mid-edit may not validate yet, and
         // the push then waits for the next change.
-        void OnValidate()
+        //
+        // The atmosphere's tables are baked here too, into one pair the Editor shares, so the Scene
+        // view has the model's sky before play. A change to the Atmosphere asset itself, which this
+        // component's OnValidate does not see, comes through AtmosphereSettings.Validated, and the end
+        // of play, whose teardown pushed no air, through playModeStateChanged.
+        void OnValidate() => PushEditorSky();
+
+        void PushEditorSky()
         {
             if (Application.isPlaying || Settings == null) return;
-            try { PushSky(Settings, BuildSurface(), ResolveAtmosphere(Settings)); }
+            try
+            {
+                SurfaceDef surface = BuildSurface();
+                PushSky(Settings, surface, ResolveAtmosphere(Settings));
+                AtmosphereSettings air = Settings.Atmosphere;
+                if (air == null)
+                {
+                    AtmosphereLuts.PushNone();
+                    return;
+                }
+                var model = AtmosphereModel.Create(surface, air.ToScattering(Linear));
+                s_editorLuts ??= new AtmosphereLuts();
+                s_editorLuts.Bake(model);
+                s_editorLuts.Push();
+                AtmosphereLuts.PushModel(model, air.SunDiscParams);
+            }
             catch (System.ArgumentException) { }
         }
+
+#if UNITY_EDITOR
+        [UnityEditor.InitializeOnLoadMethod]
+        static void HookEditorSky()
+        {
+            AtmosphereSettings.Validated += _ => PushEditorSkies();
+            UnityEditor.EditorApplication.playModeStateChanged += state =>
+            {
+                if (state == UnityEditor.PlayModeStateChange.EnteredEditMode) PushEditorSkies();
+            };
+            // The textures are HideAndDontSave, which a domain reload would otherwise leave behind.
+            UnityEditor.AssemblyReloadEvents.beforeAssemblyReload += () =>
+            {
+                s_editorLuts?.Dispose();
+                s_editorLuts = null;
+            };
+        }
+
+        static void PushEditorSkies()
+        {
+            if (Application.isPlaying) return;
+            foreach (var root in FindObjectsByType<TerrainRoot>())
+                root.PushEditorSky();
+        }
+#endif
 
         // Unused slots are black, which the shader never weights: a vertex's weights are zero
         // there.
@@ -706,6 +815,11 @@ namespace Sonoma.Core.Quadtree
             }
             _pool?.Dispose();
             _pool = null;
+            // Its Dispose pushes no air if these were the tables bound, so no shader reads a texture
+            // that is gone.
+            _luts?.Dispose();
+            _luts   = null;
+            _hasAir = false;
         }
     }
 }

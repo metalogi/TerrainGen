@@ -317,3 +317,44 @@ Valleys darker than ridges, through a per-vertex cavity term. Its own branch and
   `AtmosphereTests` passed in the harness; the Editor's suite passed 334 with four failures, all four in tests
   that read assets the Editor holds edited in memory (the sky off in `TerrainBiomes.mat` and `Ocean.mat`,
   Earth's `HazeColor`, Grassland's colour), none touching these files.
+
+### 2. Building Step 3 (2026-11-29)
+
+- **The ambient bake reads the table it has just baked,** as the shader will. On a sphere, integrating each
+  of its 590,000 samples' sun rays again would have been 64 steps each. So the model's sky functions are
+  generic over where the sunlight comes from (`ISunLight`): `ExactSun` integrates it, and `TableSun` reads a
+  baked table bilinearly.
+- **Two parallel Burst jobs,** `AtmosphereTransmittanceJob` then `AtmosphereAmbientJob`. They write
+  half-precision arrays that live only for the bake, which fill `RGBAHalf` textures that `AtmosphereLuts`
+  keeps. In the Editor a bake takes 17 ms on Earth, 14 on the ring and 12 on a plane, under the 30 ms target.
+- **The tables' axes.** μ runs linearly over [−1, 1], and the altitude as `sqrt(h / Height)`, which puts rows
+  near the ground. The transmittance table holds the sun's light, already divided by the noon sun's
+  transmittance. The ambient table holds the sky's ambient, the night sky included.
+- **The new settings sit beside the old.** `AtmosphereSettings` has the model's fields, with
+  `AtmosphereScattering.EarthLike`'s values as defaults: coefficients in millionths per metre, and colours in
+  sRGB, converted as the other colours are. `Thickness`, `FadeDistance` and `HazeColor` are still read until
+  Step 7. The asset files are unchanged until they are next saved.
+- **Baking again.** `AtmosphereSettings.OnValidate` bumps a version, and `TerrainRoot.PushSky` compares it
+  every frame and bakes again on a change. A value the model refuses is warned of once, and the last tables
+  stay. In edit mode, `TerrainRoot.OnValidate` bakes into one pair of tables the Editor shares. The
+  Atmosphere asset's own `Validated` event and the return to edit mode bake them again, and they are freed
+  before a domain reload.
+- **The globals** for Step 4:
+  - the two textures;
+  - `_SonomaAirRayleigh`, `_SonomaAirMie` and `_SonomaAirShape`;
+  - `_SonomaAirNight`, `_SonomaAirNightAmbient` and `_SonomaAirGround`;
+  - `_SonomaSunAbove`, whose w is 1 with air and 0 without, and `_SonomaSunDisc`;
+  - `_SonomaSurface.w`, which now carries a cylinder's length, where its air's rims are.
+
+  `AtmosphereLuts.PushNone` binds black textures and zeros. A teardown pushes it when its own tables were the
+  ones bound.
+- **Tests.**
+  - `AtmosphereTableTests`, pure: the layout and its inverse, the bilinear read, each ambient texel's frame on
+    every topology, and a table's sun against the model.
+  - `AtmosphereLutTests`, Editor-only: the Burst bake against the managed texels on a sphere and a ring; the
+    tables against the model between texels, within 2% for the sun and 8% for the ambient; a bake's time; the
+    globals bound and unbound; and the settings' defaults against `EarthLike`.
+  - The Editor's suite passed 343. It failed Step 2's four, from assets edited in memory, and one more, in
+    `TheSettingsDefaultsAreEarthLike`, whose Rayleigh check asked for 1e-12 of a float.
+  - With that check at a float's precision, the atmosphere fixtures passed 36 of 37. The 37th is the
+    in-memory `HazeColor`.
