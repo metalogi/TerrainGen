@@ -725,29 +725,41 @@ namespace Sonoma.Tests
         // collapse removes four nodes, and a different collapse shows in the order of every node
         // inserted after it. On a row of eight tiles, so the jumps forget split subtrees (Flight).
         // Not resetting HasChildren when a record is recycled fails it.
+        //
+        // And with a sea at 0, so Coast and Ocean chunks arrive and are released as well as Land:
+        // the tallies by kind are kept as chunks come and go, and without one only Land's ever
+        // moved, so a swap of Coast and Ocean in CountOut passed every test.
         [Test]
-        public void SelectionMatchesTheReferenceSelector([Values(0, 40)] int budget)
+        public void SelectionMatchesTheReferenceSelector([Values(0, 40)] int budget, [Values(false, true)] bool sea)
         {
             const int cols = 8;
-            Build(maxResidentChunks: budget, cols: cols);
+            var ocean = sea ? new OceanParams { Enabled = true, SeaLevel = 0.0, SeaLevelFloat = 0f } : default;
+            Build(maxResidentChunks: budget, ocean: ocean, cols: cols);
             var reference = new ReferenceSelector(_surface, _roots, _lod, budget);
             _scheduler.ChunkReady += reference.OnChunkReady;
 
-            int compared = 0, hidden = 0, maxWanted = 0;
+            int compared = 0, hidden = 0, maxWanted = 0, maxCoast = 0, maxOcean = 0;
+            bool coastLeft = false, oceanLeft = false;
             try
             {
                 for (int frame = 0; frame < FlightFrames; frame++)
                 {
                     _camera = Flight(frame, cols);
 
+                    int coastBefore = _selector.ResidentCoast, oceanBefore = _selector.ResidentOcean;
                     _selector.Run(_camera);
                     reference.Run(_camera);
                     Assert.AreEqual(reference.ResidentCount, _selector.ResidentCount, $"frame {frame}: resident count");
                     compared += Compare(reference, frame, "after Run", ref hidden);
                     maxWanted = math.max(maxWanted, _selector.WantedCount);
+                    // A Run lands nothing, so a tally that fell counted chunks out.
+                    coastLeft |= _selector.ResidentCoast < coastBefore;
+                    oceanLeft |= _selector.ResidentOcean < oceanBefore;
 
                     _scheduler.Update();
                     compared += Compare(reference, frame, "after the scheduler's update", ref hidden);
+                    maxCoast = math.max(maxCoast, _selector.ResidentCoast);
+                    maxOcean = math.max(maxOcean, _selector.ResidentOcean);
                 }
             }
             finally { _scheduler.ChunkReady -= reference.OnChunkReady; }
@@ -755,8 +767,13 @@ namespace Sonoma.Tests
             if (budget > 0)
                 Assert.Greater(maxWanted, budget, "the budget never bound, so eviction was never compared");
             Assert.Greater(hidden, 0, "no resident chunk was ever hidden, so the visibility walk was half tested");
-            TestContext.WriteLine($"budget {budget}: {compared} node states compared, {hidden} hidden chunks, " +
-                                  $"working set up to {maxWanted}");
+            if (sea)
+            {
+                Assert.IsTrue(coastLeft, "no Coast chunk was ever released, so its tally was never counted out");
+                Assert.IsTrue(oceanLeft, "no Ocean chunk was ever released, so its tally was never counted out");
+            }
+            TestContext.WriteLine($"budget {budget}, sea {sea}: {compared} node states compared, {hidden} hidden " +
+                                  $"chunks, working set up to {maxWanted}, Coast up to {maxCoast}, Ocean up to {maxOcean}");
         }
 
         int Compare(ReferenceSelector reference, int frame, string when, ref int hidden)
