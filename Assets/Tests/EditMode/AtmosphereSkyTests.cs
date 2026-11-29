@@ -45,10 +45,11 @@ namespace Sonoma.Tests
                     $"{AssetDatabase.GUIDToAssetPath(guid)} is not in AtmosphereSkyTests.Scenes");
         }
 
-        // The skybox is AtmosphereSkybox.mat, and the ambient is not taken from it: the sky is drawn
-        // from per-frame globals and is black from orbit, which no ambient probe baked from it could
-        // follow. The sky path lights by TerrainSettings' ambient; SampleScene's material reads the
-        // SH, so its Trilight colours are fitted to the default skybox's probe it had before.
+        // The skybox is AtmosphereSkybox.mat. No scene bakes its ambient from it: the sky is drawn from
+        // per-frame globals and is black from orbit, which no probe baked once could follow. The stress
+        // scenes run Skybox mode only so that Unity draws the probe TerrainRoot sets every frame (A7);
+        // SampleScene's material reads the SH, so it keeps its Trilight colours, fitted to the default
+        // skybox's probe it had before.
         [Test]
         public void EverySceneDrawsTheAtmosphereSkybox()
         {
@@ -63,8 +64,14 @@ namespace Sonoma.Tests
                 Assert.AreEqual(material, SceneConfig.Field(rs, "m_SkyboxMaterial",
                                     @"\{fileID: 2100000, guid: ([0-9a-f]{32}), type: 2\}"),
                                 $"{s.Scene} does not draw {SkyboxMaterial}");
+                // The stress scenes' ambient is the probe TerrainRoot sets from the atmosphere every
+                // frame (A7), which Unity draws only in Skybox mode; SampleScene keeps its Trilight.
                 int mode = int.Parse(SceneConfig.Field(rs, "m_AmbientMode", @"(\d+)"), CultureInfo.InvariantCulture);
-                Assert.AreNotEqual(0, mode, $"{s.Scene} takes its ambient from the skybox");
+                if (s.Scene == "SampleScene")
+                    Assert.AreEqual((int)UnityEngine.Rendering.AmbientMode.Trilight, mode, "SampleScene's ambient is not its Trilight");
+                else
+                    Assert.AreEqual((int)UnityEngine.Rendering.AmbientMode.Skybox, mode,
+                        $"{s.Scene}'s ambient mode is not Skybox, so Unity ignores the probe TerrainRoot sets");
             }
         }
 
@@ -137,6 +144,96 @@ namespace Sonoma.Tests
                 sky, "the ambient table's size is not AtmosphereTables'");
             StringAssert.DoesNotContain("SonomaSkyFactor", sky, "the sky still fades above the air");
             StringAssert.DoesNotContain("SonomaSkyFactor", source, "the skybox still fades above the air");
+        }
+
+        // Why the stress scenes run Skybox mode (A7): a probe a script sets is what SampleSH draws in
+        // Skybox mode, coefficient [0] plus [1] towards +Y, and in Trilight and Flat mode Unity rebuilds
+        // the probe from the scene's colours and draws those instead. Unity's own behaviour, measured on
+        // a quad drawn by a camera, so an Editor that changes it fails here rather than in the look.
+        [Test]
+        public void AScriptSetProbeIsDrawnOnlyInSkyboxMode()
+        {
+            const string source = @"Shader ""Hidden/Sonoma/SH Probe Test""
+{
+    SubShader
+    {
+        Tags { ""RenderPipeline"" = ""UniversalPipeline"" ""Queue"" = ""Geometry"" }
+        Pass
+        {
+            Tags { ""LightMode"" = ""UniversalForward"" }
+            HLSLPROGRAM
+            #pragma vertex V
+            #pragma fragment F
+            #include ""Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl""
+            #include ""Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl""
+            struct A { float4 p : POSITION; };
+            float4 V(A a) : SV_POSITION { return TransformObjectToHClip(a.p.xyz); }
+            float4 F() : SV_Target { return float4(SampleSH(float3(0, 1, 0)), 1); }
+            ENDHLSL
+        }
+    }
+}";
+            var shader = ShaderUtil.CreateShaderAsset(source);
+            var material = new Material(shader);
+            var quad = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            quad.hideFlags = HideFlags.HideAndDontSave;
+            Object.DestroyImmediate(quad.GetComponent<Collider>());
+            var renderer = quad.GetComponent<MeshRenderer>();
+            renderer.sharedMaterial  = material;
+            renderer.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.Off;
+            quad.transform.position   = new Vector3(0f, 0f, 2f);
+            quad.transform.localScale = Vector3.one * 4f;
+            var cameraObject = new GameObject("SH probe camera") { hideFlags = HideFlags.HideAndDontSave };
+            var camera = cameraObject.AddComponent<Camera>();
+            camera.enabled         = false;
+            camera.clearFlags      = CameraClearFlags.SolidColor;
+            camera.backgroundColor = Color.black;
+            camera.nearClipPlane   = 0.1f;
+            camera.farClipPlane    = 10f;
+            var target = new RenderTexture(8, 8, 24, RenderTextureFormat.ARGBFloat, RenderTextureReadWrite.Linear);
+            camera.targetTexture = target;
+            var read = new Texture2D(8, 8, TextureFormat.RGBAFloat, false, true);
+
+            var modeBefore  = RenderSettings.ambientMode;
+            var probeBefore = RenderSettings.ambientProbe;
+            try
+            {
+                Color Draw(UnityEngine.Rendering.AmbientMode mode)
+                {
+                    RenderSettings.ambientMode = mode;
+                    var sh = new UnityEngine.Rendering.SphericalHarmonicsL2();
+                    sh[0, 0] = 0.25f; sh[1, 0] = 0.5f; sh[2, 0] = 0.75f;
+                    sh[0, 1] = 0.1f;  sh[1, 1] = 0.2f; sh[2, 1] = 0.05f;
+                    RenderSettings.ambientProbe = sh;
+                    camera.Render();
+                    RenderTexture.active = target;
+                    read.ReadPixels(new Rect(0, 0, 8, 8), 0, 0);
+                    read.Apply();
+                    RenderTexture.active = null;
+                    return read.GetPixel(4, 4);
+                }
+
+                Color skybox = Draw(UnityEngine.Rendering.AmbientMode.Skybox);
+                Assert.AreEqual(0.35f, skybox.r, 1e-4f, "Skybox mode: red");
+                Assert.AreEqual(0.70f, skybox.g, 1e-4f, "Skybox mode: green");
+                Assert.AreEqual(0.80f, skybox.b, 1e-4f, "Skybox mode: blue");
+                Color trilight = Draw(UnityEngine.Rendering.AmbientMode.Trilight);
+                Assert.Greater(math.abs(trilight.g - 0.70f), 0.01f,
+                    "Trilight mode now draws a script-set probe; the stress scenes need not run Skybox mode");
+            }
+            finally
+            {
+                RenderSettings.ambientMode  = modeBefore;
+                RenderSettings.ambientProbe = probeBefore;
+                camera.targetTexture = null;
+                target.Release();
+                Object.DestroyImmediate(target);
+                Object.DestroyImmediate(read);
+                Object.DestroyImmediate(cameraObject);
+                Object.DestroyImmediate(quad);
+                Object.DestroyImmediate(material);
+                Object.DestroyImmediate(shader);
+            }
         }
 
         // ---- The render checks (Docs/Atmosphere_Plan.md, Steps 4 and 5) -------------------------------
@@ -353,11 +450,11 @@ namespace Sonoma.Tests
                     return t.Sun.Light(h, mu);
                 case Ambient:
                 {
-                    double3 sky = AtmosphereTables.Sample(t.Ambient, AtmosphereTables.AmbientWidth, AtmosphereTables.AmbientHeight,
-                        AtmosphereTables.Coordinates(h, mu, model.Air.Height, AtmosphereTables.AmbientWidth, AtmosphereTables.AmbientHeight));
-                    double3 ground  = model.Air.GroundAlbedo * (t.Sun.Light(h, mu) * math.max(mu, 0.0) + sky);
-                    double  skyView = 0.5 + 0.5 * math.dot(p.Dir, up);
-                    return math.lerp(ground, sky, skyView) + model.Air.NightAmbient;
+                    // Through the probe's own functions, so the shader's ambient and the scene's
+                    // probe are held to one formula: L0 + L1 (n . up).
+                    AtmosphereTables.AmbientAt(model, t.Sun, t.Ambient, p.Eye, p.Sun, out double3 sky, out double3 ground, out _);
+                    AtmosphereTables.ProbeCoefficients(sky, ground, model.Air.NightAmbient, out double3 l0, out double3 l1);
+                    return l0 + l1 * math.dot(p.Dir, up);
                 }
                 default:
                 {

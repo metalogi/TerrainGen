@@ -69,10 +69,12 @@ namespace Sonoma.Core.Rendering
         public const int AmbientHeight       = 16;
 
         // The ambient's hemisphere: rings of equal cosine weight, each sampled round its azimuth, and the
-        // steps along each ray.
+        // steps along each ray. The steps decide the error, not the directions: with the sun low the
+        // long rays near the horizon dominate, and 12 steps along a ring's chords overcounted the sky's
+        // ambient by 18% (Earth's by 6%) at a sun 6 degrees up; 32 are within 2%.
         public const int AmbientRings    = 6;
         public const int AmbientAzimuths = 8;
-        public const int AmbientSteps    = 12;
+        public const int AmbientSteps    = 32;
 
         public static double TexelMu(int x, int width) => -1.0 + 2.0 * x / (width - 1);
 
@@ -131,6 +133,32 @@ namespace Sonoma.Core.Rendering
                     p = new double3(0.0, h, 0.0);
                     return;
             }
+        }
+
+        // The ambient at p as the tables give it, SonomaAmbient's two halves (A6): the sky's, which a
+        // surface facing straight up receives, from the ambient table, and the ground's, facing straight
+        // down, its albedo lit by the sun on it and by the sky. The night ambient is not included.
+        public static void AmbientAt<TSun, TAmbient>(in AtmosphereModel model, in TSun sun, in TAmbient ambient,
+                                                     double3 p, double3 toSun,
+                                                     out double3 sky, out double3 ground, out double3 up)
+            where TSun : struct, ISunLight where TAmbient : struct, IAtmosphereTable
+        {
+            double h  = model.Altitude(p, out up);
+            double mu = math.dot(up, toSun);
+            sky    = Sample(ambient, AmbientWidth, AmbientHeight, Coordinates(h, mu, model.Air.Height, AmbientWidth, AmbientHeight));
+            ground = model.Air.GroundAlbedo * (sun.Light(h, mu) * math.max(mu, 0.0) + sky);
+        }
+
+        // The scene's ambient probe at p (A7), in the convention Unity's SphericalHarmonicsL2 holds:
+        // coefficients already convolved for a diffuse surface, so that Evaluate(n), and the shader's
+        // SampleSH(n), is c0 + c1 n.y + c2 n.z + c3 n.x plus the L2 terms. The shader's ambient,
+        // lerp(ground, sky, (1 + n.up) / 2) + night, is linear in n, so L0 and L1 hold it exactly:
+        // L0 = (sky + ground) / 2 + night, and L1 = (sky - ground) / 2 along up, per channel. The L2
+        // terms are 0. Per unit of the scene's light.
+        public static void ProbeCoefficients(double3 sky, double3 ground, double3 night, out double3 l0, out double3 l1)
+        {
+            l0 = 0.5 * (sky + ground) + night;
+            l1 = 0.5 * (sky - ground);
         }
 
         // The reference bake, managed and in double: what AtmosphereLutJob computes, texel for texel,
