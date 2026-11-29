@@ -215,7 +215,12 @@ namespace Sonoma.Core.Rendering
         // What the air scatters towards p along the unit ray p + t d, t in [0, tMax], from a sun in the
         // unit direction toSun, and the transmittance of the whole stretch. Steps are shared between
         // the ray's pieces in the air by length. Neither the night sky nor the ground is included.
-        public double3 InScatter(double3 p, double3 d, double3 toSun, double tMax, int steps, out double3 transmittance)
+        public double3 InScatter(double3 p, double3 d, double3 toSun, double tMax, int steps, out double3 transmittance) =>
+            InScatter(p, d, toSun, tMax, steps, out transmittance, Exact);
+
+        // The same, with the sun's light from the given source: a baked table, for the ambient bake.
+        public double3 InScatter<TSun>(double3 p, double3 d, double3 toSun, double tMax, int steps,
+                                       out double3 transmittance, in TSun sunLight) where TSun : struct, ISunLight
         {
             transmittance = new double3(1.0);
             var seg = AtmosphereShell.Air(Surface, Air.Height, p, d, tMax);
@@ -247,7 +252,7 @@ namespace Sonoma.Core.Rendering
                     double3 sigmaT = Air.RayleighScatter * depth.x + MieExtinction * depth.y;
                     double3 sigmaS = (phaseR + iso * Air.RayleighScatter) * depth.x + (phaseM + iso * Air.MieScatter) * depth.y;
                     double3 stepT  = math.exp(-sigmaT);
-                    double3 sun    = SunLight(hm, math.dot(up, toSun));
+                    double3 sun    = sunLight.Light(hm, math.dot(up, toSun));
 
                     light += transmittance * sun * Ratio(sigmaS, sigmaT) * (1.0 - stepT);
                     transmittance *= stepT;
@@ -278,31 +283,43 @@ namespace Sonoma.Core.Rendering
         // The sky seen from p along the unit ray d (A5): the air's light out to the ground or into
         // space, the night sky, and the ground where the ray meets it, as the skybox draws them where
         // no terrain was drawn. The sun's disc is the shader's.
-        public double3 Sky(double3 p, double3 d, double3 toSun, int steps)
+        public double3 Sky(double3 p, double3 d, double3 toSun, int steps) => Sky(p, d, toSun, steps, Exact);
+
+        public double3 Sky<TSun>(double3 p, double3 d, double3 toSun, int steps, in TSun sunLight)
+            where TSun : struct, ISunLight
         {
             double  ground = AtmosphereShell.GroundDistance(Surface, p, d);
-            double3 light  = InScatter(p, d, toSun, ground, steps, out double3 t) + Air.NightSky;
+            double3 light  = InScatter(p, d, toSun, ground, steps, out double3 t, sunLight) + Air.NightSky;
             if (ground < double.PositiveInfinity)
-                light += t * GroundColor(p + d * ground, toSun);
+                light += t * GroundColor(p + d * ground, toSun, sunLight);
             return light;
         }
 
         // The fallback ground at a point on the base surface: GroundAlbedo lit by the sun and the night
         // ambient. The sky's own ambient is left out, so the ground does not depend on the sky it is part
         // of; where it shows, the haze in front of it dominates.
-        public double3 GroundColor(double3 p, double3 toSun)
+        public double3 GroundColor(double3 p, double3 toSun) => GroundColor(p, toSun, Exact);
+
+        public double3 GroundColor<TSun>(double3 p, double3 toSun, in TSun sunLight) where TSun : struct, ISunLight
         {
             Altitude(p, out double3 up);
             double mu = math.dot(up, toSun);
-            return Air.GroundAlbedo * (SunLight(0.0, mu) * math.max(mu, 0.0) + Air.NightAmbient);
+            return Air.GroundAlbedo * (sunLight.Light(0.0, mu) * math.max(mu, 0.0) + Air.NightAmbient);
         }
+
+        // The model's own sunlight, as a source.
+        public ExactSun Exact => new ExactSun { Model = this };
 
         // ---- Ambient ------------------------------------------------------------------------------
 
         // The sky's ambient at p: the cosine-weighted mean of the sky's radiance over the hemisphere
         // about the local up, what a surface facing straight up receives in Unity's units. Integrated
         // in rings of equal weight, each sampled round its azimuth.
-        public double3 SkyAmbient(double3 p, double3 toSun, int rings, int azimuths, int steps)
+        public double3 SkyAmbient(double3 p, double3 toSun, int rings, int azimuths, int steps) =>
+            SkyAmbient(p, toSun, rings, azimuths, steps, Exact);
+
+        public double3 SkyAmbient<TSun>(double3 p, double3 toSun, int rings, int azimuths, int steps, in TSun sunLight)
+            where TSun : struct, ISunLight
         {
             Altitude(p, out double3 up);
             double3 helper = math.abs(up.y) < 0.9 ? new double3(0, 1, 0) : new double3(1, 0, 0);
@@ -317,7 +334,7 @@ namespace Sonoma.Core.Rendering
                 {
                     double  phi = 2.0 * math.PI_DBL * (j + 0.5 * (i & 1)) / azimuths;
                     double3 d   = up * cosT + (east * math.cos(phi) + north * math.sin(phi)) * sinT;
-                    sum += Sky(p, d, toSun, steps);
+                    sum += Sky(p, d, toSun, steps, sunLight);
                 }
             }
             return sum / (rings * azimuths);
