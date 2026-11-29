@@ -1,12 +1,14 @@
-// The sky light and aerial haze (M5b, _SONOMA_SKY), shared by SonomaTerrainTriplanar and, from
-// ocean-a, SonomaOcean. Shared rather than copied because a sea hazed by other arithmetic than
-// the coast behind it shows a seam at the waterline that no tuning removes, and two copies would
-// drift.
+// The sky: the atmosphere's scattering model (Docs/Atmosphere_Plan.md), and the M5b haze the terrain
+// and sea still use until the plan's Step 5. Shared by SonomaTerrainTriplanar, SonomaOcean and
+// SonomaSkybox rather than copied, because a sea hazed by other arithmetic than the coast behind it
+// shows a seam at the waterline that no tuning removes, and a skybox drawn by other arithmetic than
+// the haze shows one at the horizon. Two copies would drift.
 //
 // Include it from each ForwardLit pass, after Lighting.hlsl (it takes URP's Light), with
-// `#pragma shader_feature_local _SONOMA_SKY` declared. Everything here is under the keyword, so a
-// material without it, SampleScene's, compiles none of it. The globals are documented in
-// SonomaTerrainTriplanar.shader's header.
+// `#pragma shader_feature_local _SONOMA_SKY` declared, and after SonomaCommon.hlsl. Everything here
+// is under the keyword, so a material without it, SampleScene's, compiles none of it. The skybox
+// defines the keyword itself. The globals are documented below and in SonomaTerrainTriplanar.shader's
+// header.
 #ifndef SONOMA_SKY_INCLUDED
 #define SONOMA_SKY_INCLUDED
 
@@ -16,7 +18,8 @@
     float4 _SonomaGroundAmbient; // rgb: ambient from straight down
     float4 _SonomaHaze;          // rgb: haze colour; a: density at the base surface, per metre
     float4 _SonomaSurface;       // x: SurfaceType (0 plane grid, 1 cube sphere, 2 cylinder);
-                                 // y: radius; z: 1 / haze scale height, per metre
+                                 // y: radius; z: 1 / haze scale height, per metre;
+                                 // w: a cylinder's length, where its air's rims are
     float4 _SonomaAtmosphere;    // x: thickness, metres; y: 1 / fade distance, per metre;
                                  // z: sky gradient height, the sine of an elevation;
                                  // w: 1 with an atmosphere, 0 without (AtmosphereParams.ShaderParams)
@@ -43,16 +46,7 @@
         return float3(0.0, 1.0, 0.0);
     }
 
-    // The sky's brightness for a camera at p, absolute: 1 inside the atmosphere, 0 above it, by a
-    // smoothstep of the distance into the fade. AtmosphereParams.SkyFactor in float: on a sphere
-    // or plane, and inside a cylinder, the fade starts at the thickness; outside a cylinder, at the
-    // wall, since the air is held inside. 0 without an atmosphere, and with the global unset.
-    half SonomaSkyFactor(float3 p)
-    {
-        float a    = SonomaAltitude(p);
-        float into = _SonomaSurface.x > 1.5 && a < 0.0 ? -a : a - _SonomaAtmosphere.x;
-        return _SonomaAtmosphere.w * (1.0 - smoothstep(0.0, 1.0, into * _SonomaAtmosphere.y));
-    }
+    // ---- The M5b haze, until Step 5 moves the terrain and sea onto the model ----------------------
 
     // Optical depth along the straight path from eye to p, both in render space, in
     // metres of air at base-surface density: the integral of exp(-h / H) over the
@@ -96,11 +90,9 @@
     }
 
     // The sky seen along dir from a point whose local up is up, inside the air: the lit haze at the
-    // horizon, the colour the haze fades distant ground and sea to, so they meet the sky with no
-    // seam, rising to the sky's ambient by _SonomaAtmosphere.z, the sine of the elevation. At and
-    // below the horizon it is the haze. The skybox draws it along the view ray, the sea reflects it
-    // along the reflected one (Ocean_B_Shading_Plan.md, S1), so the sea reflects the sky the camera
-    // sees. A copy in either would drift.
+    // horizon, rising to the sky's ambient by _SonomaAtmosphere.z, the sine of the elevation. The
+    // sea reflects it along the reflected ray (Ocean_B_Shading_Plan.md, S1) until Step 5 gives it
+    // the model's sky.
     half3 SonomaSkyLight(float3 dir, float3 up, Light ml)
     {
         half rise = smoothstep(0.0, max(_SonomaAtmosphere.z, 1e-3), dot(dir, up));
@@ -119,6 +111,364 @@
     {
         half T = exp(-_SonomaHaze.a * SonomaOpticalDepth(_WorldSpaceCameraPos, positionWS));
         return color * T + SonomaHazeLight(topoUp, ml) * (1.0 - T);
+    }
+
+    // ---- The scattering model (Docs/Atmosphere_Plan.md, A1-A5) ------------------------------------
+    //
+    // AtmosphereModel and AtmosphereShell in float. Positions are absolute, centre-relative:
+    // render space plus _SonomaWorldOrigin, about half a metre at Earth radius, against scale heights
+    // of kilometres. Everything is per unit of the scene's light, whose colour is the sun at the
+    // zenith seen from the base surface; radiances are in Unity's units (a physical radiance times
+    // pi). The sun's light comes from the transmittance table, which AtmosphereLuts bakes from the
+    // model, so the shader and the C# share every number but the march's own float rounding.
+    // AtmosphereSkyTests' render check holds them to each other.
+    //
+    // The model's globals, from AtmosphereLuts.PushModel, every frame:
+    float4 _SonomaAirRayleigh;     // rgb: Rayleigh scattering per metre at the base surface; w: 1 / its scale height
+    float4 _SonomaAirMie;          // x: Mie scattering; y: Mie extinction, per metre; z: 1 / its scale height; w: g
+    float4 _SonomaAirShape;        // x: the top of the air, metres; y: sky intensity; z: multiple scattering; w: rim
+    float4 _SonomaAirNight;        // rgb: the night sky's radiance
+    float4 _SonomaAirNightAmbient; // rgb: the night ambient
+    float4 _SonomaAirGround;       // rgb: the ground's albedo
+    float4 _SonomaSunAbove;        // rgb: the sun's light above the air, 1 / T(0, 1); w: 1 with air, 0 without
+    float4 _SonomaSunDisc;         // x: cos of the disc's angular radius; y: its intensity; z: the glow's strength
+    TEXTURE2D(_SonomaTransmittanceLut);
+    SAMPLER(sampler_SonomaTransmittanceLut);
+    TEXTURE2D(_SonomaAmbientLut);
+    SAMPLER(sampler_SonomaAmbientLut);
+
+    // AtmosphereTables' sizes; AtmosphereSkyTests holds them to the C#.
+    #define SONOMA_TRANSMITTANCE_SIZE float2(256.0, 64.0)
+    #define SONOMA_AMBIENT_SIZE       float2(64.0, 16.0)
+    // Steps along a skybox ray (A4).
+    #define SONOMA_SKYBOX_STEPS 16
+    // Further than any ray goes: the ray's end when nothing ends it.
+    #define SONOMA_FAR 1e30
+
+    // The altitude and the up at an absolute point, as LodVertical.Altitude gives them.
+    float SonomaAltitudeUp(float3 p, out float3 up)
+    {
+        up = SonomaUp(p);
+        return SonomaAltitude(p);
+    }
+
+    // ---- The shell (AtmosphereShell) -----------------------------------------------------------
+
+    // The roots of a t^2 + 2 b t + c, given disc = b^2 - a c, ordered, by the form that keeps the
+    // smaller one exact.
+    void SonomaRoots(float b, float c, float a, float disc, out float t0, out float t1)
+    {
+        float q = -(b + (b >= 0.0 ? 1.0 : -1.0) * sqrt(disc));
+        float x = q / a;
+        float y = q != 0.0 ? c / q : 0.0;
+        t0 = min(x, y);
+        t1 = max(x, y);
+    }
+
+    // The ray's interval inside the ball of radius r about the origin, unbounded in t. Both the
+    // discriminant and c are taken as differences of squares, (r - |h|)(r + |h|) at the closest
+    // approach h and (|p| - r)(|p| + r), so neither loses a grazing ray at Earth radius in float.
+    bool SonomaBall(float3 p, float3 d, float r, out float t0, out float t1)
+    {
+        float b    = dot(p, d);
+        float hl   = length(p - b * d);
+        float disc = (r - hl) * (r + hl);
+        float len  = length(p);
+        // One exit, the roots always computed, for SonomaDisc's reason.
+        SonomaRoots(b, (len - r) * (len + r), 1.0, max(disc, 0.0), t0, t1);
+        return disc >= 0.0;
+    }
+
+    // The 2D ray q + t e's interval inside the disc of radius r; e need not be a unit vector, and
+    // when it vanishes the ray is inside for every t or none.
+    bool SonomaDisc(float2 q, float2 e, float r, out float t0, out float t1)
+    {
+        float len = length(q);
+        float c   = (len - r) * (len + r);
+        float ee  = dot(e, e);
+        // One exit, with both roots always computed: the compiler cannot follow an out parameter
+        // through an early return, and warns at every caller.
+        float eeSafe = max(ee, 1e-12);
+        float b      = dot(q, e);
+        float hl     = length(q - (b / eeSafe) * e);
+        float disc   = eeSafe * (r - hl) * (r + hl);
+        float x = 0.0, y = 0.0;
+        SonomaRoots(b, c, eeSafe, max(disc, 0.0), x, y);
+        bool parallel = ee < 1e-12;
+        t0 = parallel ? -SONOMA_FAR : x;
+        t1 = parallel ?  SONOMA_FAR : y;
+        return parallel ? c <= 0.0 : disc >= 0.0;
+    }
+
+    // The interval of t for which z + t dz is in [z0, z1].
+    bool SonomaSlab(float z, float dz, float z0, float z1, out float t0, out float t1)
+    {
+        t0 = -SONOMA_FAR;
+        t1 =  SONOMA_FAR;
+        if (abs(dz) < 1e-12) return z >= z0 && z <= z1;
+        float a = (z0 - z) / dz, b = (z1 - z) / dz;
+        t0 = min(a, b);
+        t1 = max(a, b);
+        return true;
+    }
+
+    // Up to two pieces of a ray in the air: t.xy the first, t.zw the second.
+    struct SonomaSegments
+    {
+        int    count;
+        float4 t;
+    };
+
+    void SonomaAddSegment(inout SonomaSegments s, float a, float b)
+    {
+        if (b > a)
+        {
+            if (s.count == 0) s.t.xy = float2(a, b);
+            else              s.t.zw = float2(a, b);
+            s.count++;
+        }
+    }
+
+    // AtmosphereShell.Air: the parts of the unit ray p + t d, t in [0, tMax], inside the air.
+    SonomaSegments SonomaAirSegments(float3 p, float3 d, float tMax)
+    {
+        SonomaSegments s;
+        s.count = 0;
+        s.t     = 0.0;
+        float height = _SonomaAirShape.x, radius = _SonomaSurface.y;
+        float lo = 0.0, hi = tMax;
+        // Written with one exit and every intersection computed, as AtmosphereShell.Air's early
+        // returns would read: the compiler cannot follow an out parameter through an early return,
+        // and HLSL's && does not short-circuit anyway.
+        if (_SonomaSurface.x > 1.5)
+        {
+            float a = 0.0, b = 0.0, za = 0.0, zb = 0.0, c = 0.0, e = 0.0;
+            bool  wall = SonomaDisc(p.xy, d.xy, radius, a, b);
+            bool  rims = SonomaSlab(p.z, d.z, 0.0, _SonomaSurface.w, za, zb);
+            lo = max(lo, max(a, za));
+            hi = min(hi, min(b, zb));
+            // The vacuum about the axis, when the band does not reach it.
+            float inner  = radius - height;
+            bool  vacuum = SonomaDisc(p.xy, d.xy, max(inner, 0.0), c, e) && inner > 0.0 && e > lo && c < hi;
+            if (wall && rims && hi > lo)
+            {
+                if (vacuum)
+                {
+                    SonomaAddSegment(s, lo, min(c, hi));
+                    SonomaAddSegment(s, max(e, lo), hi);
+                }
+                else
+                    SonomaAddSegment(s, lo, hi);
+            }
+        }
+        else if (_SonomaSurface.x > 0.5)
+        {
+            float a = 0.0, b = 0.0;
+            if (SonomaBall(p, d, radius + height, a, b))
+                SonomaAddSegment(s, max(lo, a), min(hi, b));
+        }
+        else if (abs(d.y) < 1e-12)
+        {
+            if (p.y <= height) SonomaAddSegment(s, lo, hi);
+        }
+        else
+        {
+            float top = (height - p.y) / d.y;
+            if (d.y > 0.0) hi = min(hi, top);
+            else           lo = max(lo, top);
+            SonomaAddSegment(s, lo, hi);
+        }
+        return s;
+    }
+
+    // AtmosphereShell.GroundDistance: the distance along a unit ray to the base surface, met from the
+    // side the world is seen from, or SONOMA_FAR. One exit, for SonomaAirSegments' reason.
+    float SonomaGroundDistance(float3 p, float3 d)
+    {
+        float radius = _SonomaSurface.y, a = 0.0, b = 0.0, t = SONOMA_FAR;
+        if (_SonomaSurface.x > 1.5)
+        {
+            bool hit = SonomaDisc(p.xy, d.xy, radius, a, b) && dot(p.xy, p.xy) <= radius * radius && b >= 0.0;
+            // Through a rim first, the ray is in space, not on the wall.
+            float z = p.z + b * d.z;
+            if (hit && z >= 0.0 && z <= _SonomaSurface.w) t = b;
+        }
+        else if (_SonomaSurface.x > 0.5)
+        {
+            bool hit = SonomaBall(p, d, radius, a, b) && dot(p, p) >= radius * radius && a >= 0.0;
+            if (hit) t = a;
+        }
+        else if (d.y < -1e-12 && p.y >= 0.0)
+            t = -p.y / d.y;
+        return t;
+    }
+
+    // ---- Depths and the sun (AtmosphereModel) ----------------------------------------------------
+
+    // The optical depth of one step from altitude a to altitude b, of length len, in one species of
+    // inverse scale height invH: exact for an altitude linear along the step. The threshold is wider
+    // than the C#'s 1e-4, because the difference of two exponentials loses its digits sooner in
+    // float; the midpoint form is good to db^2 / 24 below it.
+    float SonomaStepDepth(float a, float b, float len, float invH)
+    {
+        a = max(a, 0.0) * invH;
+        b = max(b, 0.0) * invH;
+        float db = b - a;
+        return len * (abs(db) > 1e-3 ? (exp(-a) - exp(-b)) / db : exp(-0.5 * (a + b)));
+    }
+
+    float2 SonomaStepDepths(float a, float b, float len)
+    {
+        return float2(SonomaStepDepth(a, b, len, _SonomaAirRayleigh.w), SonomaStepDepth(a, b, len, _SonomaAirMie.z));
+    }
+
+    // 1 - exp(-x), channel by channel, without losing a thin step's light to float rounding.
+    float3 SonomaOneMinusExp(float3 x)
+    {
+        return lerp(x - 0.5 * x * x, 1.0 - exp(-x), step(1e-3, x));
+    }
+
+    // A table's texel coordinates of (altitude, mu), as AtmosphereTables.Coordinates gives them, as
+    // a uv read at the texels' centres: texel (x, y) holds the value at its own coordinates.
+    float2 SonomaTableUv(float altitude, float mu, float2 size)
+    {
+        float u = saturate(mu * 0.5 + 0.5);
+        float v = sqrt(saturate(altitude / max(_SonomaAirShape.x, 1e-6)));
+        return (float2(u, v) * (size - 1.0) + 0.5) / size;
+    }
+
+    // The sun's light at an altitude, the sun at zenith cosine mu there: AtmosphereModel.SunLight,
+    // per unit of the scene's light, from the table.
+    float3 SonomaSunTable(float altitude, float mu)
+    {
+        return SAMPLE_TEXTURE2D_LOD(_SonomaTransmittanceLut, sampler_SonomaTransmittanceLut,
+                                    SonomaTableUv(altitude, mu, SONOMA_TRANSMITTANCE_SIZE), 0).rgb;
+    }
+
+    // The sky's ambient at an altitude, the sun at zenith cosine mu: AtmosphereModel.SkyAmbient, the
+    // night sky included, from the table.
+    float3 SonomaAmbientTable(float altitude, float mu)
+    {
+        return SAMPLE_TEXTURE2D_LOD(_SonomaAmbientLut, sampler_SonomaAmbientLut,
+                                    SonomaTableUv(altitude, mu, SONOMA_AMBIENT_SIZE), 0).rgb;
+    }
+
+    float SonomaRayleighPhase(float cosTheta)
+    {
+        return 3.0 / (16.0 * PI) * (1.0 + cosTheta * cosTheta);
+    }
+
+    float SonomaMiePhase(float cosTheta, float g)
+    {
+        float denom = 1.0 + g * g - 2.0 * g * cosTheta;
+        return (1.0 - g * g) / (4.0 * PI * denom * sqrt(denom));
+    }
+
+    // ---- The sky --------------------------------------------------------------------------------
+
+    // AtmosphereModel.InScatter: what the air scatters towards p along the unit ray p + t d, t in
+    // [0, tMax], from a sun in the unit direction toSun, and the transmittance of the whole stretch.
+    // Steps are shared between the ray's pieces by length. Neither the night sky nor the ground.
+    float3 SonomaInScatter(float3 p, float3 d, float3 toSun, float tMax, int steps, out float3 transmittance)
+    {
+        transmittance = 1.0;
+        SonomaSegments seg = SonomaAirSegments(p, d, tMax);
+        float total = (seg.count >= 1 ? seg.t.y - seg.t.x : 0.0) + (seg.count == 2 ? seg.t.w - seg.t.z : 0.0);
+        if (seg.count == 0 || !(total > 0.0)) return 0.0;
+
+        float  cosTheta = dot(d, toSun);
+        float3 betaR    = _SonomaAirRayleigh.rgb;
+        float  betaM    = _SonomaAirMie.x;
+        // The stand-in for multiple scattering: an isotropic phase, lit by the same sun.
+        float  iso      = _SonomaAirShape.z / (4.0 * PI);
+        float3 scatterR = betaR * (SonomaRayleighPhase(cosTheta) + iso);
+        float  scatterM = betaM * (SonomaMiePhase(cosTheta, _SonomaAirMie.w) + iso);
+
+        float3 light = 0.0;
+        for (int k = 0; k < seg.count; k++)
+        {
+            float ta  = k == 0 ? seg.t.x : seg.t.z;
+            float tb  = k == 0 ? seg.t.y : seg.t.w;
+            int   n   = seg.count == 1 ? steps : max(1, (int)round(steps * (tb - ta) / total));
+            float len = (tb - ta) / n;
+            float a   = SonomaAltitude(p + d * ta);
+            for (int i = 0; i < n; i++)
+            {
+                float3 up;
+                float  b     = SonomaAltitude(p + d * (ta + len * (i + 1)));
+                float  hm    = SonomaAltitudeUp(p + d * (ta + len * (i + 0.5)), up);
+                float2 depth = SonomaStepDepths(a, b, len);
+
+                // The two species weighted by their own depths across the step, not by their
+                // densities at its midpoint: Mie's scale height is a fraction of a long step's.
+                float3 sigmaT = betaR * depth.x + _SonomaAirMie.y * depth.y;
+                float3 sigmaS = scatterR * depth.x + scatterM * depth.y;
+                float3 sun    = SonomaSunTable(hm, dot(up, toSun));
+
+                light += transmittance * sun * (sigmaS / max(sigmaT, 1e-30)) * SonomaOneMinusExp(sigmaT);
+                transmittance *= exp(-sigmaT);
+                a = b;
+            }
+        }
+
+        float rim = 1.0;
+        if (_SonomaAirShape.w > 0.0 && seg.t.x > 0.0)
+            rim += _SonomaAirShape.w * pow(saturate(1.0 - abs(dot(d, SonomaUp(p + d * seg.t.x)))), 5.0);
+        return light * (PI * _SonomaAirShape.y * rim);
+    }
+
+    // AtmosphereModel.GroundColor: the fallback ground at a point on the base surface, its albedo lit
+    // by the sun and the night ambient.
+    float3 SonomaGroundColor(float3 p, float3 toSun)
+    {
+        float mu = dot(SonomaUp(p), toSun);
+        return _SonomaAirGround.rgb * (SonomaSunTable(0.0, mu) * max(mu, 0.0) + _SonomaAirNightAmbient.rgb);
+    }
+
+    // How much of the space glow a camera at the absolute point eye sees: 0 at the base surface,
+    // where the Mie phase draws the sun's halo, rising as the Mie air thins above the camera, 1 in
+    // space and outside a ring. 1 - the Mie density at the camera, which is the share of the
+    // ground's Mie column below it.
+    float SonomaSunGlowWeight(float3 eye)
+    {
+        float altitude = SonomaAltitude(eye);
+        if (_SonomaSurface.x > 1.5 && altitude < 0.0) return 1.0;
+        return 1.0 - exp(-max(altitude, 0.0) * _SonomaAirMie.z);
+    }
+
+    // The sun's disc and glow along the view ray (A5), for a ray that meets no ground, with the
+    // ray's transmittance T: a limb-darkened HDR disc of _SonomaSunDisc.x's radius and .y's
+    // intensity, and a glow of .z's strength falling to 1/e at six radii, both in the colour of the
+    // sun above the air, dimmed and reddened by T. Bloom picks the disc up because it is over 1.
+    float3 SonomaSunDisc(float3 eye, float3 dir, float3 toSun, float3 T)
+    {
+        float  oneMinusCosR = max(1.0 - _SonomaSunDisc.x, 1e-7);
+        // The chord |dir - toSun| over the disc's: exact for small angles, and it keeps its digits
+        // where 1 - cos does not.
+        float  r      = length(dir - toSun) / sqrt(2.0 * oneMinusCosR);
+        float  edge   = 1.0 - smoothstep(0.9, 1.0, r);
+        float  limb   = 1.0 - 0.6 * (1.0 - sqrt(saturate(1.0 - r * r)));
+        float  disc   = _SonomaSunDisc.y * limb * edge;
+        float  cosA   = saturate(dot(dir, toSun));
+        float  glow   = _SonomaSunDisc.z * SonomaSunGlowWeight(eye) * pow(cosA, 1.0 / (36.0 * oneMinusCosR));
+        return _SonomaSunAbove.rgb * T * (disc + glow);
+    }
+
+    // What the skybox draws from the absolute point eye along the unit ray dir, per unit of the
+    // scene's light (A5): the air's in-scatter out to the ground or into space, the night sky, and
+    // either the fallback ground, where the ray meets the base surface, or the sun's disc. Black with
+    // no air. AtmosphereModel.Sky, with the disc added.
+    float3 SonomaSkyView(float3 eye, float3 dir, float3 toSun)
+    {
+        if (_SonomaSunAbove.w < 0.5) return 0.0;
+        float3 T;
+        float  ground = SonomaGroundDistance(eye, dir);
+        float3 sky    = SonomaInScatter(eye, dir, toSun, ground, SONOMA_SKYBOX_STEPS, T) + _SonomaAirNight.rgb;
+        if (ground < SONOMA_FAR)
+            sky += T * SonomaGroundColor(eye + dir * ground, toSun);
+        else
+            sky += SonomaSunDisc(eye, dir, toSun, T);
+        return sky;
     }
 #endif
 

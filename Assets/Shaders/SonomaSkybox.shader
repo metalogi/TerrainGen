@@ -1,26 +1,21 @@
-// The atmosphere skybox: the scene's sky, from the same globals the terrain and sea are lit and
-// hazed by, set as each scene's RenderSettings skybox (AtmosphereSkybox.mat). It has no
-// properties of its own; everything comes from TerrainRoot's pushes, so one material serves
-// every world.
+// The atmosphere skybox (Docs/Atmosphere_Plan.md, A5): every scene's sky, drawn from the scattering
+// model the terrain and sea will be lit and hazed by, set as each scene's RenderSettings skybox
+// (AtmosphereSkybox.mat). It has no properties of its own; everything comes from TerrainRoot's and
+// AtmosphereLuts' pushes, so one material serves every world.
 //
-// Along each view ray it draws SonomaSkyLight (SonomaSky.hlsl) at the camera's local up: the haze
-// colour lit by the sun as the terrain's haze is lit, at the horizon, rising to the sky's ambient
-// overhead. Fully hazed ground fades to exactly the horizon's colour, so the terrain meets the sky
-// with no seam, and the sea reflects the same function, so its reflection agrees with the sky
-// above it. Daylight is judged at the camera, as the haze judges it at each fragment: on a planet's
-// night side the sky is the haze lit by the ambient alone.
+// Each pixel is SonomaSkyView (SonomaSky.hlsl) from the camera along the view ray: the air's
+// in-scatter along the part of the ray inside the air, from inside it or from space, the night sky,
+// and the sun's disc and glow, or, where the ray meets the base surface, the fallback ground. That
+// happens only where no terrain was drawn: past the far plane, or before chunks arrive. Above the air
+// nothing scatters, so space is black and the air is a lit limb about the world. The colour is per
+// unit of the main light's, so the light's colour and intensity stay the scene's tuning.
 //
-// Times SonomaSkyFactor at the camera, which is 1 inside the atmosphere and fades to black above
-// it (AtmosphereParams, the C# of the same arithmetic). The camera's altitude is taken from its
-// absolute position, _WorldSpaceCameraPos + _SonomaWorldOrigin, so it holds through a rebase:
-// WorldOriginSystem.ShiftOrigin re-pushes the origin in the frame it moves the camera. Per camera,
-// so the Scene view's sky follows the Scene view's camera.
+// The camera is taken absolute, _WorldSpaceCameraPos + _SonomaWorldOrigin, so the sky holds through a
+// rebase: WorldOriginSystem.ShiftOrigin re-pushes the origin in the frame it moves the camera. Per
+// camera, so the Scene view's sky follows the Scene view's camera. TerrainRoot pushes the globals
+// every frame and from its OnValidate in edit mode, so the Scene view has a sky before play.
 //
-// The globals are _SonomaHaze, _SonomaSkyAmbient, _SonomaSurface and _SonomaAtmosphere (see
-// SonomaSky.hlsl and the terrain shader's header), pushed by TerrainRoot every frame and from its
-// OnValidate in edit mode, so the Scene view has a sky before play.
-//
-// No sun disc, stars or scattering towards the sun: one colour per direction, as the haze is.
+// No lens flare and no stars.
 Shader "Sonoma/Atmosphere Skybox"
 {
     Properties { }
@@ -77,7 +72,7 @@ Shader "Sonoma/Atmosphere Skybox"
                 float3 dir = normalize(input.dirWS);
                 float3 eye = _WorldSpaceCameraPos + _SonomaWorldOrigin;
                 Light  ml  = GetMainLight();
-                half3  sky = SonomaSkyLight(dir, SonomaUp(eye), ml) * SonomaSkyFactor(eye);
+                float3 sky = SonomaSkyView(eye, dir, ml.direction) * ml.color;
                 return half4(sky, 1.0);
             }
             ENDHLSL
