@@ -564,17 +564,30 @@ namespace Sonoma.Tests
 
             StringAssert.Contains("#pragma shader_feature_local _SONOMA_SKY", lit,
                 "the sky path must be a local shader_feature, not a global or a multi_compile");
-            StringAssert.IsMatch(@"#else\s*half3 ambient = albedo \* SampleSH\(N\) \* 0\.5;", lit,
+            StringAssert.IsMatch(@"#else\s*//[^\n]*\n\s*half3 direct  = [^\n]*\n\s*half3 ambient = albedo \* SampleSH\(N\) \* 0\.5;", lit,
                 "the plain path's ambient has changed, and SampleScene draws with it");
 
             int cbStart = source.IndexOf("CBUFFER_START(UnityPerMaterial)", System.StringComparison.Ordinal);
             int cbEnd   = source.IndexOf("CBUFFER_END", cbStart, System.StringComparison.Ordinal);
             string cb   = source.Substring(cbStart, cbEnd - cbStart);
-            foreach (string global in new[] { "_SonomaSkyAmbient", "_SonomaGroundAmbient", "_SonomaHaze", "_SonomaSurface" })
+            foreach (string global in new[] { "_SonomaSurface", "_SonomaAirRayleigh", "_SonomaAirMie", "_SonomaSunAbove" })
             {
                 StringAssert.Contains("float4 " + global + ";", lit, $"ForwardLit does not declare {global}");
                 StringAssert.DoesNotContain(global, cb, $"{global} is in UnityPerMaterial; it is a global TerrainRoot pushes");
             }
+
+            // The atmosphere's model lights the ground (Docs/Atmosphere_Plan.md, A6): the sun through
+            // the air, the model's ambient and its aerial perspective, all from the shared include.
+            int frag = lit.IndexOf("half4 Frag(", System.StringComparison.Ordinal);
+            int sky  = lit.IndexOf("#if defined(_SONOMA_SKY)", frag, System.StringComparison.Ordinal);
+            string skyPath = lit.Substring(sky, lit.IndexOf("#else", sky, System.StringComparison.Ordinal) - sky);
+            StringAssert.Contains("SonomaSunLight(positionAbs, topoUp, ml.direction)", skyPath, "the ground is not lit by the sun through the air");
+            StringAssert.Contains("SonomaAmbient(N, topoUp, positionAbs, ml.direction)", skyPath, "the ground's ambient is not the model's");
+            StringAssert.Contains("SonomaAerialPerspective(direct + ambient, input.positionWS, ml.direction, ml.color)", skyPath,
+                "the ground is not hazed by the model's aerial perspective");
+            StringAssert.IsMatch(@"#else\s*//[^\n]*\n\s*half3 direct  = albedo \* ml\.color \* \(ml\.distanceAttenuation \* ml\.shadowAttenuation\) \* NdotL;", lit,
+                "the plain path's direct light has changed, and SampleScene draws with it");
+            StringAssert.DoesNotContain("_SonomaSkyAmbient", source, "the ground still reads the old constant ambient");
         }
 
         // The skirt the real ChunkMeshJob hangs, with a nonzero fraction and chord sag: the drop

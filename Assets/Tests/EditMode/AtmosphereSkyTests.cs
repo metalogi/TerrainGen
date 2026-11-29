@@ -139,16 +139,24 @@ namespace Sonoma.Tests
             StringAssert.DoesNotContain("SonomaSkyFactor", source, "the skybox still fades above the air");
         }
 
-        // ---- The render check (Docs/Atmosphere_Plan.md, Step 4) --------------------------------------
+        // ---- The render checks (Docs/Atmosphere_Plan.md, Steps 4 and 5) -------------------------------
 
-        const string ProbeShader = "Assets/Tests/EditMode/SonomaSkyProbe.shader";
-        const int    Probes      = 64;
-        const int    SkyboxSteps = 16; // SONOMA_SKYBOX_STEPS
+        const string ProbeShader     = "Assets/Tests/EditMode/SonomaSkyProbe.shader";
+        const int    Probes          = 64;
+        const int    SkyboxSteps     = 16; // SONOMA_SKYBOX_STEPS
+        const int    FragmentSteps   = 6;  // SONOMA_FRAGMENT_STEPS
+        const int    ReflectionSteps = 4;  // SONOMA_REFLECTION_STEPS
+        static readonly double3 HazedColour = new double3(0.3, 0.2, 0.1); // SONOMA_PROBE_COLOUR
+
+        // The probe's functions, its _ProbeEye.w.
+        const int SkyView = 0, Aerial = 1, SunLight = 2, Ambient = 3, Reflection = 4;
 
         struct Probe
         {
             public string  Name;
+            public int     Function;
             public double3 Eye, Dir, Sun;
+            public double  Distance;
         }
 
         // A value as the shader receives it: a float, or a unit vector normalised in float.
@@ -161,12 +169,24 @@ namespace Sonoma.Tests
             return new double3(math.cos(e) * math.cos(a), math.sin(e), math.cos(e) * math.sin(a));
         }
 
-        static Probe P(string name, double3 eye, double3 dir, double3 sun) =>
-            new Probe { Name = name, Eye = AsFloat(eye), Dir = Unit(dir), Sun = Unit(sun) };
+        static Probe P(string name, double3 eye, double3 dir, double3 sun) => F(name, SkyView, eye, dir, sun);
 
-        // The rays the check draws in each world: from the ground by day, at sunset and at night, into
-        // the ground, at the sun's disc and its halo, and, on Earth and the plane, from above the air.
-        static (string World, SurfaceDef Surface, Probe[] Rays)[] Worlds()
+        static Probe F(string name, int function, double3 eye, double3 dir, double3 sun, double distance = 0.0) =>
+            new Probe { Name = name, Function = function, Eye = AsFloat(eye), Dir = Unit(dir), Sun = Unit(sun),
+                        Distance = (float)distance };
+
+        // The baked tables as the shader reads them, for the expectations.
+        struct Tables
+        {
+            public TableSun<ArrayTable> Sun;
+            public ArrayTable           Ambient;
+        }
+
+
+        // The rays the skybox check draws in each world: from the ground by day, at sunset and at
+        // night, into the ground, at the sun's disc and its halo, and, on Earth and the plane, from
+        // above the air.
+        static (string World, SurfaceDef Surface, Probe[] Rays)[] SkyWorlds()
         {
             double R = 6371000.0, D = R + 1000000.0;
             double3 ground = new double3(0, R + 2.0, 0), orbit = new double3(0, 0, -D);
@@ -220,12 +240,79 @@ namespace Sonoma.Tests
 
             return new[]
             {
-                ("Earth",     SurfaceDef.CubeSphere(R), earth),
-                ("the ring",  ringSurface,             ring),
-                ("the terrarium", terrariumSurface,    terrarium),
-                ("a plane",   SurfaceDef.PlaneGrid(1000.0, 4, 4), plane),
+                ("Earth",         SurfaceDef.CubeSphere(R),           earth),
+                ("the ring",      ringSurface,                        ring),
+                ("the terrarium", terrariumSurface,                   terrarium),
+                ("a plane",       SurfaceDef.PlaneGrid(1000.0, 4, 4), plane),
             };
         }
+
+        // What the terrain and the sea take from the model in each world: the haze over a fragment
+        // near and far, at sunset and at night and from orbit; the sun's light at the ground, low and
+        // below the horizon and from a mountain past the terminator; the ambient up, down and tilted;
+        // and the sea's reflection above the horizon, off a wave's back and towards a sunset.
+        static (string World, SurfaceDef Surface, Probe[] Rays)[] GroundWorlds()
+        {
+            double R = 6371000.0, D = R + 1000000.0;
+            double3 ground = new double3(0, R + 2.0, 0), sea = new double3(0, R, 0), peak = new double3(0, R + 10000.0, 0);
+            var earth = new[]
+            {
+                F("haze over 5 km at noon",          Aerial,     ground, Elevated(-0.5, 180), Elevated(60), 5000),
+                F("haze over 60 km at noon",         Aerial,     ground, Elevated(-0.2, 90),  Elevated(60), 60000),
+                F("haze over 150 km at sunset",      Aerial,     ground, Elevated(-0.1, 10),  Elevated(3),  150000),
+                F("haze over 20 km at night",        Aerial,     ground, Elevated(-0.3, 90),  Elevated(-20), 20000),
+                F("haze from orbit to the ground",   Aerial,     new double3(0, 0, -D), new double3(0, 0, 1), new double3(0.2, 0.3, -1), D - R),
+                F("the sun at noon",                 SunLight,   ground, 0,                   Elevated(60)),
+                F("the sun 4 degrees up",            SunLight,   ground, 0,                   Elevated(4)),
+                F("the sun below the horizon",       SunLight,   ground, 0,                   Elevated(-1)),
+                F("the sun past the terminator, 10 km up", SunLight, peak, 0,                 Elevated(-2)),
+                F("the ambient facing up at noon",   Ambient,    ground, new double3(0, 1, 0),  Elevated(60)),
+                F("the ambient facing down",         Ambient,    ground, new double3(0, -1, 0), Elevated(60)),
+                F("the ambient tilted 45 degrees",   Ambient,    ground, new double3(1, 1, 0),  Elevated(20)),
+                F("the ambient at night",            Ambient,    ground, new double3(0, 1, 0),  Elevated(-20)),
+                F("the sea reflecting 10 degrees up", Reflection, sea,   Elevated(10, 180),   Elevated(60)),
+                F("the sea reflecting the horizon",  Reflection, sea,    Elevated(1, 90),     Elevated(60)),
+                F("the sea off a wave's back",       Reflection, sea,    Elevated(-5, 90),    Elevated(60)),
+                F("the sea reflecting the sunset",   Reflection, sea,    Elevated(4, 8),      Elevated(2)),
+            };
+
+            var ringSurface = SurfaceDef.Cylinder(1592750.0, 1250000.0, 8, 1);
+            double3 ringFloor = new double3(0, -(ringSurface.Radius - 2.0), 0.5 * ringSurface.Length);
+            var ring = new[]
+            {
+                F("haze over 30 km",                 Aerial,     ringFloor, Elevated(-0.2, 90), Elevated(60), 30000),
+                F("haze to the far side",            Aerial,     ringFloor, new double3(0, 1, 0), Elevated(60), 2.0 * ringSurface.Radius - 4.0),
+                F("the sun",                         SunLight,   ringFloor, 0,                  Elevated(60)),
+                F("the ambient facing up",           Ambient,    ringFloor, new double3(0, 1, 0), Elevated(60)),
+                F("the sea reflecting 10 degrees up", Reflection, ringFloor, Elevated(10, 90),  Elevated(60)),
+            };
+
+            var terrariumSurface = SurfaceDef.Cylinder(10000.0, 30000.0, 8, 4);
+            double3 terrariumFloor = new double3(0, -(terrariumSurface.Radius - 2.0), 0.5 * terrariumSurface.Length);
+            var terrarium = new[]
+            {
+                F("haze to the far side",            Aerial,     terrariumFloor, new double3(0, 1, 0), Elevated(60), 2.0 * terrariumSurface.Radius - 4.0),
+                F("the ambient facing up",           Ambient,    terrariumFloor, new double3(0, 1, 0), Elevated(60)),
+            };
+
+            var plane = new[]
+            {
+                F("haze over 10 km",                 Aerial,     new double3(0, 2, 0), Elevated(-0.01, 90), Elevated(60), 10000),
+                F("the sun",                         SunLight,   new double3(0, 2, 0), 0,                  Elevated(30)),
+                F("the ambient facing up",           Ambient,    new double3(0, 2, 0), new double3(0, 1, 0), Elevated(30)),
+            };
+
+            return new[]
+            {
+                ("Earth",         SurfaceDef.CubeSphere(R),           earth),
+                ("the ring",      ringSurface,                        ring),
+                ("the terrarium", terrariumSurface,                   terrarium),
+                ("a plane",       SurfaceDef.PlaneGrid(1000.0, 4, 4), plane),
+            };
+        }
+
+        static Probe F(string name, int function, double3 eye, int noDir, double3 sun) =>
+            F(name, function, eye, new double3(0, 1, 0), sun);
 
         // The disc and glow SonomaSunDisc draws, as A5 states them: the test's statement of the formula.
         static double3 SunDisc(in AtmosphereModel model, double3 eye, double3 dir, double3 toSun, double3 T, Vector4 disc)
@@ -241,11 +328,53 @@ namespace Sonoma.Tests
             return T * (disc.y * limb * edge + glow) / model.ZenithTransmittance;
         }
 
-        // The skybox's function, drawn on the GPU through the probe, against AtmosphereModel in double
-        // with the same steps, reading the same baked table: what is left is the shader's float and the
-        // texture's filtering. That is the test that catches the shader drifting from the C#.
-        [Test]
-        public void TheSkyboxDrawsTheModel()
+        // What each probe function should draw, from AtmosphereModel in double with the shader's
+        // steps, reading the same baked tables.
+        static double3 Expected(in AtmosphereModel model, in Tables t, Vector4 disc, in Probe p)
+        {
+            double h = model.Altitude(p.Eye, out double3 up);
+            double mu = math.dot(up, p.Sun);
+            switch (p.Function)
+            {
+                case SkyView:
+                {
+                    double  ground = AtmosphereShell.GroundDistance(model.Surface, p.Eye, p.Dir);
+                    double3 want   = model.InScatter(p.Eye, p.Dir, p.Sun, ground, SkyboxSteps, out double3 T, t.Sun) + model.Air.NightSky;
+                    return want + (ground < double.PositiveInfinity
+                                   ? T * model.GroundColor(p.Eye + p.Dir * ground, p.Sun, t.Sun)
+                                   : SunDisc(model, p.Eye, p.Dir, p.Sun, T, disc));
+                }
+                case Aerial:
+                {
+                    double3 light = model.InScatter(p.Eye, p.Dir, p.Sun, p.Distance, FragmentSteps, out double3 T, t.Sun);
+                    return HazedColour * T + light + (1.0 - T) * model.Air.NightSky;
+                }
+                case SunLight:
+                    return t.Sun.Light(h, mu);
+                case Ambient:
+                {
+                    double3 sky = AtmosphereTables.Sample(t.Ambient, AtmosphereTables.AmbientWidth, AtmosphereTables.AmbientHeight,
+                        AtmosphereTables.Coordinates(h, mu, model.Air.Height, AtmosphereTables.AmbientWidth, AtmosphereTables.AmbientHeight));
+                    double3 ground  = model.Air.GroundAlbedo * (t.Sun.Light(h, mu) * math.max(mu, 0.0) + sky);
+                    double  skyView = 0.5 + 0.5 * math.dot(p.Dir, up);
+                    return math.lerp(ground, sky, skyView) + model.Air.NightAmbient;
+                }
+                default:
+                {
+                    // The shader's lift: from a metre up, and no lower than the horizon.
+                    double  below  = math.min(math.dot(p.Dir, up), 0.0);
+                    double3 ray    = math.normalize(p.Dir - up * below + up * 1e-4);
+                    double3 start  = p.Eye + up;
+                    double  ground = AtmosphereShell.GroundDistance(model.Surface, start, ray);
+                    double3 want   = model.InScatter(start, ray, p.Sun, ground, ReflectionSteps, out double3 T, t.Sun) + model.Air.NightSky;
+                    return want + (ground < double.PositiveInfinity ? T * model.GroundColor(start + ray * ground, p.Sun, t.Sun) : 0.0);
+                }
+            }
+        }
+
+        // Draws every world's probes through SonomaSkyProbe.shader, one pixel each, and holds them to
+        // Expected: what is left is the shader's float and the textures' filtering.
+        static void RenderCheck((string World, SurfaceDef Surface, Probe[] Rays)[] worlds, double tolerance, string what)
         {
             var shader = AssetDatabase.LoadAssetAtPath<Shader>(ProbeShader);
             Assert.IsNotNull(shader, $"{ProbeShader} is missing");
@@ -261,8 +390,9 @@ namespace Sonoma.Tests
             AtmosphereLuts luts = null;
             try
             {
-                foreach (var (world, surface, rays) in Worlds())
+                foreach (var (world, surface, rays) in worlds)
                 {
+                    Assert.LessOrEqual(rays.Length, Probes);
                     var model = AtmosphereModel.Create(surface, AtmosphereScattering.EarthLike);
                     luts?.Dispose();
                     luts = new AtmosphereLuts();
@@ -275,8 +405,8 @@ namespace Sonoma.Tests
                     for (int i = 0; i < Probes; i++)
                     {
                         Probe p = rays[math.min(i, rays.Length - 1)];
-                        eyes[i] = new Vector4((float)p.Eye.x, (float)p.Eye.y, (float)p.Eye.z, 0f);
-                        dirs[i] = new Vector4((float)p.Dir.x, (float)p.Dir.y, (float)p.Dir.z, 0f);
+                        eyes[i] = new Vector4((float)p.Eye.x, (float)p.Eye.y, (float)p.Eye.z, p.Function);
+                        dirs[i] = new Vector4((float)p.Dir.x, (float)p.Dir.y, (float)p.Dir.z, (float)p.Distance);
                         suns[i] = new Vector4((float)p.Sun.x, (float)p.Sun.y, (float)p.Sun.z, 0f);
                     }
                     material.SetVectorArray("_ProbeEye", eyes);
@@ -296,24 +426,23 @@ namespace Sonoma.Tests
                     read.Apply(false);
                     RenderTexture.active = before;
 
-                    var sun = new TableSun<ArrayTable>
+                    var tables = new Tables
                     {
-                        Table = new ArrayTable { Data = AtmosphereLutTests.Read(luts.Transmittance), Width = AtmosphereTables.TransmittanceWidth },
-                        Top   = model.Air.Height,
+                        Sun = new TableSun<ArrayTable>
+                        {
+                            Table = new ArrayTable { Data = AtmosphereLutTests.Read(luts.Transmittance), Width = AtmosphereTables.TransmittanceWidth },
+                            Top   = model.Air.Height,
+                        },
+                        Ambient = new ArrayTable { Data = AtmosphereLutTests.Read(luts.Ambient), Width = AtmosphereTables.AmbientWidth },
                     };
                     for (int i = 0; i < rays.Length; i++)
                     {
-                        Probe   p      = rays[i];
-                        double  ground = AtmosphereShell.GroundDistance(surface, p.Eye, p.Dir);
-                        double3 want   = model.InScatter(p.Eye, p.Dir, p.Sun, ground, SkyboxSteps, out double3 T, sun) + model.Air.NightSky;
-                        want += ground < double.PositiveInfinity
-                              ? T * model.GroundColor(p.Eye + p.Dir * ground, p.Sun, sun)
-                              : SunDisc(model, p.Eye, p.Dir, p.Sun, T, disc);
-                        Color   c   = read.GetPixel(i, 0);
-                        var     got = new double3(c.r, c.g, c.b);
-                        string  line = $"{world}, {p.Name}: shader ({got.x:G4}, {got.y:G4}, {got.z:G4}), model ({want.x:G4}, {want.y:G4}, {want.z:G4})";
+                        double3 want = Expected(model, tables, disc, rays[i]);
+                        Color   c    = read.GetPixel(i, 0);
+                        var     got  = new double3(c.r, c.g, c.b);
+                        string  line = $"{world}, {rays[i].Name}: shader ({got.x:G4}, {got.y:G4}, {got.z:G4}), model ({want.x:G4}, {want.y:G4}, {want.z:G4})";
                         report.AppendLine(line);
-                        if (!math.all(math.abs(got - want) <= 2e-4 + 0.03 * math.abs(want)))
+                        if (!math.all(math.abs(got - want) <= 2e-4 + tolerance * math.abs(want)))
                             failures.AppendLine(line);
                     }
                 }
@@ -328,8 +457,19 @@ namespace Sonoma.Tests
                 Object.DestroyImmediate(target);
             }
             TestContext.WriteLine(report.ToString());
-            Assert.IsEmpty(failures.ToString(), "rays where the skybox is more than 3% off the model:\n" + failures);
+            Assert.IsEmpty(failures.ToString(), $"{what} more than {tolerance:P0} off the model:\n" + failures);
         }
+
+        // The skybox's function, drawn on the GPU, against AtmosphereModel. That is the test that
+        // catches the shader drifting from the C#.
+        [Test]
+        public void TheSkyboxDrawsTheModel() => RenderCheck(SkyWorlds(), 0.03, "rays where the skybox is");
+
+        // What the terrain and the sea take from the model (A6): the aerial perspective, the sun's light,
+        // the ambient and the sea's reflection, drawn on the GPU against AtmosphereModel.
+        [Test]
+        public void TheGroundAndSeaFollowTheModel() => RenderCheck(GroundWorlds(), 0.03, "cases where the ground and sea are");
+
 
         // The skybox compiles on D3D for Windows, with no warning from Sonoma's own files: a skybox that
         // fails draws the pink error shader across the whole sky.

@@ -1,28 +1,21 @@
-// The sky: the atmosphere's scattering model (Docs/Atmosphere_Plan.md), and the M5b haze the terrain
-// and sea still use until the plan's Step 5. Shared by SonomaTerrainTriplanar, SonomaOcean and
-// SonomaSkybox rather than copied, because a sea hazed by other arithmetic than the coast behind it
-// shows a seam at the waterline that no tuning removes, and a skybox drawn by other arithmetic than
-// the haze shows one at the horizon. Two copies would drift.
+// The sky: the atmosphere's scattering model (Docs/Atmosphere_Plan.md). The skybox draws it along the
+// view ray, and the terrain and sea are lit, ambient-lit, hazed and, for the sea, reflect by it, so
+// the ground, the water and the sky above them come from one source. Shared by
+// SonomaTerrainTriplanar, SonomaOcean and SonomaSkybox rather than copied, because a sea hazed by
+// other arithmetic than the coast behind it shows a seam at the waterline that no tuning removes, and
+// ground hazed by other arithmetic than the sky shows one at the horizon. Two copies would drift.
 //
-// Include it from each ForwardLit pass, after Lighting.hlsl (it takes URP's Light), with
+// Include it from each ForwardLit pass, after Lighting.hlsl, with
 // `#pragma shader_feature_local _SONOMA_SKY` declared, and after SonomaCommon.hlsl. Everything here
 // is under the keyword, so a material without it, SampleScene's, compiles none of it. The skybox
-// defines the keyword itself. The globals are documented below and in SonomaTerrainTriplanar.shader's
-// header.
+// defines the keyword itself. The globals are documented below.
 #ifndef SONOMA_SKY_INCLUDED
 #define SONOMA_SKY_INCLUDED
 
 #if defined(_SONOMA_SKY)
-    // Per scene, from TerrainRoot.PushShaderGlobals; see the header. Linear colours.
-    float4 _SonomaSkyAmbient;    // rgb: ambient from straight up
-    float4 _SonomaGroundAmbient; // rgb: ambient from straight down
-    float4 _SonomaHaze;          // rgb: haze colour; a: density at the base surface, per metre
+    // From TerrainRoot.PushShaderGlobals, every frame.
     float4 _SonomaSurface;       // x: SurfaceType (0 plane grid, 1 cube sphere, 2 cylinder);
-                                 // y: radius; z: 1 / haze scale height, per metre;
-                                 // w: a cylinder's length, where its air's rims are
-    float4 _SonomaAtmosphere;    // x: thickness, metres; y: 1 / fade distance, per metre;
-                                 // z: sky gradient height, the sine of an elevation;
-                                 // w: 1 with an atmosphere, 0 without (AtmosphereParams.ShaderParams)
+                                 // y: radius; w: a cylinder's length, where its air's rims are
 
     // Altitude above the base surface of a point in absolute coordinates. SurfaceMath's
     // sphere is centred on the absolute origin, its cylinder runs along the Z axis and
@@ -44,73 +37,6 @@
         if (_SonomaSurface.x > 1.5) return normalize(float3(-p.x, -p.y, 0.0) + float3(1e-30, 0.0, 0.0));
         if (_SonomaSurface.x > 0.5) return normalize(p + float3(0.0, 1e-30, 0.0));
         return float3(0.0, 1.0, 0.0);
-    }
-
-    // ---- The M5b haze, until Step 5 moves the terrain and sea onto the model ----------------------
-
-    // Optical depth along the straight path from eye to p, both in render space, in
-    // metres of air at base-surface density: the integral of exp(-h / H) over the
-    // path, with the altitude h taken as linear within each of SONOMA_HAZE_STEPS
-    // steps. Linear within a step, each step integrates exactly, to
-    // len x (e^-a - e^-b) / (b - a) for end altitudes a and b in scale heights, and
-    // that is what keeps a path that climbs out of the air -- across a ring to its far
-    // side, or from orbit -- from being charged the base density all the way: the step
-    // comes to about len x H / climb. A straight path across a sphere's surface dips
-    // below the line between its ends, so a step this coarse undercounts grazing
-    // paths over the horizon, which are hazed out regardless. The step length comes
-    // from render space, where a short path keeps its precision; only the altitudes
-    // need the origin added back.
-    #define SONOMA_HAZE_STEPS 4
-    float SonomaOpticalDepth(float3 eye, float3 p)
-    {
-        float invH  = _SonomaSurface.z;
-        float len   = distance(eye, p) / SONOMA_HAZE_STEPS;
-        float a     = max(SonomaAltitude(eye + _SonomaWorldOrigin) * invH, -20.0);
-        float depth = 0.0;
-        [unroll]
-        for (int i = 1; i <= SONOMA_HAZE_STEPS; i++)
-        {
-            float3 q  = lerp(eye, p, i / (float)SONOMA_HAZE_STEPS);
-            float  b  = max(SonomaAltitude(q + _SonomaWorldOrigin) * invH, -20.0);
-            float  db = b - a;
-            depth += len * (abs(db) > 1e-4 ? (exp(-a) - exp(-b)) / db : exp(-a));
-            a = b;
-        }
-        return depth;
-    }
-
-    // What the haze between the eye and the ground scatters towards the eye: its
-    // colour, lit by the sun where the air is in daylight and by the sky alone where it
-    // is not. Daylight is judged at the fragment, from its own up, with a twilight band
-    // about the terminator rather than a hard line.
-    half3 SonomaHazeLight(float3 topoUp, Light ml)
-    {
-        half day = smoothstep(-0.1, 0.3, dot(topoUp, ml.direction));
-        return _SonomaHaze.rgb * (ml.color * day + _SonomaSkyAmbient.rgb);
-    }
-
-    // The sky seen along dir from a point whose local up is up, inside the air: the lit haze at the
-    // horizon, rising to the sky's ambient by _SonomaAtmosphere.z, the sine of the elevation. The
-    // sea reflects it along the reflected ray (Ocean_B_Shading_Plan.md, S1) until Step 5 gives it
-    // the model's sky.
-    half3 SonomaSkyLight(float3 dir, float3 up, Light ml)
-    {
-        half rise = smoothstep(0.0, max(_SonomaAtmosphere.z, 1e-3), dot(dir, up));
-        return lerp(SonomaHazeLight(up, ml), _SonomaSkyAmbient.rgb, rise);
-    }
-
-    // A lit colour seen through the haze between the camera and positionWS (render space),
-    // towards the light the haze scatters. The one composite every shader uses, so ground and
-    // water fade alike.
-    //
-    // Aerial perspective, from the camera rendering this pass: _WorldSpaceCameraPos
-    // is right here, where it is wrong for the morph, because ForwardLit is a camera
-    // pass and URP binds it for one; the shadow passes are where it goes stale. At a
-    // density of zero the transmittance is exactly 1 and the colour is unchanged.
-    half3 SonomaApplyHaze(half3 color, float3 positionWS, float3 topoUp, Light ml)
-    {
-        half T = exp(-_SonomaHaze.a * SonomaOpticalDepth(_WorldSpaceCameraPos, positionWS));
-        return color * T + SonomaHazeLight(topoUp, ml) * (1.0 - T);
     }
 
     // ---- The scattering model (Docs/Atmosphere_Plan.md, A1-A5) ------------------------------------
@@ -140,8 +66,10 @@
     // AtmosphereTables' sizes; AtmosphereSkyTests holds them to the C#.
     #define SONOMA_TRANSMITTANCE_SIZE float2(256.0, 64.0)
     #define SONOMA_AMBIENT_SIZE       float2(64.0, 16.0)
-    // Steps along a skybox ray (A4).
-    #define SONOMA_SKYBOX_STEPS 16
+    // Steps along a skybox ray, a fragment's view ray and the sea's reflected ray (A4, A6).
+    #define SONOMA_SKYBOX_STEPS     16
+    #define SONOMA_FRAGMENT_STEPS   6
+    #define SONOMA_REFLECTION_STEPS 4
     // Further than any ray goes: the ray's end when nothing ends it.
     #define SONOMA_FAR 1e30
 
@@ -469,6 +397,73 @@
         else
             sky += SonomaSunDisc(eye, dir, toSun, T);
         return sky;
+    }
+
+    // ---- The ground and the sea (A6) -------------------------------------------------------------
+    //
+    // What ForwardLit takes from the model, at a fragment of absolute position p whose local up is up.
+    // Per unit of the scene's light, so each caller multiplies by the main light's colour.
+
+    // The sun's light reaching p: AtmosphereModel.SunLight, from the table. Reddened at sunset, and 0
+    // where a sphere's ground hides the sun or, on a plane or in a cylinder, below the horizon, so the
+    // terminator is soft and the night side unlit. 1 with no air.
+    float3 SonomaSunLight(float3 p, float3 up, float3 toSun)
+    {
+        return _SonomaSunAbove.w < 0.5 ? 1.0 : SonomaSunTable(SonomaAltitude(p), dot(up, toSun));
+    }
+
+    // AtmosphereModel.Ambient: the sky's ambient from the table above, the ground's below, its albedo
+    // lit by the sun and the sky, by the hemisphere a surface of normal n faces about the local up,
+    // and the night ambient. 0 with no air, whose tables are black.
+    float3 SonomaAmbient(float3 n, float3 up, float3 p, float3 toSun)
+    {
+        float  h       = SonomaAltitude(p);
+        float  mu      = dot(up, toSun);
+        float3 sky     = SonomaAmbientTable(h, mu);
+        float3 ground  = _SonomaAirGround.rgb * (SonomaSunTable(h, mu) * max(mu, 0.0) + sky);
+        float  skyView = 0.5 + 0.5 * dot(n, up);
+        return lerp(ground, sky, skyView) + _SonomaAirNightAmbient.rgb;
+    }
+
+    // Aerial perspective (A6): a lit colour at positionWS, render space, seen from the camera
+    // rendering this pass through the air between them, entering it at the shell when the camera is
+    // outside: colour x T plus what the air scatters towards the camera, plus the night sky by the
+    // share of the view the air hides, so fully hazed ground is the sky behind it, the colour the
+    // skybox draws there. lightColor is the main light's. _WorldSpaceCameraPos is right here, where
+    // it is wrong for the morph, because ForwardLit is a camera pass. The ray's direction and length
+    // come from render space, where a short ray keeps its precision; only its start is absolute. With
+    // no air the colour is unchanged.
+    float3 SonomaAerialPerspectiveFrom(float3 color, float3 eye, float3 dir, float dist, float3 toSun, float3 lightColor)
+    {
+        float3 T;
+        float3 light = SonomaInScatter(eye, dir, toSun, dist, SONOMA_FRAGMENT_STEPS, T);
+        float3 hazed = color * T + (light + (1.0 - T) * _SonomaAirNight.rgb) * lightColor;
+        return _SonomaSunAbove.w < 0.5 ? color : hazed;
+    }
+
+    float3 SonomaAerialPerspective(float3 color, float3 positionWS, float3 toSun, float3 lightColor)
+    {
+        float3 toFragment = positionWS - _WorldSpaceCameraPos;
+        float  dist       = length(toFragment);
+        return SonomaAerialPerspectiveFrom(color, _WorldSpaceCameraPos + _SonomaWorldOrigin,
+                                           toFragment / max(dist, 1e-6), dist, toSun, lightColor);
+    }
+
+    // The sky the sea reflects at p along the reflected ray dir (A6): the air's in-scatter, the night
+    // sky and the fallback ground, as the skybox draws them, in SONOMA_REFLECTION_STEPS, with no sun
+    // disc, which the glint stands for. The ray starts a metre above the surface and is lifted to
+    // the local horizon when it points below it, off a wave's back, so it never starts in the ground
+    // a float position puts the sea's surface either side of. 0 with no air.
+    float3 SonomaSkyLight(float3 p, float3 up, float3 dir, float3 toSun)
+    {
+        float  below  = min(dot(dir, up), 0.0);
+        float3 ray    = normalize(dir - up * below + up * 1e-4);
+        float3 start  = p + up;
+        float3 T;
+        float  ground = SonomaGroundDistance(start, ray);
+        float3 sky    = SonomaInScatter(start, ray, toSun, ground, SONOMA_REFLECTION_STEPS, T) + _SonomaAirNight.rgb;
+        sky += ground < SONOMA_FAR ? T * SonomaGroundColor(start + ray * ground, toSun) : 0.0;
+        return _SonomaSunAbove.w < 0.5 ? 0.0 : sky;
     }
 #endif
 

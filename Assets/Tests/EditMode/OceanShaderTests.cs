@@ -33,7 +33,7 @@ namespace Sonoma.Tests
         }
 
         // The sky on the sea as on the ground: a local shader_feature in ForwardLit, the hemisphere
-        // ambient and SonomaApplyHaze, the composite the terrain uses, so the sea and the coast fade
+        // ambient and aerial perspective, the composite the terrain uses, so the sea and the coast fade
         // alike. Ocean.mat runs the ocean shader with it on, as TerrainBiomes.mat does for the stress
         // scenes' ground. Colour comes from depth, never from the biomes.
         [Test]
@@ -46,14 +46,18 @@ namespace Sonoma.Tests
 
             StringAssert.Contains("#pragma shader_feature_local _SONOMA_SKY", lit,
                 "the sky path must be a local shader_feature, not a global or a multi_compile");
-            StringAssert.Contains("SonomaApplyHaze(", lit, "the sea is not hazed by the terrain's composite");
-            StringAssert.Contains("_SonomaSkyAmbient", lit, "the sea takes no sky ambient");
+            StringAssert.Contains("SonomaAerialPerspective(color, input.positionWS, ml.direction, ml.color)", lit,
+                "the sea is not hazed by the terrain's composite");
+            StringAssert.Contains("ml.color * SonomaAmbient(N, topoUp, positionAbs, ml.direction)", lit, "the sea takes no sky ambient");
+            StringAssert.Contains("light *= SonomaSunLight(positionAbs, topoUp, ml.direction);", lit,
+                "the sea is not lit by the sun through the air");
+            StringAssert.DoesNotContain("_SonomaSkyAmbient", source, "the sea still reads the old constant ambient");
             StringAssert.DoesNotContain("_SONOMA_BIOMES", source, "the sea's colour is by depth, not biome");
 
             int cbStart = source.IndexOf("CBUFFER_START(UnityPerMaterial)", System.StringComparison.Ordinal);
             int cbEnd   = source.IndexOf("CBUFFER_END", cbStart, System.StringComparison.Ordinal);
             string cb   = source.Substring(cbStart, cbEnd - cbStart);
-            foreach (string global in new[] { "_SonomaSkyAmbient", "_SonomaHaze", "_SonomaMorphRanges", "_SonomaViewPosition" })
+            foreach (string global in new[] { "_SonomaAirRayleigh", "_SonomaSunAbove", "_SonomaMorphRanges", "_SonomaViewPosition" })
                 StringAssert.DoesNotContain(global, cb, $"{global} is in UnityPerMaterial; it is a global TerrainRoot pushes");
 
             var material = AssetDatabase.LoadAssetAtPath<Material>(Material);
@@ -123,8 +127,8 @@ namespace Sonoma.Tests
         }
 
         // Docs/Ocean_B_Shading_Plan.md: the shading that makes the waves read. S1: under the sky
-        // path the Fresnel term reflects a gradient by the reflected ray's height above the local
-        // horizon, from the lit haze the far sea already fades to, up to the sky's ambient, rather
+        // path the Fresnel term reflects the sky marched along the reflected ray, pale at the horizon,
+        // where the far sea already fades to, and blue above (since the atmosphere plan's Step 5), rather
         // than one constant colour that a tilted normal cannot change.
         [Test]
         public void OceanShadingReadsTheWaves()
@@ -139,16 +143,16 @@ namespace Sonoma.Tests
             string skyPath = lit.Substring(sky, lit.IndexOf("#else", sky, System.StringComparison.Ordinal) - sky);
 
             StringAssert.Contains("float3 R    = reflect(-V, N);", skyPath, "S1: the sky path does not reflect the view off the wave normal");
-            // The gradient is SonomaSkyLight's, which the skybox draws too, so the sea reflects the
-            // sky the camera sees (AtmosphereSkyTests holds the skybox to it).
-            StringAssert.IsMatch(@"half3\s+sky\s*=\s*SonomaSkyLight\(R,\s*topoUp,\s*ml\);", skyPath,
+            // The reflection is SonomaSkyLight's, the skybox's model marched along the reflected ray,
+            // so the sea reflects the sky the camera sees (Docs/Atmosphere_Plan.md, A6;
+            // AtmosphereSkyTests.TheGroundAndSeaFollowTheModel holds it to the C#).
+            StringAssert.IsMatch(@"half3\s+sky\s*=\s*ml\.color\s*\*\s*SonomaSkyLight\(positionAbs,\s*topoUp,\s*R,\s*ml\.direction\);", skyPath,
                 "S1: the sea does not reflect the shared sky along the reflected ray");
             string skyLight = SkyLightBody(source);
-            StringAssert.IsMatch(@"smoothstep\(0\.0,\s*max\(_SonomaAtmosphere\.z,[^)]*\),\s*dot\(dir,\s*up\)\)", skyLight,
-                "S1: the reflected sky is not a gradient by the ray's height above the horizon");
-            StringAssert.IsMatch(@"lerp\(SonomaHazeLight\(up,\s*ml\),\s*_SonomaSkyAmbient\.rgb,\s*rise\)", skyLight,
-                "S1: the gradient does not run from the lit haze at the horizon to the sky's ambient");
-            StringAssert.DoesNotContain("half3 sky = _SonomaSkyAmbient.rgb;", skyPath, "S1: the reflected sky is still a constant");
+            StringAssert.Contains("SonomaInScatter(start, ray, toSun, ground, SONOMA_REFLECTION_STEPS, T)", skyLight,
+                "S1: the reflected sky is not the model's in-scatter along the ray");
+            StringAssert.Contains("float  below  = min(dot(dir, up), 0.0);", skyLight,
+                "S1: a ray reflected off a wave's back is not lifted to the horizon");
 
             // S2: the crest measure is the normal's own sum, the steepness-weighted cosines of the
             // waves it carries over the undamped steepnesses, and the albedo lightens by it. A zero
@@ -185,7 +189,7 @@ namespace Sonoma.Tests
         // SonomaSkyLight's body, from SonomaSky.hlsl as spliced into a shader's source.
         internal static string SkyLightBody(string source)
         {
-            int start = source.IndexOf("half3 SonomaSkyLight(", System.StringComparison.Ordinal);
+            int start = source.IndexOf("float3 SonomaSkyLight(", System.StringComparison.Ordinal);
             Assert.GreaterOrEqual(start, 0, "SonomaSkyLight is not in the source");
             return source.Substring(start, source.IndexOf("\n    }", start, System.StringComparison.Ordinal) - start);
         }
