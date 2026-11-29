@@ -112,6 +112,47 @@ namespace Sonoma.Tests
             Assert.AreEqual(_chunksBefore, CountChunkObjects(), "chunks were left behind");
         }
 
+        // A rebuild that keeps the macro maps after the surface has changed builds them again: maps
+        // laid out for a cube sphere's six quads, kept for a 4 x 2 cylinder, would be read past
+        // their end by the sample jobs and by HeightAt. SampleScene has no macro layer, so the test
+        // gives a copy of its settings a plain one: no biomes, continents or erosion, 5 m of base
+        // height.
+        [Test]
+        public void KeptMacroMapsFollowAChangedSurface()
+        {
+            var settings = Object.Instantiate(_root.Settings);
+            var macro    = ScriptableObject.CreateInstance<MacroLayerSettings>();
+            try
+            {
+                macro.BaseHeightScale = 5f;
+                settings.Macro = macro;
+                _root.Settings = settings;
+
+                _root.Rebuild(true);
+                Settle();
+
+                _root.Topology = SurfaceType.Cylinder;
+                _root.Length   = 942.0;
+                _root.Cols     = 4;
+                _root.Rows     = 2;
+                _cameraObject.transform.position = new Vector3(0f, -240f, 471f);   // 60 m in from the wall, mid-length
+                _root.Rebuild(false);
+                Settle();
+
+                SurfaceDef surface = _root.BuildSurface();
+                RootQuad[] roots   = SurfaceMath.BuildRoots(surface);
+                Assert.AreEqual(8, roots.Length);
+                double3 last = SurfaceMath.SurfacePoint(surface, roots[roots.Length - 1], 0.5, 0.5);
+                Assert.DoesNotThrow(() => _root.HeightAt(last), "HeightAt read the cube sphere's maps");
+            }
+            finally
+            {
+                _root.Shutdown();
+                Object.DestroyImmediate(settings);
+                Object.DestroyImmediate(macro);
+            }
+        }
+
         // Frozen, the tree stays as it was while the camera flies away and the origin rebases, and
         // the view position the morph measures from names the frozen point. Thawed, it follows the
         // camera again, which is what shows the freeze was holding it.
