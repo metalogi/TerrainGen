@@ -1,0 +1,282 @@
+# The atmosphere and its light: Implementation Plan
+
+**Audience:** a coding agent working in `G:\UnityProjects\TerrainGen`, with `CLAUDE.md` to hand.
+**Branch:** `atmosphere`, cut from `main` at 201ae60. PR #31 (`m6-colliders`, M6c) is open and touches
+`TerrainRoot.cs`, which this plan also changes. Whichever merges second rebases.
+**Prerequisite:** all EditMode tests green on `main`. The user has uncommitted edits of `Ocean.mat`,
+`TerrainBiomes.mat`, `SandboxContinents.asset`, the Windows build profile and `ProjectSettings.asset`.
+They are the user's: leave them alone, and when a step has to change one of those materials, change only
+the properties it names.
+**Not in this plan:** the ambient-occlusion tint on the ground, which has its own branch and plan (see
+the last section); lens flare, which can follow later; clouds, stars and moons.
+
+---
+
+## Why
+
+The sky is a gradient, not a model. `SonomaSky.hlsl` has three pieces:
+
+- the haze, an exponential optical depth towards one haze colour (`SonomaApplyHaze`);
+- a gradient from the lit haze at the horizon to `TerrainSettings.SkyAmbient` overhead (`SonomaSkyLight`),
+  which the skybox draws and the sea reflects;
+- a hemisphere ambient from two constant colours in `TerrainSettings`.
+
+Above `AtmosphereSettings.Thickness` the skybox fades to black (`SonomaSkyFactor`, `AtmosphereParams`).
+So:
+
+- **From orbit there is no atmosphere to see:** no limb, and no blue over the planet's disc.
+- **There is no sun:** the light has a direction and nothing in the sky marks it.
+- **Sunsets do not redden,** and the ground at the terminator is lit by the noon sun.
+- **The night side is lit by a constant ambient,** the same as noon's.
+- **The ground's ambient knows nothing of the sky above it.** Retinting the sky leaves the ground as it was.
+- **The sky's settings live in two places,** `TerrainSettings` (ambient, haze density and scale height)
+  and `AtmosphereSettings` (extent, haze colour, gradient).
+
+What the user asked for:
+
+- An atmosphere visible from space: round a planet, a shell larger than the planet; round a ring, a
+  concentric band inside it; in an O'Neill cylinder the air fills to the axis, and there is no outside view
+  to serve.
+- Its colour and opacity by the length of the ray through the air, a Fresnel-like brightening at grazing
+  angles, and the angle to the sun, so the top of the air shows a blue rim seen from an angle.
+- A white-yellow sun disc with a glow and bloom, in the light's direction at infinity.
+- A volume found by ray intersection in the shader rather than geometry in the world.
+- Inside the air, a sky and haze from a simplified scattering model, not necessarily physical, whose colour
+  matches the atmosphere's light at that place.
+- A night side that is dark, not black.
+- At the ground by day, a sky-blue zenith and a paler horizon, brighter than the ground.
+- An ambient light tied to the sky's colour.
+- Settings and colours per world type, in data assets.
+- The ground lit and hazed by the atmosphere the same way whether the camera is inside or outside it.
+
+---
+
+## Decisions
+
+Each has a recommendation, which the steps assume. A1 and A7's lens flare were settled with the user
+on 2026-11-28.
+
+### A1 — One cheap scattering model, evaluated along a ray clipped to the air
+
+**Settled: cheap single scattering**, not hand-faked gradients. Rayleigh and Mie single scattering with a
+few steps a ray and two small lookup tables (A3). The skybox, the terrain and the sea all evaluate it, along
+a ray clipped to the air (A2). That single fact is what makes the view from orbit and the view from the
+ground agree, and what ties the sky's colour, the sunlight, the ambient and the haze to one source.
+
+Blue overhead, a pale horizon, red sunsets, a blue limb from space and a dark night side are then
+consequences of the model, not separate tunings. The faked alternative would be cheaper and fully
+art-directed, but each of those would need its own tuning, and they would not follow the geometry: a ring's
+band seen edge-on, or a sunset seen from orbit.
+
+### A2 — The air is a shell found by intersection, per topology
+
+`AtmosphereShell` (new, `Core/Rendering/`, UnityEngine-free) and its copy in `SonomaSky.hlsl` give
+`Segment(eye, dir, tMax) → (t0, t1)`: the part of a ray inside the air, ended by the ground.
+
+| surface | air | ground that ends a ray |
+|---|---|---|
+| sphere | radius R to R + `Height` | the base sphere, R |
+| cylinder (ring) | the annulus `max(R − Height, 0)` to R, z in [0, `Length`]; rays leave through the open rims | the wall, r = R |
+| cylinder (terrarium) | `Height` ≥ R: the air fills to the axis | the wall |
+| plane grid (`SampleScene`) | the slab y in [0, `Height`] | y = 0 |
+
+- **Altitude** is `SonomaAltitude`, as now, and `LodVertical.Altitude` in C#. The cylinder's `Length`
+  rides in `_SonomaSurface.w`, which nothing reads today.
+- **Precision.** The shader works centre-relative, `_WorldSpaceCameraPos + _SonomaWorldOrigin`, in float:
+  about half a metre at Earth radius, against scale heights of kilometres. The quadratics use the
+  cancellation-free form, `c = (|p| − r)(|p| + r)`, so a grazing ray near the surface does not lose its
+  intersection to rounding.
+- **The ground is the base surface,** not the terrain. A ray in the skybox meets the base surface only where
+  no terrain was drawn (A5).
+
+### A3 — Two lookup tables, baked in C# under Burst
+
+- **Transmittance,** `T(h, μ)`, 256 × 64, RGBA half. From altitude h at zenith cosine μ out to the top of the
+  air, 0 where the ray meets the ground. On a sphere this is exact for any ray. Plane grids and cylinders use
+  the plane-parallel form, where μ < 0 is night. That approximation undercounts the terrarium's sunward
+  paths, which cross the whole drum. Accepted.
+- **Ambient,** `E(h, μs)`, 64 × 16. The cosine-weighted integral of the sky's radiance over the hemisphere
+  about the local up, with the sun at zenith cosine μs: the sky's irradiance.
+- **Built like `MacroPyramidJob`:** a single-threaded Burst job calls the same static functions as the
+  managed reference. They cannot match to the bit, because Burst's `exp` is not managed code's (see "No
+  trigonometry inside the continent jobs"), so a test holds them within a tolerance.
+- **Owned by `AtmosphereLuts`,** pushed as `_SonomaTransmittanceLut` and `_SonomaAmbientLut`, disposed in
+  `TerrainRoot.OnDestroy`. Rebaked when the settings change: `AtmosphereSettings.OnValidate` bumps a version
+  and `TerrainRoot` compares it each frame, so the sky can still be tuned in play. Baked in edit mode from
+  `TerrainRoot.OnValidate`, which already pushes the sky, so the Scene view has it before play. Target: under
+  30 ms a bake.
+
+### A4 — The model
+
+`AtmosphereModel` (new, `Core/Rendering/`, double); `SonomaSky.hlsl` repeats it in float.
+
+- **Density** `ρR = exp(−h / HR)`, `ρM = exp(−h / HM)`; extinction `βR ρR + βM ρM (1 + absorption)`.
+- **Optical depth** by the existing integrator, exact per step with the altitude linear within it
+  (`SonomaOpticalDepth`), generalised to the two densities and to the clipped segment.
+- **In-scatter** over N steps, each lit by the sun's transmittance from the LUT, with the Rayleigh phase and
+  a Henyey–Greenstein Mie phase (g about 0.76). The skybox takes 12–16 steps, terrain and sea fragments 6.
+  Multiple scattering is faked by an isotropic term, `MultiScatter` × the ambient.
+- **The scene's light stays its tuning.** The directional light's colour is defined as the sun seen at the
+  zenith from the base surface: the sun's transmittance is divided by `T(0, 1)`. Noon at sea level is then
+  exactly today's light, and above the air the sun is brighter by `1 / T(0, 1)`.
+- **The night floor.** `NightSkyColor`, a faint blue-grey, is added to the sky's radiance, and
+  `NightAmbient` to the ground's ambient. Twilight comes from the model: high air still lit after sunset.
+- **The rim term.** `RimStrength`, the user's Fresnel term: it raises the in-scatter of a ray that enters
+  the air from outside at a grazing angle. It defaults to 0, because the path length already brightens the
+  limb; it is there to exaggerate it.
+
+### A5 — The skybox draws the air, the sun, and a fallback ground
+
+- Each pixel is the shell segment from the camera along the view ray, from inside the air or outside it:
+  the in-scatter, the sun disc and `NightSkyColor`.
+- **The sun disc** (`SonomaSunDisc`): HDR, `SunAngularRadius` (default 0.5°, about twice the real sun's,
+  so it reads), limb-darkened, scaled by `SunDiscIntensity` and dimmed and reddened by the transmittance of
+  the view ray. Bloom picks it up because it is over 1. Above the air a glow, `SunGlowStrength ×
+  pow(dot(dir, L), k) × T`, stands in for the corona; inside the air the Mie phase is the halo. Hidden
+  where the ray meets the ground.
+- **A ray that meets the ground** ends at the base surface and adds a fallback ground,
+  `GroundAlbedo × its light × T`. That happens only where no terrain was drawn: past the far plane, or
+  before chunks arrive. It replaces a black hole with something the colour of distant ground.
+- `SonomaSkyFactor` and the fade go. Above the air nothing scatters, which is black space with a limb.
+
+### A6 — Terrain and sea read the same functions
+
+Only the `_SONOMA_SKY` blocks of ForwardLit change, in `SonomaTerrainTriplanar.shader` and
+`SonomaOcean.shader`:
+
+- **Direct light** is `SonomaSunLight`: the light's colour × the sun's transmittance at the fragment, over
+  `T(0, 1)`. Sunsets light the ground orange, and the terminator is soft.
+- **Ambient** is `SonomaAmbient`: the ambient LUT by the hemisphere the surface faces (`skyView`, as now),
+  ground bounce `GroundAlbedo × (sun + sky)` for the lower half, and `NightAmbient`. It replaces
+  `_SonomaSkyAmbient` and `_SonomaGroundAmbient`.
+- **Haze** is `SonomaAerialPerspective`: `colour × T + in-scatter` from the camera to the fragment, entering
+  at the shell when the camera is outside it. It replaces `SonomaApplyHaze`. That is the decision that keeps
+  the ground consistent inside and outside the air.
+- **The sea's reflection** is `SonomaSkyLight(R, …)`, a 4-step march from the fragment along the reflected
+  ray; its foam takes `SonomaAmbient`.
+- `SampleScene`'s material has no `_SONOMA_SKY`, so its terrain keeps its bits. Its skybox changes.
+
+### A7 — The scene's ambient for everything that is not terrain
+
+Each frame `TerrainRoot` sets `RenderSettings.ambientProbe`, an L2 harmonic built at the camera from the C#
+model: the sky's irradiance from the hemisphere about the local up, ground bounce from the other, turned to
+the surface's up, because world Y is up only at a pole. The collider test ball, and M7's vegetation, then
+take the sky's ambient. It must not allocate (`SphericalHarmonicsL2` is a struct), so
+`FramesDoNotAllocateOnceThePoolIsWarm` still holds. The stress scenes' ambient mode moves to what Unity
+needs for a script-set probe; `SampleScene` keeps its Trilight.
+
+**Lens flare: settled, not this pass.** The disc, glow and bloom; URP's Lens Flare (SRP) can follow.
+
+### A8 — One home for the sky's settings, `AtmosphereSettings`
+
+- **Extent:** `Height`, the top of the air, replacing `Thickness` and `FadeDistance`.
+- **Rayleigh:** `RayleighScatter` (rgb per metre at the base surface; Earth's 5.8, 13.5, 33.1 × 10⁻⁶) and
+  `RayleighScaleHeight`.
+- **Mie:** `MieScatter`, `MieAbsorption`, `MieScaleHeight`, `MieAnisotropy`.
+- **Light:** `SkyIntensity`, `MultiScatter`, `GroundAlbedo`, `NightSkyColor`, `NightAmbient`.
+- **Sun:** `SunAngularRadius`, `SunDiscIntensity`, `SunGlowStrength`.
+- **`RimStrength`.**
+- **Out of `TerrainSettings`:** `SkyAmbient` and `GroundAmbient`, now the LUT's; `HazeVisibility` and
+  `HazeScaleHeight`, now Mie's. `HazeColor` leaves `AtmosphereSettings`.
+- Every field gets a tooltip; `AtmosphereParams.Create` validates them once, as now.
+- **Bloom:** a new `StressSceneProfile.asset`, bloom tuned for the sun, on the five stress scenes and
+  `ContinentSandbox`. `SampleSceneProfile` is left as it is.
+
+---
+
+## Step 1 — This plan (commit)
+
+## Step 2 — The shell and the model (commit)
+
+`AtmosphereShell` and `AtmosphereModel`, double, UnityEngine-free, and `AtmosphereModelTests`, pure:
+
+- shell segments on every topology: from inside, from outside, grazing, missing, through a ring's rims,
+  the terrarium's full disc, the slab;
+- transmittance in [0, 1], monotone along a ray, and 1 at zero density;
+- the user's requirements as assertions, at each world's defaults:
+  - at the base surface with the sun 60° up, the zenith is blue-dominant;
+  - the horizon is less saturated than the zenith, and brighter than ground of `GroundAlbedo` lit by the
+    same sun and sky;
+  - with the sun 20° below the horizon the sky is above `NightSkyColor` and under 1% of noon's;
+  - at sunset the sun's transmittance is red-dominant;
+  - a limb ray seen from orbit is blue;
+  - above the air, the sky is `NightSkyColor` alone;
+- the ambient continuous across the terminator;
+- what `AtmosphereParams.Create` refuses.
+
+## Step 3 — The tables (commit)
+
+`AtmosphereLutJob` and `AtmosphereLuts`; the pushes in `TerrainRoot.PushSky`, the edit-mode bake, the
+teardown. Tests: the Burst bake against the managed one, the tables against direct integration, a bake's
+time.
+
+## Step 4 — The sky include and the skybox (commit)
+
+`SonomaSky.hlsl` rewritten around the shell and the model; `SonomaSkybox.shader` per A5. Tests: the
+skybox compiles clean; it calls the shared functions and defines no copy of them; a **render check**
+(Editor-only) draws the skybox into a small `RenderTexture` from cameras at the ground at noon, at the
+ground at night and in orbit looking at the limb, and holds pixels to `AtmosphereModel` within a few
+percent. That is the test that catches the shader drifting from the C#.
+
+## Step 5 — Terrain and sea (commit)
+
+The `_SONOMA_SKY` blocks per A6. Tests: every ocean and terrain pass compiles clean; both shaders include
+the shared sky and define none of its functions; `OceanShaderTests`' and `ShaderShadowTests`' existing
+guards still hold.
+
+## Step 6 — The scene's ambient (commit)
+
+A7. Tests: the probe at the camera against the model; a warm frame still allocates nothing.
+
+## Step 7 — Settings, assets and tuning (commit per world if it helps)
+
+A8's migration, the assets, the volume profile. Then tune by eye with the user, world by world: Earth, the
+small planet, the ring, the narrow ring, the terrarium, `SampleScene`.
+
+## Step 8 — Measuring, documentation and the PR
+
+The GPU frame time at the ground and in orbit, before and after, in a development build. If the fragment
+cost is too high, in order: in-scatter per vertex with transmittance per fragment; then a per-frame
+camera sky-view and aerial-perspective table blitted from `TerrainRoot`. CLAUDE.md and the amendments
+below, then the PR.
+
+---
+
+## Definition of done
+
+- The full suite green in the Editor, the atmosphere and haze tests reworked rather than deleted.
+- In `EarthStress`, a descent from orbit to the ground shows the limb and the blue over the disc from space,
+  no seam where the terrain meets the sky, and no jump in the ground's colour as the camera crosses the top
+  of the air; a sunset reddens at the terminator; the night side is dark and not black.
+- The same in the ring, its band seen from its far side, and in the terrarium.
+- The GPU cost measured and recorded.
+
+## Risks
+
+- **Fragment cost.** Six steps of two exponentials and a table read on every terrain and sea fragment,
+  plus a second march for the sea's reflection. Step 8 measures it; the contingencies are listed there.
+- **The seam at the horizon.** The skybox's ray continues past where the terrain's ends, so fully hazed
+  ground and the sky just above it are not the same integral, as they are by construction today. Both go to
+  the same limit as the transmittance falls; the play check judges the rest.
+- **Cylinders' approximations.** The plane-parallel transmittance in a ring and a terrarium (A3).
+- **Retuning.** The scenes are lit by today's ambient and haze; the first frames under the model will look
+  different everywhere, which is the point and also the cost.
+
+---
+
+## Separate task — an ambient-occlusion tint on the ground
+
+Valleys darker than ridges, through a per-vertex cavity term. Its own branch and plan.
+
+- **It must morph,** as the elevation does, or it pops at every swap, and the 80-byte vertex is full: a slot
+  has to be found by packing (the splat's precision, or a half-precision morph normal).
+- **It must not depend on depth.** A Laplacian of a chunk's own grid changes with the LOD. Candidates: the
+  height minus its mean over a ring of fixed world radius, through the band-limited height function in the
+  sample job; or erosion's wetness, a macro channel that already draws ridges dark and rivers bright, with
+  the local curvature on top.
+- It changes `ChunkMeshJob`, the vertex layout and the terrain shader's albedo, so it should not run at the
+  same time as Step 5.
+
+---
+
+## Amendments
