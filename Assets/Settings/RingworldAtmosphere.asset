@@ -19,6 +19,9 @@ MonoBehaviour:
   MieAbsorption: 0.1
   MieScaleHeight: 1200
   MieAnisotropy: 0.76
+  OzoneAbsorption: {x: 0.65, y: 1.881, z: 0.085}
+  OzoneCentre: 25000
+  OzoneWidth: 30000
   SkyIntensity: 1
   MultiScatter: 0.5
   GroundAlbedo: {r: 0.484, g: 0.484, b: 0.484, a: 1}

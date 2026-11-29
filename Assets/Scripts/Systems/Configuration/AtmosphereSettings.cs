@@ -41,6 +41,18 @@ namespace Sonoma.Systems.Configuration
         [Range(0f, 0.99f)]
         public float MieAnisotropy = 0.76f;
 
+        [Header("Ozone")]
+        [Tooltip("Ozone's absorption at the layer's peak, in millionths per metre, for red, green and blue. It " +
+                 "absorbs orange and does not scatter, so the zenith stays blue at twilight. Earth's is 0.65, " +
+                 "1.881, 0.085; 0 turns it off.")]
+        public Vector3 OzoneAbsorption = new Vector3(0.65f, 1.881f, 0.085f);
+        [Tooltip("Metres above the base surface of the ozone layer's peak. Earth's is 25 km.")]
+        public float OzoneCentre = 25000f;
+        [Tooltip("The ozone layer's full width in metres: a tent falling to 0 half of it either side of the " +
+                 "peak. Earth's is 30 km, from 10 to 40 km.")]
+        [Min(1f)]
+        public float OzoneWidth = 30000f;
+
         [Header("Light")]
         [Tooltip("Multiplies all the air scatters: the sky's brightness against the ground's.")]
         [Min(0f)]
@@ -105,6 +117,9 @@ namespace Sonoma.Systems.Configuration
                 NightSky            = Rgb(NightSky, linear),
                 NightAmbient        = Rgb(NightAmbient, linear),
                 RimStrength         = RimStrength,
+                OzoneAbsorption     = new double3(OzoneAbsorption.x, OzoneAbsorption.y, OzoneAbsorption.z) * Micro,
+                OzoneCentre         = OzoneCentre,
+                OzoneWidth          = OzoneWidth,
             };
         }
 

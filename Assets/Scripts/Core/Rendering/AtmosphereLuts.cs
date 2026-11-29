@@ -35,6 +35,8 @@ namespace Sonoma.Core.Rendering
         static readonly int GroundId        = Shader.PropertyToID("_SonomaAirGround");
         static readonly int SunAboveId      = Shader.PropertyToID("_SonomaSunAbove");
         static readonly int SunDiscId       = Shader.PropertyToID("_SonomaSunDisc");
+        static readonly int OzoneId         = Shader.PropertyToID("_SonomaAirOzone");
+        static readonly int OzoneLayerId    = Shader.PropertyToID("_SonomaAirOzoneLayer");
 
         public Texture2D Transmittance { get; private set; }
         public Texture2D Ambient       { get; private set; }
@@ -123,6 +125,8 @@ namespace Sonoma.Core.Rendering
         //   _SonomaAirNight        (the night sky, rgb)
         //   _SonomaAirNightAmbient (the night ambient, rgb)
         //   _SonomaAirGround       (the ground albedo, rgb)
+        //   _SonomaAirOzone        (ozone absorption at the layer's peak, rgb)
+        //   _SonomaAirOzoneLayer   (the layer's centre and half width, metres)
         //   _SonomaSunAbove        (the sun's light above the air, rgb, 1 / T(0, 1); 1 with air, 0 without)
         //   _SonomaSunDisc         (cos of the disc's angular radius; its intensity; the glow's strength)
         public static void PushModel(in AtmosphereModel m, Vector4 sunDisc)
@@ -140,6 +144,8 @@ namespace Sonoma.Core.Rendering
             double3 above = 1.0 / m.ZenithTransmittance;
             Shader.SetGlobalVector(SunAboveId, new Vector4((float)above.x, (float)above.y, (float)above.z, 1f));
             Shader.SetGlobalVector(SunDiscId, sunDisc);
+            Shader.SetGlobalVector(OzoneId, Rgb(a.OzoneAbsorption));
+            Shader.SetGlobalVector(OzoneLayerId, new Vector4((float)a.OzoneCentre, (float)(0.5 * a.OzoneWidth), 0f, 0f));
         }
 
         // No air: black tables and a w of 0, which the shader reads as no atmosphere. Every scene pushes
@@ -156,6 +162,9 @@ namespace Sonoma.Core.Rendering
             Shader.SetGlobalVector(GroundId, Vector4.zero);
             Shader.SetGlobalVector(SunAboveId, Vector4.zero);
             Shader.SetGlobalVector(SunDiscId, Vector4.zero);
+            Shader.SetGlobalVector(OzoneId, Vector4.zero);
+            // A half width of 1, not 0, so the tent never divides by zero.
+            Shader.SetGlobalVector(OzoneLayerId, new Vector4(0f, 1f, 0f, 0f));
         }
 
         static Vector4 Rgb(double3 c) => new Vector4((float)c.x, (float)c.y, (float)c.z, 0f);
