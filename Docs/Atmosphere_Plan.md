@@ -787,3 +787,38 @@ Valleys darker than ridges, through a per-vertex cavity term. Its own branch and
   - `SampleScene`'s stand-in-ground dome (amendment 12).
   - A saturation control for the twilight sky, should it want to be bluer (amendment 7).
   - The AO-style vertex tint, a separate task.
+
+### 14. The terrarium's axial light (2026-11-29)
+
+The terrarium waited for a central light (amendment 13). The user chose a line along the axis, always on.
+
+- **The model.** `AtmosphereSettings.AxialLight` and `AxialLightRadius` (metres) give a cylinder a sun tube
+  about its axis in place of a sun. `AtmosphereModel.LightDirection` is then every point's own up, straight
+  to the axis, so every point has the light overhead, and `SunVisibility` is 1: nothing inside casts the
+  tube's shadow. The march takes the light's direction and both phases at each step, since the direction
+  changes along a ray. The ambient table is unchanged: it is baked by altitude and the light's zenith
+  angle, and every point's angle is 0. `Create` refuses an axial light off a cylinder, or a tube not inside
+  the drum. The scene's directional light still sets the light's colour; its direction is ignored, and
+  the terrarium's casts no shadows, which from a fixed direction would contradict a light overhead
+  everywhere.
+- **The tube.** `AtmosphereShell.AxialTubeDistance` (`SonomaTubeDistance`) is where a ray meets it, within
+  the drum's length, and how near the ray passes the axis, for a soft edge over the outer 15% of the
+  radius. It glows at `SunDiscIntensity` in the light's colour at its source, `_SonomaSunAbove`, and
+  blooms. `_SonomaSunDisc.w` carries the radius, 0 without one; there is no sun disc.
+- **The tube in front of the far wall.** The skybox drew it first, and the skybox shows only where no
+  terrain was drawn, so the far wall hid it, which the user saw in play. Terrain and sea now draw it in
+  their aerial perspective wherever it lies between the camera and the fragment, hazed up to the tube and
+  blended over the fragment by its edge. Only pixels on the tube march twice.
+- **Tests.** `AtmosphereModelTests.AnAxialLightLightsTheDrumFromItsAxis`: the light overhead everywhere, no
+  shadow, the sky as lit near a rim as half way along, the tube's distance, and the refusals. The GPU
+  render checks add the terrarium under a 200 m tube: the tube from the floor and near a rim, its edge,
+  the light, the ambient, the haze, the reflection, and the tube in front of a far wall, through its
+  middle and its edge. Shader and model agree to four figures. Straight up under an axial light is Mie's
+  forward glow about the tube, white, so `EveryWorldHasItsAtmosphere` looks 40° along the axis for the
+  blue.
+- **Tuned by the user in the Editor.** `Height` 8,382 m, leaving a vacuum 1.6 km about the axis; Rayleigh
+  (10, 10, 15) e-6 over 677 m; Mie 7.1 with absorption 6.35 over 2 km; `SkyIntensity` 2.61,
+  `MultiScatter` 2.68 and a warm grey ground albedo (0.447, 0.378, 0.378); the tube 100 m in radius at
+  intensity 5. The sky is near grey, 1.16 times as blue as red away from the tube, so the terrarium's
+  blue check asks 1.1 where the other worlds ask 1.5, and its pin that the air reaches the axis became
+  one that it runs the axial light. No other world changed.

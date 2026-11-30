@@ -331,7 +331,34 @@
         float  margin = (_SonomaSurface.y - length(q + toSun.xy * tRim)) / max(tRim, 1e-3);
         float  radius = sqrt(max(2.0 * (1.0 - _SonomaSunDisc.x), 1e-12));
         float  vis    = abs(toSun.z) < 1e-9 ? 0.0 : (tRim <= 0.0 ? 1.0 : smoothstep(-radius, radius, margin));
-        return _SonomaSurface.x > 1.5 ? vis : 1.0;
+        return _SonomaSurface.x > 1.5 && _SonomaSunDisc.w <= 0.0 ? vis : 1.0;
+    }
+
+    // AtmosphereModel.Axial: a cylinder lit by a line along its axis, the sun tube, whose radius rides
+    // in _SonomaSunDisc.w (0 without one). Nothing inside casts its shadow, so SonomaSunVisibility is 1.
+    bool SonomaAxial()
+    {
+        return _SonomaSurface.x > 1.5 && _SonomaSunDisc.w > 0.0;
+    }
+
+    // AtmosphereModel.LightDirection: the direction from p to the light, the sun's, or under an axial
+    // light p's own up, straight to the axis, so every point has the light overhead.
+    float3 SonomaLightDirection(float3 p, float3 toSun)
+    {
+        return SonomaAxial() ? SonomaUp(p) : toSun;
+    }
+
+    // AtmosphereShell.AxialTubeDistance: the distance along a unit ray to the sun tube about a cylinder's
+    // axis, within its length, or SONOMA_FAR; and how near the ray passes the axis, over the tube's
+    // radius, for its soft edge. From inside the tube, SONOMA_FAR.
+    float SonomaTubeDistance(float3 p, float3 d, out float nearness)
+    {
+        float radius = _SonomaSunDisc.w, t0 = 0.0, t1 = 0.0;
+        bool  hit = SonomaDisc(p.xy, d.xy, radius, t0, t1);
+        float ee  = max(dot(d.xy, d.xy), 1e-12);
+        nearness  = length(p.xy - (dot(p.xy, d.xy) / ee) * d.xy) / radius;
+        float z   = p.z + t0 * d.z;
+        return hit && t0 > 0.0 && z >= 0.0 && z <= _SonomaSurface.w ? t0 : SONOMA_FAR;
     }
 
     // ---- The sky --------------------------------------------------------------------------------
@@ -346,13 +373,10 @@
         float total = (seg.count >= 1 ? seg.t.y - seg.t.x : 0.0) + (seg.count == 2 ? seg.t.w - seg.t.z : 0.0);
         if (seg.count == 0 || !(total > 0.0)) return 0.0;
 
-        float  cosTheta = dot(d, toSun);
         float3 betaR    = _SonomaAirRayleigh.rgb;
         float  betaM    = _SonomaAirMie.x;
         // The stand-in for multiple scattering: an isotropic phase, lit by the same sun.
         float  iso      = _SonomaAirShape.z / (4.0 * PI);
-        float3 scatterR = betaR * (SonomaRayleighPhase(cosTheta) + iso);
-        float  scatterM = betaM * (SonomaMiePhase(cosTheta, _SonomaAirMie.w) + iso);
 
         float3 light = 0.0;
         for (int k = 0; k < seg.count; k++)
@@ -370,12 +394,19 @@
                 float  hm    = SonomaAltitudeUp(mid, up);
                 float3 depth = SonomaStepDepths(a, b, len);
 
+                // The light's direction at the step: the sun's, or under an axial light the step's
+                // own up, so the phases are taken per step.
+                float3 toLight  = SonomaLightDirection(mid, toSun);
+                float  cosTheta = dot(d, toLight);
+                float3 scatterR = betaR * (SonomaRayleighPhase(cosTheta) + iso);
+                float  scatterM = betaM * (SonomaMiePhase(cosTheta, _SonomaAirMie.w) + iso);
+
                 // The species weighted by their own depths across the step, not by their densities
                 // at its midpoint: Mie's scale height is a fraction of a long step's. Ozone only
                 // absorbs, so it is in the extinction and not the scattering.
                 float3 sigmaT = betaR * depth.x + _SonomaAirMie.y * depth.y + _SonomaAirOzone.rgb * depth.z;
                 float3 sigmaS = scatterR * depth.x + scatterM * depth.y;
-                float3 sun    = SonomaSunTable(hm, dot(up, toSun)) * SonomaSunVisibility(mid, toSun);
+                float3 sun    = SonomaSunTable(hm, dot(up, toLight)) * SonomaSunVisibility(mid, toLight);
 
                 light += transmittance * sun * (sigmaS / max(sigmaT, 1e-30)) * SonomaOneMinusExp(sigmaT);
                 transmittance *= exp(-sigmaT);
@@ -393,8 +424,9 @@
     // by the sun, where the world's own body leaves it lit, and the night ambient.
     float3 SonomaGroundColor(float3 p, float3 toSun)
     {
-        float mu = dot(SonomaUp(p), toSun);
-        return _SonomaAirGround.rgb * (SonomaSunTable(0.0, mu) * max(mu, 0.0) * SonomaSunVisibility(p, toSun)
+        float3 toLight = SonomaLightDirection(p, toSun);
+        float  mu      = dot(SonomaUp(p), toLight);
+        return _SonomaAirGround.rgb * (SonomaSunTable(0.0, mu) * max(mu, 0.0) * SonomaSunVisibility(p, toLight)
                                       + _SonomaAirNightAmbient.rgb);
     }
 
@@ -429,17 +461,24 @@
 
     // What the skybox draws from the absolute point eye along the unit ray dir, per unit of the
     // scene's light (A5): the air's in-scatter out to the ground or into space, the night sky, and
-    // either the fallback ground, where the ray meets the base surface, or the sun's disc. Black with
-    // no air. AtmosphereModel.Sky, with the disc added.
+    // either the fallback ground, where the ray meets the base surface, or the sun's disc. Under an
+    // axial light the ray may end on the sun tube first, which glows at the disc's intensity in the
+    // colour of the light at its source, with a soft edge; and there is no disc. Black with no air.
+    // AtmosphereModel.Sky, with the disc and the tube added.
     float3 SonomaSkyView(float3 eye, float3 dir, float3 toSun)
     {
         if (_SonomaSunAbove.w < 0.5) return 0.0;
         float3 T;
+        float  nearness = 1.0;
         float  ground = SonomaGroundDistance(eye, dir);
-        float3 sky    = SonomaInScatter(eye, dir, toSun, ground, SONOMA_SKYBOX_STEPS, T) + _SonomaAirNight.rgb;
-        if (ground < SONOMA_FAR)
+        float  tube   = SonomaAxial() ? SonomaTubeDistance(eye, dir, nearness) : SONOMA_FAR;
+        float  end    = min(ground, tube);
+        float3 sky    = SonomaInScatter(eye, dir, toSun, end, SONOMA_SKYBOX_STEPS, T) + _SonomaAirNight.rgb;
+        if (tube < ground)
+            sky += T * _SonomaSunAbove.rgb * _SonomaSunDisc.y * (1.0 - smoothstep(0.85, 1.0, nearness));
+        else if (ground < SONOMA_FAR)
             sky += T * SonomaGroundColor(eye + dir * ground, toSun);
-        else
+        else if (!SonomaAxial())
             sky += SonomaSunDisc(eye, dir, toSun, T);
         return sky;
     }
@@ -455,8 +494,9 @@
     // night side unlit. 1 with no air.
     float3 SonomaSunLight(float3 p, float3 up, float3 toSun)
     {
+        float3 toLight = SonomaLightDirection(p, toSun);
         return _SonomaSunAbove.w < 0.5 ? 1.0
-             : SonomaSunTable(SonomaAltitude(p), dot(up, toSun)) * SonomaSunVisibility(p, toSun);
+             : SonomaSunTable(SonomaAltitude(p), dot(up, toLight)) * SonomaSunVisibility(p, toLight);
     }
 
     // AtmosphereModel.Ambient: the sky's ambient from the table above, the ground's below, its albedo
@@ -467,12 +507,13 @@
     // night ambient rather than to a dim day.
     float3 SonomaAmbient(float3 n, float3 up, float3 p, float3 toSun)
     {
+        float3 toLight = SonomaLightDirection(p, toSun);
         float  h       = SonomaAltitude(p);
-        float  mu      = dot(up, toSun);
+        float  mu      = dot(up, toLight);
         float3 sky     = SonomaAmbientTable(h, mu);
         float3 ground  = _SonomaAirGround.rgb * (SonomaSunTable(h, mu) * max(mu, 0.0) + sky);
         float  skyView = 0.5 + 0.5 * dot(n, up);
-        return lerp(ground, sky, skyView) * SonomaSunVisibility(p, toSun) + _SonomaAirNightAmbient.rgb;
+        return lerp(ground, sky, skyView) * SonomaSunVisibility(p, toLight) + _SonomaAirNightAmbient.rgb;
     }
 
     // Aerial perspective (A6): a lit colour at positionWS, render space, seen from the camera
@@ -483,11 +524,26 @@
     // it is wrong for the morph, because ForwardLit is a camera pass. The ray's direction and length
     // come from render space, where a short ray keeps its precision; only its start is absolute. With
     // no air the colour is unchanged.
+    //
+    // Under an axial light the sun tube can lie between the camera and the fragment, across the
+    // drum from a far wall, and the skybox draws only where no terrain was. So here the fragment
+    // draws the tube in front of it, as SonomaSkyView draws it, hazed up to the tube, and blended
+    // over the hazed fragment by the tube's soft edge. Only pixels on the tube march twice.
     float3 SonomaAerialPerspectiveFrom(float3 color, float3 eye, float3 dir, float dist, float3 toSun, float3 lightColor)
     {
         float3 T;
         float3 light = SonomaInScatter(eye, dir, toSun, dist, SONOMA_FRAGMENT_STEPS, T);
         float3 hazed = color * T + (light + (1.0 - T) * _SonomaAirNight.rgb) * lightColor;
+        float  nearness = 1.0;
+        float  tube = SonomaAxial() ? SonomaTubeDistance(eye, dir, nearness) : SONOMA_FAR;
+        if (tube < dist)
+        {
+            float3 tubeT;
+            float3 tubeLight = SonomaInScatter(eye, dir, toSun, tube, SONOMA_FRAGMENT_STEPS, tubeT);
+            float3 seen = (tubeLight + (1.0 - tubeT) * _SonomaAirNight.rgb
+                         + tubeT * _SonomaSunAbove.rgb * _SonomaSunDisc.y) * lightColor;
+            hazed = lerp(hazed, seen, 1.0 - smoothstep(0.85, 1.0, nearness));
+        }
         return _SonomaSunAbove.w < 0.5 ? color : hazed;
     }
 

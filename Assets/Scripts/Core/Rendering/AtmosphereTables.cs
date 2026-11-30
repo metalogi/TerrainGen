@@ -144,7 +144,7 @@ namespace Sonoma.Core.Rendering
             where TSun : struct, ISunLight where TAmbient : struct, IAtmosphereTable
         {
             double h  = model.Altitude(p, out up);
-            double mu = math.dot(up, toSun);
+            double mu = math.dot(up, model.LightDirection(p, toSun));
             sky    = Sample(ambient, AmbientWidth, AmbientHeight, Coordinates(h, mu, model.Air.Height, AmbientWidth, AmbientHeight));
             ground = model.Air.GroundAlbedo * (sun.Light(h, mu) * math.max(mu, 0.0) + sky);
         }

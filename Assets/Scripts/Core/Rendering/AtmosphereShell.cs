@@ -155,6 +155,19 @@ namespace Sonoma.Core.Rendering
             return math.smoothstep(-sunRadius, sunRadius, margin);
         }
 
+        // The distance along a unit ray to the sun tube of the given radius about a cylinder's axis, within
+        // its length, or +infinity; and how near the ray passes the axis, over the radius, for the tube's
+        // soft edge. From inside the tube, +infinity. SonomaTubeDistance in float.
+        public static double AxialTubeDistance(in SurfaceDef s, double3 p, double3 d, double radius, out double nearness)
+        {
+            double ee = math.max(math.dot(d.xy, d.xy), 1e-24);
+            nearness = math.length(p.xy - math.dot(p.xy, d.xy) / ee * d.xy) / radius;
+            if (s.Type != SurfaceType.Cylinder || !Disc(p.xy, d.xy, radius, out double t0, out _) || !(t0 > 0.0))
+                return double.PositiveInfinity;
+            double z = p.z + t0 * d.z;
+            return z >= 0.0 && z <= s.Length ? t0 : double.PositiveInfinity;
+        }
+
         // True when the absolute point p is in the air.
         public static bool Inside(in SurfaceDef s, double height, double3 p)
         {

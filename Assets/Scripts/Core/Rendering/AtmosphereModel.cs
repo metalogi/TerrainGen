@@ -27,6 +27,8 @@ namespace Sonoma.Core.Rendering
         public double  OzoneCentre;         // metres: the altitude of the layer's peak
         public double  OzoneWidth;          // metres: the layer's full width, a tent falling to 0 at half of it each side
         public double  SunAngularRadius;    // radians: the sun disc's, the width of a cylinder's shadow's penumbra
+        public bool    AxialLight;          // a cylinder lit by a line along its axis, in place of a directional sun
+        public double  AxialLightRadius;    // metres: that line's visible radius, the glowing tube the skybox draws
 
         // Earth's air at Earth's scale heights, with Mie for a visibility of about 120 km at the
         // surface, the haze the stress scenes ran before the model, and Earth's ozone: a layer peaking
@@ -127,6 +129,10 @@ namespace Sonoma.Core.Rendering
                 "the ozone layer's centre must be finite");
             Check(air.SunAngularRadius > 0.0 && air.SunAngularRadius < 0.5 * math.PI_DBL, nameof(air.SunAngularRadius), air.SunAngularRadius,
                 "the sun's angular radius must be above 0 and under a right angle, in radians");
+            Check(!air.AxialLight || surface.Type == SurfaceType.Cylinder, nameof(air.AxialLight), surface.Radius,
+                "an axial light needs a cylinder, which has an axis");
+            Check(!air.AxialLight || (air.AxialLightRadius > 0.0 && air.AxialLightRadius < surface.Radius),
+                nameof(air.AxialLightRadius), air.AxialLightRadius, "an axial light's radius must be above 0 and inside the drum");
 
             var model = new AtmosphereModel(surface, air);
             Check(math.all(model.ZenithTransmittance > 1e-6), nameof(air.RayleighScatter), air.RayleighScatter.z,
@@ -240,7 +246,22 @@ namespace Sonoma.Core.Rendering
         // elsewhere. SunLight is the table's, by altitude and angle alone; this is the position's part,
         // multiplied in wherever the sun lights something.
         public double SunVisibility(double3 p, double3 toSun) =>
-            AtmosphereShell.SunVisibility(Surface, p, toSun, Air.SunAngularRadius);
+            Axial ? 1.0 : AtmosphereShell.SunVisibility(Surface, p, toSun, Air.SunAngularRadius);
+
+        // True when the light is a line along a cylinder's axis (AtmosphereScattering.AxialLight).
+        public bool Axial => Air.AxialLight && Surface.Type == SurfaceType.Cylinder;
+
+        // The direction from p to the light: the sun's, toSun, or, under an axial light, straight to
+        // the axis, p's own up, so every point has the light overhead. Nothing inside the drum stands
+        // between a point and its axis, so an axial light casts no self-shadow, and its light's path
+        // through the air is the sunlight table's at the zenith, from the point up to the top of the
+        // air, which in a drum the air fills is the axis.
+        public double3 LightDirection(double3 p, double3 toSun)
+        {
+            if (!Axial) return toSun;
+            Altitude(p, out double3 up);
+            return up;
+        }
 
         // The optical depth along p + t d from ta to tb in the given number of steps.
         public double3 Depth(double3 p, double3 d, double ta, double tb, int steps)
@@ -285,9 +306,6 @@ namespace Sonoma.Core.Rendering
             double total = seg.Length;
             if (seg.Count == 0 || !(total > 0.0)) return 0.0;
 
-            double  cosTheta = math.dot(d, toSun);
-            double3 phaseR   = Air.RayleighScatter * RayleighPhase(cosTheta);
-            double  phaseM   = Air.MieScatter * MiePhase(cosTheta, Air.MieAnisotropy);
             // The stand-in for multiple scattering: an isotropic phase, lit by the same sun.
             double  iso      = Air.MultiScatter / (4.0 * math.PI_DBL);
 
@@ -302,8 +320,16 @@ namespace Sonoma.Core.Rendering
                 {
                     double  tm    = ta + len * (i + 0.5);
                     double  b     = Altitude(p + d * (ta + len * (i + 1)), out _);
-                    double  hm    = Altitude(p + d * tm, out double3 up);
+                    double3 mid   = p + d * tm;
+                    double  hm    = Altitude(mid, out double3 up);
                     double3 depth = StepDepth(a, b, len);
+
+                    // The light's direction at the step: the sun's, or, under an axial light, the
+                    // step's own up, so the phases are taken per step.
+                    double3 toLight  = LightDirection(mid, toSun);
+                    double  cosTheta = math.dot(d, toLight);
+                    double3 phaseR   = Air.RayleighScatter * RayleighPhase(cosTheta);
+                    double  phaseM   = Air.MieScatter * MiePhase(cosTheta, Air.MieAnisotropy);
 
                     // The species weighted by their own depths across the step, not by their
                     // densities at its midpoint: Mie's scale height is a fraction of a long step's.
@@ -311,8 +337,8 @@ namespace Sonoma.Core.Rendering
                     double3 sigmaT = Extinction(depth);
                     double3 sigmaS = (phaseR + iso * Air.RayleighScatter) * depth.x + (phaseM + iso * Air.MieScatter) * depth.y;
                     double3 stepT  = math.exp(-sigmaT);
-                    double3 sun    = sunLight.Light(hm, math.dot(up, toSun));
-                    if (selfShadow) sun *= SunVisibility(p + d * tm, toSun);
+                    double3 sun    = sunLight.Light(hm, math.dot(up, toLight));
+                    if (selfShadow) sun *= SunVisibility(mid, toLight);
 
                     light += transmittance * sun * Ratio(sigmaS, sigmaT) * (1.0 - stepT);
                     transmittance *= stepT;
@@ -364,8 +390,9 @@ namespace Sonoma.Core.Rendering
             where TSun : struct, ISunLight
         {
             Altitude(p, out double3 up);
-            double mu = math.dot(up, toSun);
-            double shadow = selfShadow ? SunVisibility(p, toSun) : 1.0;
+            double3 toLight = LightDirection(p, toSun);
+            double mu = math.dot(up, toLight);
+            double shadow = selfShadow ? SunVisibility(p, toLight) : 1.0;
             return Air.GroundAlbedo * (sunLight.Light(0.0, mu) * math.max(mu, 0.0) * shadow + Air.NightAmbient);
         }
 
@@ -409,7 +436,7 @@ namespace Sonoma.Core.Rendering
         public double3 GroundAmbient(double3 p, double3 toSun, double3 skyAmbient)
         {
             double h  = Altitude(p, out double3 up);
-            double mu = math.dot(up, toSun);
+            double mu = math.dot(up, LightDirection(p, toSun));
             return Air.GroundAlbedo * (SunLight(h, mu) * math.max(mu, 0.0) + skyAmbient);
         }
 

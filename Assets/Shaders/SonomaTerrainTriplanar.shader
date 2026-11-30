@@ -353,9 +353,12 @@ Shader "Sonoma/TerrainTriplanar"
                     // ambient of the sky above and the ground below, by the hemisphere a surface
                     // tilted from the local up faces; and the air between the camera and the
                     // fragment, which fades it to the sky behind it.
+                    // The light's direction is the model's: the sun's, or under an axial light the
+                    // local up, straight to the axis.
                     float3 positionAbs = input.positionWS + _SonomaWorldOrigin;
+                    half   NdotLight = saturate(dot(N, SonomaLightDirection(positionAbs, ml.direction)));
                     half3  sun     = ml.color * (ml.distanceAttenuation * ml.shadowAttenuation);
-                    half3  direct  = albedo * sun * SonomaSunLight(positionAbs, topoUp, ml.direction) * NdotL;
+                    half3  direct  = albedo * sun * SonomaSunLight(positionAbs, topoUp, ml.direction) * NdotLight;
                     half3  ambient = albedo * ml.color * SonomaAmbient(N, topoUp, positionAbs, ml.direction);
                     half3  color   = SonomaAerialPerspective(direct + ambient, input.positionWS, ml.direction, ml.color);
                 #else
