@@ -204,6 +204,23 @@ namespace Sonoma.Tests
             Assert.AreEqual(new double3(0.0), vacuum.InScatter(p, d, Sun(40), 400000.0, 16, out _), "and nothing scattered");
         }
 
+        // The tables' last row is the top of the air, and a sun below the ground from there is night:
+        // a sphere's shadow and a plane's horizon come before the top's full sun.
+        [Test]
+        public void TheTopOfTheAirIsNightUnderTheHorizon()
+        {
+            var earth = Model(Earth);
+            double grazing = -math.sqrt(1.0 - math.pow(Earth.Radius / (Earth.Radius + Air.Height), 2.0));
+            Assert.AreEqual(new double3(0.0), earth.SunTransmittance(Air.Height, grazing - 0.01), "a sun behind the planet");
+            Assert.AreEqual(new double3(0.0), earth.SunTransmittance(Air.Height + 1000.0, -0.5), "above the air too");
+            Assert.AreEqual(new double3(1.0), earth.SunTransmittance(Air.Height, grazing + 0.01), "a sun past the limb");
+            Assert.AreEqual(new double3(1.0), earth.SunTransmittance(Air.Height, 1.0), "the sun overhead");
+
+            var plane = Model(Plane);
+            Assert.AreEqual(new double3(0.0), plane.SunTransmittance(Air.Height, -0.1), "a plane's sun under its horizon");
+            Assert.AreEqual(new double3(1.0), plane.SunTransmittance(Air.Height, 0.1), "and above it");
+        }
+
         // The shader takes 16 steps for the sky and 6 for a fragment (A4). The step rule integrates
         // the scattering exactly against the extinction across each step, which is what keeps so few
         // steps close to a fine integration.
@@ -389,6 +406,8 @@ namespace Sonoma.Tests
             AssertRefused("a negative night ambient", (ref AtmosphereScattering a) => a.NightAmbient = new double3(0, -0.1, 0));
             AssertRefused("a negative rim", (ref AtmosphereScattering a) => a.RimStrength = -1.0);
             AssertRefused("air too thick for the noon sun", (ref AtmosphereScattering a) => a.RayleighScatter = new double3(1e-2));
+            AssertRefused("air thick enough to overflow the tables", (ref AtmosphereScattering a) => a.RayleighScatter = new double3(5.8e-6, 13.5e-6, 1.5e-3));
+            AssertRefused("an intensity past the tables", (ref AtmosphereScattering a) => a.SkyIntensity = 1e4);
             AssertRefused("negative ozone", (ref AtmosphereScattering a) => a.OzoneAbsorption = new double3(0, -1e-6, 0));
             AssertRefused("an ozone layer of no width", (ref AtmosphereScattering a) => a.OzoneWidth = 0.0);
             AssertRefused("a NaN ozone centre", (ref AtmosphereScattering a) => a.OzoneCentre = double.NaN);

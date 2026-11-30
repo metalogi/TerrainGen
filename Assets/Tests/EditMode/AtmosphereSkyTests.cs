@@ -708,5 +708,56 @@ namespace Sonoma.Tests
                 Assert.IsTrue(info.Success, $"{stage} did not compile");
             }
         }
+
+        // The terrain compiles too, every pass, on D3D for Windows, with the sky and the biomes on and
+        // off and under every main light shadow keyword, soft shadows on and off, as the ocean's
+        // passes do (OceanShaderTests.OceanPassesCompile). The other tests read its source as text, so
+        // an error in the terrain's own sky glue would draw pink ground with every one of them green.
+        [Test]
+        public void TheTerrainCompiles()
+        {
+            var shader = AssetDatabase.LoadAssetAtPath<Shader>("Assets/Shaders/SonomaTerrainTriplanar.shader");
+            Assert.IsNotNull(shader, "the terrain shader is missing");
+            Assert.IsFalse(ShaderUtil.ShaderHasError(shader), "the terrain shader has an error");
+
+            var sub = ShaderUtil.GetShaderData(shader).GetSerializedSubshader(0);
+            string[] mainLight = { null, "_MAIN_LIGHT_SHADOWS", "_MAIN_LIGHT_SHADOWS_CASCADE", "_MAIN_LIGHT_SHADOWS_SCREEN" };
+            string[] soft      = { null, "_SHADOWS_SOFT_HIGH" };
+            string[] sky       = { null, "_SONOMA_SKY" };
+            string[] biomes    = { null, "_SONOMA_BIOMES" };
+            string[] none      = { null };
+            int compiled = 0;
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+
+            for (int p = 0; p < sub.PassCount; p++)
+            {
+                var pass = sub.GetPass(p);
+                bool lit = pass.Name == "ForwardLit";
+                foreach (string m in lit ? mainLight : none)
+                foreach (string s in lit ? sky : none)
+                foreach (string b in lit ? biomes : none)
+                foreach (var stage in new[] { UnityEditor.Rendering.ShaderType.Vertex, UnityEditor.Rendering.ShaderType.Fragment })
+                foreach (string f in lit && stage == UnityEditor.Rendering.ShaderType.Fragment ? soft : none)
+                {
+                    var keywords = new System.Collections.Generic.List<string>();
+                    foreach (string k in new[] { m, s, b, f }) if (k != null) keywords.Add(k);
+                    string label = $"{pass.Name} {stage} [{string.Join(" ", keywords)}]";
+
+                    var info = pass.CompileVariant(stage, keywords.ToArray(),
+                        UnityEditor.Rendering.ShaderCompilerPlatform.D3D, BuildTarget.StandaloneWindows64);
+                    foreach (var msg in info.Messages)
+                    {
+                        Assert.IsFalse(msg.severity == UnityEditor.Rendering.ShaderCompilerMessageSeverity.Error,
+                            $"{label}: {msg.message} ({msg.file}:{msg.line})");
+                        Assert.IsFalse(msg.file != null && msg.file.Contains("Sonoma"),
+                            $"{label}: a warning from our own source: {msg.message} ({msg.file}:{msg.line})");
+                    }
+                    Assert.IsTrue(info.Success, $"{label} did not compile");
+                    compiled++;
+                }
+            }
+            TestContext.WriteLine($"{compiled} terrain variants compiled in {watch.Elapsed.TotalSeconds:F1} s");
+            Assert.AreEqual(4, sub.PassCount, "the terrain's passes");
+        }
     }
 }
