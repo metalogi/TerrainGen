@@ -752,3 +752,38 @@ Valleys darker than ridges, through a per-vertex cavity term. Its own branch and
   relief on a 300 m sphere, that is plain at noon and at sunset. On every stress world the sea covers the
   ground below sea level, so it does not show there. The fix would put the stand-in ground at the lowest
   the terrain can reach, or at sea level where there is a sea, as one more pushed value mirrored in the C#.
+
+### 13. Step 8: the cost, the documentation and what is left (2026-11-29)
+
+- **How the cost was measured.**
+  - **Not a development build.** Two builds, one of `main` for "before", would have taken long, so the cost
+    was measured within this branch in Editor play mode on `EarthStress`, on an RTX 3060 Ti.
+  - **Not Unity's frame timing.** `FrameTimingManager` reports no GPU time in the Editor on D3D11, even with
+    frame-timing stats switched on (they were switched back off), and the Editor in the background
+    throttles to about 10 fps.
+  - **Timed renders.** So the camera was rendered 30 or 40 times into a texture and the GPU made to
+    finish, comparing three setups: the full atmosphere, the sky path off on the terrain and sea, and the
+    skybox off as well.
+  - **Why 4K.** At 1080p every setup took 3.7–4.5 ms, with no difference above the noise between rounds:
+    the render is CPU-bound by URP's setup for some 7,000 chunks. At 4K the per-pixel cost shows, steadily
+    across three rounds.
+
+  | view, 3840 × 2160 | full | sky path off | skybox off too | the sky path costs | the skybox costs |
+  |---|---|---|---|---|---|
+  | the ground, 30 m up | 9.9 ms | 7.5 ms | 5.3 ms | 2.4 ms | 2.2 ms |
+  | orbit, 3,000 km | 5.75 ms | 4.3 ms | 3.5 ms | 1.4 ms | 0.85 ms |
+
+  At 8K the ground's costs were about four times as large, 8 ms each. At 1080p they would be about a
+  quarter of 4K's: about 1.15 ms at the ground and 0.55 ms in orbit. The plan's fallbacks, in-scatter per
+  vertex or camera tables, are not needed on this card. A weaker one, or a build that is no longer
+  CPU-bound, should be measured before shipping.
+- **Documentation.** CLAUDE.md describes the atmosphere in place of the haze, the fade and the old skybox:
+  the status, the systems, the tests, the ocean's reflection, cylinders, the layout and a milestone line.
+- **The temporary capture helper,** `Assets/Editor/AtmosphereViews.cs`, was deleted, uncommitted, as
+  planned.
+- **What is left.**
+  - The terrarium's central light: a point light at the axis in the shader and the model, in place of a
+    sun direction.
+  - `SampleScene`'s stand-in-ground dome (amendment 12).
+  - A saturation control for the twilight sky, should it want to be bluer (amendment 7).
+  - The AO-style vertex tint, a separate task.
