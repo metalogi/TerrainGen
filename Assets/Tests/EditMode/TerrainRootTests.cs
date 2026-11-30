@@ -149,6 +149,37 @@ namespace Sonoma.Tests
             }
         }
 
+        // The Atmosphere field cleared during play and set back draws the air again on the next frame:
+        // a Version is per asset, so the same asset at the same count must still rebake.
+        [Test]
+        public void AnAtmosphereSetBackAfterNoneIsDrawnAgain()
+        {
+            var settings = Object.Instantiate(_root.Settings);
+            int shape    = Shader.PropertyToID("_SonomaAirShape");
+            try
+            {
+                _root.Settings = settings;
+                var air = settings.Atmosphere;
+                Assert.IsNotNull(air, "SampleScene's settings have an atmosphere");
+                _root.Rebuild(true);
+                _root.RunFrame();
+                Assert.Greater(Shader.GetGlobalVector(shape).x, 0f, "the air's height is pushed");
+
+                settings.Atmosphere = null;
+                _root.RunFrame();
+                Assert.AreEqual(0f, Shader.GetGlobalVector(shape).x, "no atmosphere, no air");
+
+                settings.Atmosphere = air;
+                _root.RunFrame();
+                Assert.AreEqual(air.Height, Shader.GetGlobalVector(shape).x, 1e-3f, "the atmosphere set back is drawn again");
+            }
+            finally
+            {
+                _root.Shutdown();
+                Object.DestroyImmediate(settings);
+            }
+        }
+
         // A rebuild, keeping the macro maps or not, converges on the tree the first build did, and
         // tearing it down leaves no chunk behind.
         [Test]

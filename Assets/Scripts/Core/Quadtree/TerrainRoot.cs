@@ -102,6 +102,9 @@ namespace Sonoma.Core.Quadtree
         bool                    _hasAir;
         AtmosphereLuts          _luts;
         int                     _airVersion = int.MinValue;
+        // The asset the tables were baked from: a Version is per asset, so another asset at the same
+        // count, or the same one set back after None, must still rebake.
+        AtmosphereSettings      _airAsset;
         bool                    _airRefusedWarned;
 
         // The tables edit mode draws the Scene and Game views' sky with, before play: one pair for
@@ -340,6 +343,7 @@ namespace Sonoma.Core.Quadtree
             // The atmosphere's model and tables, validated and baked. Without one the sky is black
             // and nothing hazes.
             _airVersion = int.MinValue;
+            _airAsset   = null;
             RefreshAir();
             if (_hasAir)
                 Debug.Log($"[TerrainRoot] Baked the atmosphere's tables in {_luts.LastBakeMs:F1} ms.");
@@ -492,10 +496,13 @@ namespace Sonoma.Core.Quadtree
             AtmosphereSettings air = Settings.Atmosphere;
             if (air == null)
             {
-                _hasAir = false;
+                _hasAir     = false;
+                _airAsset   = null;
+                _airVersion = int.MinValue;
                 return;
             }
-            if (air.Version == _airVersion) return;
+            if (air == _airAsset && air.Version == _airVersion) return;
+            _airAsset   = air;
             _airVersion = air.Version;
             try
             {
@@ -562,14 +569,16 @@ namespace Sonoma.Core.Quadtree
             try
             {
                 SurfaceDef surface = BuildSurface();
-                PushSurface(surface);
                 AtmosphereSettings air = Settings.Atmosphere;
                 if (air == null)
                 {
+                    PushSurface(surface);
                     AtmosphereLuts.PushNone();
                     return;
                 }
+                // The surface only with the tables it belongs to: refused settings keep both.
                 var model = AtmosphereModel.Create(surface, air.ToScattering(Linear));
+                PushSurface(surface);
                 s_editorLuts ??= new AtmosphereLuts();
                 s_editorLuts.Bake(model);
                 s_editorLuts.Push();
@@ -583,6 +592,9 @@ namespace Sonoma.Core.Quadtree
         static void HookEditorSky()
         {
             AtmosphereSettings.Validated += _ => PushEditorSkies();
+            // Tables torn down in edit mode, a test's or a Shutdown's, unbound the sky: put the
+            // Editor's back once the caller is done, so a test run does not leave the views black.
+            AtmosphereLuts.UnboundInEditMode += ScheduleEditorSkies;
             UnityEditor.EditorApplication.playModeStateChanged += state =>
             {
                 if (state == UnityEditor.PlayModeStateChange.EnteredEditMode) PushEditorSkies();
@@ -592,6 +604,20 @@ namespace Sonoma.Core.Quadtree
             {
                 s_editorLuts?.Dispose();
                 s_editorLuts = null;
+            };
+        }
+
+        static bool s_editorSkiesPending;
+
+        // One push however many tables went: delayCall runs after the current call stack, once.
+        static void ScheduleEditorSkies()
+        {
+            if (s_editorSkiesPending) return;
+            s_editorSkiesPending = true;
+            UnityEditor.EditorApplication.delayCall += () =>
+            {
+                s_editorSkiesPending = false;
+                PushEditorSkies();
             };
         }
 

@@ -844,3 +844,38 @@ with 1,688 chunks drawn.
   Earth's at the ground suggests the skybox's pixels are shaded before the depth test rejects them; not
   investigated here.
 - As for Earth, a weaker card, or a build no longer CPU-bound, should be measured before shipping.
+
+### 16. The review of PR #32 (2026-11-30)
+
+Three reviewers read the branch: the C# model, the shaders against it, and the integration. They found no
+error in the model, the tables' addressing, the probe's coefficients or the shaders' agreement with the C#.
+What they did find, and what was done:
+
+- **An Atmosphere set back after None stayed black.** `TerrainRoot.RefreshAir` rebaked only when the
+  asset's `Version` moved, and a `Version` counts one asset's own validations. Cleared during play and set
+  back, the same asset was at the same count, so the sky stayed black; another asset at the same count kept
+  the old tables. It now remembers the asset too. `TerrainRootTests.AnAtmosphereSetBackAfterNoneIsDrawnAgain`
+  fails without it.
+- **The top of the air was lit with the sun under the horizon.** `SunTransmittance` returned the full sun at
+  the top of the air before a sphere's ground test and a plane's horizon test, so the tables' last row was
+  lit for a sun behind the planet, and reads between the last two rows lit the night side's top 2.5 km by a
+  few percent. The ground comes first now (`TheTopOfTheAirIsNightUnderTheHorizon`).
+- **`Create` let through air that overflows the tables.** The sunlight is divided by the zenith
+  transmittance, and the tables are half floats, which end at 65,504, so the accepted 1e-6 put infinities in
+  them. It now asks at least 2e-5 (`MinZenithTransmittance`), and `SkyIntensity` at most 100
+  (`MaxSkyIntensity`).
+- **`SonomaUp`'s guard did nothing.** `1e-30` squared is 0 in float, so a point exactly on a cylinder's axis
+  or at a sphere's centre normalised to NaN. It now tests the length and takes `LodVertical`'s fallbacks.
+- **Edit-mode teardown left the Editor's sky black.** Disposing the tables the shaders read pushes no air,
+  which every `TerrainRoot` test and the bake tests did. `AtmosphereLuts` now raises `UnboundInEditMode`,
+  and `TerrainRoot` puts the Editor's sky back once, on the next `delayCall`. The Editor's sky also pushes
+  its surface only once `Create` accepts the settings, so refused settings keep both.
+- **The terrain's sky variant was never compiled by a test.** `AtmosphereSkyTests.TheTerrainCompiles`
+  compiles every pass with the sky and the biomes on and off under every main light shadow keyword, as
+  `OceanPassesCompile` does for the sea.
+
+One finding was wrong: that the ambient probe is never set because every scene's Sun Source is unset.
+`RenderSettings.sun` falls back to the scene's directional light: in `TerrariumStress`, with `m_Sun` unset,
+it returns the Directional Light. Left as they were: a debounce of the 44–70 ms bake on every inspector
+event, a NaN on an exactly horizontal plane-grid ray in the C# reference, which no bake reaches and no
+scene uses, and the 8% and night-time tolerances of the checks against the model.

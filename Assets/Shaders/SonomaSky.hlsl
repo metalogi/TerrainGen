@@ -34,8 +34,19 @@
     // at the camera; the terrain and sea have theirs as an attribute.
     float3 SonomaUp(float3 p)
     {
-        if (_SonomaSurface.x > 1.5) return normalize(float3(-p.x, -p.y, 0.0) + float3(1e-30, 0.0, 0.0));
-        if (_SonomaSurface.x > 0.5) return normalize(p + float3(0.0, 1e-30, 0.0));
+        // On the axis, or at the centre, there is no up: +X on the axis and +Y at the centre, as
+        // LodVertical gives. A nudge to the vector instead underflows: 1e-30 squared is 0 in float,
+        // and normalize divides by it.
+        if (_SonomaSurface.x > 1.5)
+        {
+            float rho = length(p.xy);
+            return rho > 1e-6 ? float3(-p.xy / rho, 0.0) : float3(1.0, 0.0, 0.0);
+        }
+        if (_SonomaSurface.x > 0.5)
+        {
+            float r = length(p);
+            return r > 1e-6 ? p / r : float3(0.0, 1.0, 0.0);
+        }
         return float3(0.0, 1.0, 0.0);
     }
 

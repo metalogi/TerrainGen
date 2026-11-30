@@ -110,8 +110,8 @@ namespace Sonoma.Core.Rendering
                 "the Mie scale height must be finite and above 0");
             Check(air.MieAnisotropy >= 0.0 && air.MieAnisotropy < 1.0, nameof(air.MieAnisotropy), air.MieAnisotropy,
                 "the Mie anisotropy g must be in [0, 1); 1 is a beam");
-            Check(air.SkyIntensity >= 0.0 && !double.IsInfinity(air.SkyIntensity), nameof(air.SkyIntensity), air.SkyIntensity,
-                "the sky intensity must be finite and at least 0");
+            Check(air.SkyIntensity >= 0.0 && air.SkyIntensity <= MaxSkyIntensity, nameof(air.SkyIntensity), air.SkyIntensity,
+                "the sky intensity must be at least 0 and at most 100, past which the ambient table overflows its half floats");
             Check(air.MultiScatter >= 0.0 && !double.IsInfinity(air.MultiScatter), nameof(air.MultiScatter), air.MultiScatter,
                 "multiple scattering must be finite and at least 0");
             Check(NonNegative(air.GroundAlbedo) && math.all(air.GroundAlbedo <= 1.0), nameof(air.GroundAlbedo), air.GroundAlbedo.x,
@@ -135,10 +135,19 @@ namespace Sonoma.Core.Rendering
                 nameof(air.AxialLightRadius), air.AxialLightRadius, "an axial light's radius must be above 0 and inside the drum");
 
             var model = new AtmosphereModel(surface, air);
-            Check(math.all(model.ZenithTransmittance > 1e-6), nameof(air.RayleighScatter), air.RayleighScatter.z,
-                "the air is so thick that the noon sun does not reach the ground, and the light's colour, defined there, is undefined");
+            // The sunlight is divided by this, and the tables are half floats, which end at 65,504:
+            // past 1 / 5e4 the sun above the air overflows them and the shaders read infinities.
+            Check(math.all(model.ZenithTransmittance > MinZenithTransmittance), nameof(air.RayleighScatter), air.RayleighScatter.z,
+                "the air is so thick that the noon sun barely reaches the ground, and the light's colour, defined there, " +
+                "would overflow the tables");
             return model;
         }
+
+        // The least share of the noon sun the base surface may get (Create).
+        public const double MinZenithTransmittance = 2e-5;
+
+        // The most the sky's scattering may be multiplied by (Create): the ambient table is half floats too.
+        public const double MaxSkyIntensity = 100.0;
 
         static bool NonNegative(double3 v) => math.all(v >= 0.0) && math.all(v < double.PositiveInfinity);
 
@@ -214,20 +223,23 @@ namespace Sonoma.Core.Rendering
         {
             double h = math.max(altitude, 0.0);
             mu = math.clamp(mu, -1.0, 1.0);
-            if (h >= Air.Height) return new double3(1.0);
 
+            // The ground first: at the top of the air (the tables' last row) a sun below the
+            // planet, or below a plane's horizon, is still night.
             if (Surface.Type == SurfaceType.CubeSphere)
             {
                 double  r = Surface.Radius + h;
                 var     p = new double3(0.0, r, 0.0);
                 var     d = new double3(math.sqrt(math.max(1.0 - mu * mu, 0.0)), mu, 0.0);
                 if (AtmosphereShell.GroundDistance(Surface, p, d) < double.PositiveInfinity) return new double3(0.0);
+                if (h >= Air.Height) return new double3(1.0);
                 var seg = AtmosphereShell.Air(Surface, Air.Height, p, d, double.PositiveInfinity);
                 if (seg.Count == 0) return new double3(1.0);
                 return Transmittance(Depth(p, d, seg.T0, seg.T1, SunSteps));
             }
 
             if (mu <= 0.0) return new double3(0.0);
+            if (h >= Air.Height) return new double3(1.0);
             double halfWidth = 0.5 * Air.OzoneWidth;
             double3 depth = new double3(PlaneDepth(h, Air.RayleighScaleHeight), PlaneDepth(h, Air.MieScaleHeight),
                                         OzoneColumn(Air.Height, Air.OzoneCentre, halfWidth) - OzoneColumn(h, Air.OzoneCentre, halfWidth)) / mu;

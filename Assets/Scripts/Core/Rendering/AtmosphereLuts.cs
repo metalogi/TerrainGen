@@ -204,9 +204,18 @@ namespace Sonoma.Core.Rendering
             return c;
         }
 
+        // Raised in edit mode when Dispose unbinds the tables the shaders were reading, so the
+        // Editor can put its own sky back (TerrainRoot): a test or an edit-mode teardown would
+        // otherwise leave the Scene and Game views black until the next OnValidate.
+        public static event Action UnboundInEditMode;
+
         public void Dispose()
         {
-            if (Shader.GetGlobalTexture(TransmittanceId) == Transmittance) PushNone();
+            if (Transmittance != null && Shader.GetGlobalTexture(TransmittanceId) == Transmittance)
+            {
+                PushNone();
+                if (!Application.isPlaying) UnboundInEditMode?.Invoke();
+            }
             Destroy(Transmittance);
             Destroy(Ambient);
             Transmittance = null;
