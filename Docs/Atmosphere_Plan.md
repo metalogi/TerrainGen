@@ -737,3 +737,18 @@ Valleys darker than ridges, through a per-vertex cavity term. Its own branch and
   - the arch rises ahead as a slim pillar of pale haze, the band's 187.5 km width seen edge-on, curving up
     from the horizon into a blue sky;
   - the sea and the far coast in front fade into it.
+
+### 12. Tuning `SampleScene` (2026-11-29)
+
+- **The other worlds' presentation, kept at the user's word.** `SkyIntensity` 2 and a 1° sun at disc
+  intensity 5, on its shrunk air (amendment 6).
+- **What they give.**
+  - **From space.** The opening view, from 1.9 km out, shows a green planet in a bright blue-white halo.
+    The planet is not hazed, since its material runs the plain path, as the M3 reference scene should.
+  - **On its surface.** Noon is a blue gradient to a pale horizon, and a 3° sun a warm glow round the disc.
+- **A known defect, left at the user's word.** The skybox's stand-in ground is the base surface. Where the
+  real terrain dips below it with no sea to fill it, the stand-in sphere stands above the real horizon as a
+  grey dome. Rays that pass over the lower real ground hit it instead of the sky. On `SampleScene`, ±50 m of
+  relief on a 300 m sphere, that is plain at noon and at sunset. On every stress world the sea covers the
+  ground below sea level, so it does not show there. The fix would put the stand-in ground at the lowest
+  the terrain can reach, or at sea level where there is a sea, as one more pushed value mirrored in the C#.
