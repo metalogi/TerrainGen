@@ -268,15 +268,18 @@ Shader "Sonoma/Ocean"
                     float4 shadowCoord = float4(0, 0, 0, 0);
                 #endif
                 Light  ml    = GetMainLight(shadowCoord, input.positionWS, half4(1, 1, 1, 1));
-                half3  light = ml.color * (ml.distanceAttenuation * ml.shadowAttenuation);
+                half3  light   = ml.color * (ml.distanceAttenuation * ml.shadowAttenuation);
+                float3 toLight = ml.direction;
                 #if defined(_SONOMA_SKY)
                     // The sun through the air above the sea, as the ground beside it is lit
                     // (Docs/Atmosphere_Plan.md, A6): the diffuse, the glint, the crests' backlight and
-                    // the foam all take it, so the sea reddens at sunset and goes dark at night.
+                    // the foam all take it, so the sea reddens at sunset and goes dark at night. The
+                    // light's direction is the model's: under an axial light, the local up.
                     float3 positionAbs = input.positionWS + _SonomaWorldOrigin;
                     light *= SonomaSunLight(positionAbs, topoUp, ml.direction);
+                    toLight = SonomaLightDirection(positionAbs, ml.direction);
                 #endif
-                half   NdotL = saturate(dot(N, ml.direction));
+                half   NdotL = saturate(dot(N, toLight));
                 half3  color = albedo * light * NdotL;
 
                 // The glint. Its smoothness falls with the log of the distance, from _Smoothness at
@@ -289,12 +292,12 @@ Shader "Sonoma/Ocean"
                 float  far    = saturate(log2(max(dist, 1.0)) / log2(max(_GlintFarDistance, 2.0)));
                 float  smooth = lerp(_Smoothness, _FarSmoothness, far);
                 float  power  = SonomaWaveGlintPower(exp2(10.0 * smooth + 1.0), slopeVariance);
-                float3 H      = normalize(ml.direction + V);
+                float3 H      = normalize(toLight + V);
                 half   spec   = pow(saturate(dot(N, H)), power) * (power + 8.0) / (8.0 * PI);
                 color += light * spec * NdotL;
 
                 // A crest seen against the sun glows with the light through it (S2, optional).
-                color += _CrestColor.rgb * light * (_CrestBacklight * crestUp * pow(saturate(dot(V, -ml.direction)), 4.0));
+                color += _CrestColor.rgb * light * (_CrestBacklight * crestUp * pow(saturate(dot(V, -toLight)), 4.0));
 
                 // The sky: the ambient of the sky above and the ground below, by the hemisphere the
                 // wave faces about the local up, and the sky the Fresnel term reflects.

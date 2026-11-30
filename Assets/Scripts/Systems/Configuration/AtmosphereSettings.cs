@@ -84,6 +84,14 @@ namespace Sonoma.Systems.Configuration
         [Tooltip("The glow round the sun seen from above the air, where there is no haze to make one.")]
         [Min(0f)]
         public float SunGlowStrength = 0.5f;
+        [Tooltip("Light a cylinder by a line along its axis, a sun tube, in place of the scene's directional light: every " +
+                 "point has it straight overhead and nothing inside casts its shadow. The light's colour and intensity " +
+                 "stay the scene's; its direction is not used. Turn the directional light's shadows off with it.")]
+        public bool AxialLight = false;
+        [Tooltip("The sun tube's radius in metres, the glowing line the sky draws along the axis; its brightness is " +
+                 "SunDiscIntensity.")]
+        [Min(1f)]
+        public float AxialLightRadius = 100f;
 
         // Bumped by every change in the inspector, so a TerrainRoot in play bakes its tables again.
         [System.NonSerialized] int _version;
@@ -122,12 +130,15 @@ namespace Sonoma.Systems.Configuration
                 OzoneCentre         = OzoneCentre,
                 OzoneWidth          = OzoneWidth,
                 SunAngularRadius    = SunAngularRadius * math.PI_DBL / 180.0,
+                AxialLight          = AxialLight,
+                AxialLightRadius    = AxialLightRadius,
             };
         }
 
-        // _SonomaSunDisc: (cos of the angular radius, the disc's intensity, the glow's strength, 0).
+        // _SonomaSunDisc: (cos of the angular radius, the disc's intensity, the glow's strength, the sun tube's radius
+        // under an axial light or 0).
         public Vector4 SunDiscParams =>
-            new Vector4(Mathf.Cos(SunAngularRadius * Mathf.Deg2Rad), SunDiscIntensity, SunGlowStrength, 0f);
+            new Vector4(Mathf.Cos(SunAngularRadius * Mathf.Deg2Rad), SunDiscIntensity, SunGlowStrength, AxialLight ? AxialLightRadius : 0f);
 
         static double3 Rgb(Color c, bool linear)
         {

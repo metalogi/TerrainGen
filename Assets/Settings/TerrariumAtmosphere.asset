@@ -12,22 +12,24 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: da97352eaf4c4c48a0e562e4605623fa, type: 3}
   m_Name: TerrariumAtmosphere
   m_EditorClassIdentifier: Sonoma.Core::Sonoma.Systems.Configuration.AtmosphereSettings
-  Height: 10000
-  RayleighScatter: {x: 5.8, y: 13.5, z: 33.1}
-  RayleighScaleHeight: 8000
-  MieScatter: 20
-  MieAbsorption: 0.1
+  Height: 8382
+  RayleighScatter: {x: 10, y: 10, z: 15}
+  RayleighScaleHeight: 677
+  MieScatter: 7.1
+  MieAbsorption: 6.35
   MieScaleHeight: 2000
   MieAnisotropy: 0.76
   OzoneAbsorption: {x: 0, y: 0, z: 0}
-  OzoneCentre: 25000
-  OzoneWidth: 30000
-  SkyIntensity: 1
-  MultiScatter: 0.5
-  GroundAlbedo: {r: 0.484, g: 0.484, b: 0.484, a: 1}
+  OzoneCentre: 25093
+  OzoneWidth: 30460
+  SkyIntensity: 2.61
+  MultiScatter: 2.68
+  GroundAlbedo: {r: 0.44654083, g: 0.3777342, b: 0.3777342, a: 1}
   NightSky: {r: 0.0194, g: 0.0258, b: 0.0509, a: 1}
   NightAmbient: {r: 0.0999, g: 0.112, b: 0.1426, a: 1}
   RimStrength: 0
   SunAngularRadius: 0.5
-  SunDiscIntensity: 20
+  SunDiscIntensity: 5
   SunGlowStrength: 0.5
+  AxialLight: 1
+  AxialLightRadius: 100

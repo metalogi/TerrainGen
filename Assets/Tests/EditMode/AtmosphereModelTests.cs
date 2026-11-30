@@ -441,6 +441,56 @@ namespace Sonoma.Tests
             Assert.AreEqual(1.0, AtmosphereShell.SunVisibility(Plane, new double3(0, 2, 0), new double3(0, -1, 0), r));
         }
 
+        // ---- An axial light -------------------------------------------------------------------------
+
+        // A drum lit by a line along its axis: every point's light is its own up, nothing shadows it,
+        // the sky overhead is as lit near a rim as half way along, whatever the scene's sun direction,
+        // and the sun tube is where a ray up meets it. Create refuses one off a cylinder or outside it.
+        [Test]
+        public void AnAxialLightLightsTheDrumFromItsAxis()
+        {
+            var air = Air;
+            air.Height           = Terrarium.Radius;
+            air.AxialLight       = true;
+            air.AxialLightRadius = 200.0;
+            var drum = AtmosphereModel.Create(Terrarium, air);
+            Assert.IsTrue(drum.Axial);
+
+            double3 Floor(double angle, double z) =>
+                new double3(math.cos(angle), math.sin(angle), 0) * (Terrarium.Radius - 2.0) + new double3(0, 0, z);
+            var anySun = math.normalize(new double3(0.3, -0.2, 0.9));
+            foreach (double angle in new[] { 0.0, 1.0, 4.0 })
+            foreach (double z in new[] { 500.0, 15000.0, 29500.0 })
+            {
+                double3 p = Floor(angle, z);
+                drum.Altitude(p, out double3 up);
+                Assert.AreEqual(1.0, math.dot(drum.LightDirection(p, anySun), up), 1e-12, "the light is overhead");
+                Assert.AreEqual(1.0, drum.SunVisibility(p, anySun), "an axial light casts no self-shadow");
+            }
+
+            var upMiddle = new double3(0, 1, 0);
+            double3 middle = drum.Sky(new double3(0, -Terrarium.Radius + 2.0, 15000.0), upMiddle, anySun, 32);
+            double3 nearRim = drum.Sky(new double3(0, -Terrarium.Radius + 2.0, 500.0), upMiddle, anySun, 32);
+            BlueDominant(middle, "the drum's zenith");
+            Assert.Greater(Luminance(middle), 10.0 * Luminance(Air.NightSky), "the drum's sky is lit");
+            Assert.AreEqual(Luminance(middle), Luminance(nearRim), 0.05 * Luminance(middle), "near a rim the sky is as lit");
+
+            double tube = AtmosphereShell.AxialTubeDistance(Terrarium, new double3(0, -Terrarium.Radius + 2.0, 15000.0), upMiddle, 200.0, out double nearness);
+            Assert.AreEqual(Terrarium.Radius - 2.0 - 200.0, tube, 1e-6, "a ray up meets the tube");
+            Assert.AreEqual(0.0, nearness, 1e-9);
+            Assert.AreEqual(double.PositiveInfinity,
+                AtmosphereShell.AxialTubeDistance(Terrarium, new double3(0, -Terrarium.Radius + 2.0, 15000.0), new double3(0, 0, 1), 200.0, out _),
+                "a ray along the floor misses it");
+
+            var onSphere = Air;
+            onSphere.AxialLight = true;
+            onSphere.AxialLightRadius = 200.0;
+            Assert.Throws<ArgumentOutOfRangeException>(() => AtmosphereModel.Create(Earth, onSphere), "an axial light on a sphere");
+            var tooWide = air;
+            tooWide.AxialLightRadius = Terrarium.Radius;
+            Assert.Throws<ArgumentOutOfRangeException>(() => AtmosphereModel.Create(Terrarium, tooWide), "a tube as wide as the drum");
+        }
+
         // ---- Ozone ---------------------------------------------------------------------------------
 
         // The layer's column is the tent's integral: half its width in all, and a step's depth is exact

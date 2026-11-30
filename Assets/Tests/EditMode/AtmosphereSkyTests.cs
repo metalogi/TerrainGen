@@ -91,7 +91,7 @@ namespace Sonoma.Tests
         // Each scene runs its world's air (A8), through its TerrainSettings. Each asset is one the
         // model accepts on that world's surface, holds none of the fields the model replaced, and gives
         // a day sky that is blue overhead and paler at the horizon at the base surface. The planets'
-        // and rings' air reaches 80 km, Earth's; the terrarium's fills its drum.
+        // and rings' air reaches 80 km, Earth's; the terrarium runs its axial light.
         [Test]
         public void EveryWorldHasItsAtmosphere()
         {
@@ -121,13 +121,19 @@ namespace Sonoma.Tests
                                         math.cos(math.radians(30.0)) * math.sin(math.radians(75.0)));
                     Assert.Greater(model.SunVisibility(p, toSun), 0.99, $"{s.Scene}: the day sun is behind the far wall");
                 }
-                double3 zenith  = model.Sky(p, new double3(0, 1, 0), toSun, 32);
+                // Under an axial light the light is overhead everywhere, and straight up is Mie's
+                // forward glow about the tube, white; the blue sky is away from it, along the axis.
+                double3 up = model.Axial ? new double3(0, math.cos(math.radians(40.0)), math.sin(math.radians(40.0))) : new double3(0, 1, 0);
+                double3 zenith  = model.Sky(p, up, toSun, 32);
                 double3 horizon = model.Sky(p, math.normalize(new double3(-1, 0.05, 0.3)), toSun, 32);
-                Assert.Greater(zenith.z, 1.5 * zenith.x, $"{s.Scene}: the noon sky overhead is not blue, {zenith}");
+                // The terrarium's air was tuned by eye to a near-grey haze (amendment 14): there the sky
+                // away from the tube need only lean blue.
+                double blue = s.Scene == "TerrariumStress" ? 1.1 : 1.5;
+                Assert.Greater(zenith.z, blue * zenith.x, $"{s.Scene}: the noon sky overhead is not blue, {zenith}");
                 Assert.Greater(horizon.x / horizon.z, zenith.x / zenith.z, $"{s.Scene}: the horizon is not paler than the zenith");
 
                 if (s.Scene == "TerrariumStress")
-                    Assert.GreaterOrEqual((double)atmosphere.Height, surface.Radius, "the terrarium's axis is above its air");
+                    Assert.IsTrue(model.Axial, "the terrarium is not lit by its axial light");
                 else if (s.Scene != "SampleScene")
                     Assert.AreEqual(80000f, atmosphere.Height, $"{s.Atmosphere}: Height");
             }
@@ -292,6 +298,7 @@ namespace Sonoma.Tests
         const int    SkyboxSteps     = 16; // SONOMA_SKYBOX_STEPS
         const int    FragmentSteps   = 6;  // SONOMA_FRAGMENT_STEPS
         const int    ReflectionSteps = 4;  // SONOMA_REFLECTION_STEPS
+        const double AxialRadius     = 200.0; // the render checks' sun tube, metres
         static readonly double3 HazedColour = new double3(0.3, 0.2, 0.1); // SONOMA_PROBE_COLOUR
 
         // The probe's functions, its _ProbeEye.w.
@@ -375,6 +382,16 @@ namespace Sonoma.Tests
                 P("along the axis, out a rim",     terrariumFloor, new double3(0, 0.1, 1), Elevated(30, 75)),
                 P("30 degrees across",             terrariumFloor, Elevated(30, 90),       Elevated(30, 75)),
             };
+            // Under its axial light, the sun's direction is ignored: from the middle and near a rim the
+            // zenith ends on the sun tube, and a ray along the axis passes beside it.
+            double3 nearRim = new double3(0, -(terrariumSurface.Radius - 2.0), 2000.0);
+            var axial = new[]
+            {
+                P("the zenith, to the sun tube",   terrariumFloor, new double3(0, 1, 0),   Elevated(30, 75)),
+                P("near a rim, to the sun tube",   nearRim,        new double3(0, 1, 0),   Elevated(30, 75)),
+                P("40 degrees along the axis",     terrariumFloor, new double3(0, 0.64, 0.77), Elevated(30, 75)),
+                P("the edge of the sun tube",      terrariumFloor, math.normalize(new double3(AxialRadius * 0.9, terrariumSurface.Radius - 2.0, 0)), Elevated(30, 75)),
+            };
 
             var plane = new[]
             {
@@ -390,6 +407,7 @@ namespace Sonoma.Tests
                 ("Earth",         SurfaceDef.CubeSphere(R),           earth),
                 ("the ring",      ringSurface,                        ring),
                 ("the terrarium", terrariumSurface,                   terrarium),
+                ("the terrarium under its axial light", terrariumSurface, axial),
                 ("a plane",       SurfaceDef.PlaneGrid(1000.0, 4, 4), plane),
             };
         }
@@ -443,6 +461,21 @@ namespace Sonoma.Tests
                 F("haze to the far side",            Aerial,     terrariumFloor, new double3(0, 1, 0), Elevated(30, 75), 2.0 * terrariumSurface.Radius - 4.0),
                 F("the ambient facing up",           Ambient,    terrariumFloor, new double3(0, 1, 0), Elevated(30, 75)),
             };
+            double3 nearRim = new double3(0, -(terrariumSurface.Radius - 2.0), 2000.0);
+            var axial = new[]
+            {
+                F("the light overhead",              SunLight,   terrariumFloor, 0,                    Elevated(30, 75)),
+                F("the light near a rim",            SunLight,   nearRim,        0,                    Elevated(30, 75)),
+                F("the ambient facing up",           Ambient,    terrariumFloor, new double3(0, 1, 0), Elevated(30, 75)),
+                F("the ambient on a slope",          Ambient,    nearRim,        new double3(1, 1, 0), Elevated(30, 75)),
+                F("haze over 5 km",                  Aerial,     terrariumFloor, Elevated(-0.2, 90),   Elevated(30, 75), 5000),
+                // The far wall straight across, behind the tube, and past it 0.92 of the tube's radius
+                // off the axis, in its soft edge.
+                F("the tube before the far wall",    Aerial,     terrariumFloor, new double3(0, 1, 0), Elevated(30, 75), 2.0 * terrariumSurface.Radius - 4.0),
+                F("the tube's edge before the wall", Aerial,     terrariumFloor, new double3(AxialRadius * 0.92, terrariumSurface.Radius - 2.0, 0),
+                  Elevated(30, 75), 2.0 * terrariumSurface.Radius - 4.0),
+                F("the sea reflecting 20 degrees up", Reflection, terrariumFloor, Elevated(20, 90),    Elevated(30, 75)),
+            };
 
             var plane = new[]
             {
@@ -456,6 +489,7 @@ namespace Sonoma.Tests
                 ("Earth",         SurfaceDef.CubeSphere(R),           earth),
                 ("the ring",      ringSurface,                        ring),
                 ("the terrarium", terrariumSurface,                   terrarium),
+                ("the terrarium under its axial light", terrariumSurface, axial),
                 ("a plane",       SurfaceDef.PlaneGrid(1000.0, 4, 4), plane),
             };
         }
@@ -482,24 +516,42 @@ namespace Sonoma.Tests
         static double3 Expected(in AtmosphereModel model, in Tables t, Vector4 disc, in Probe p)
         {
             double h = model.Altitude(p.Eye, out double3 up);
-            double mu = math.dot(up, p.Sun);
+            double mu = math.dot(up, model.LightDirection(p.Eye, p.Sun));
             switch (p.Function)
             {
                 case SkyView:
                 {
+                    // Under an axial light the ray may end on the sun tube first, which glows at the
+                    // disc's intensity in the light's colour at its source, with a soft edge, and
+                    // there is no disc.
                     double  ground = AtmosphereShell.GroundDistance(model.Surface, p.Eye, p.Dir);
-                    double3 want   = model.InScatter(p.Eye, p.Dir, p.Sun, ground, SkyboxSteps, out double3 T, t.Sun) + model.Air.NightSky;
-                    return want + (ground < double.PositiveInfinity
-                                   ? T * model.GroundColor(p.Eye + p.Dir * ground, p.Sun, t.Sun)
-                                   : SunDisc(model, p.Eye, p.Dir, p.Sun, T, disc));
+                    double  nearness = 1.0;
+                    double  tube   = model.Axial ? AtmosphereShell.AxialTubeDistance(model.Surface, p.Eye, p.Dir, model.Air.AxialLightRadius, out nearness)
+                                                 : double.PositiveInfinity;
+                    double  end    = math.min(ground, tube);
+                    double3 want   = model.InScatter(p.Eye, p.Dir, p.Sun, end, SkyboxSteps, out double3 T, t.Sun) + model.Air.NightSky;
+                    if (tube < ground)
+                        return want + T * disc.y * (1.0 - math.smoothstep(0.85, 1.0, nearness)) / model.ZenithTransmittance;
+                    if (ground < double.PositiveInfinity)
+                        return want + T * model.GroundColor(p.Eye + p.Dir * ground, p.Sun, t.Sun);
+                    return model.Axial ? want : want + SunDisc(model, p.Eye, p.Dir, p.Sun, T, disc);
                 }
                 case Aerial:
                 {
+                    // Under an axial light a tube between the camera and the fragment is drawn over
+                    // it, hazed up to the tube and blended by its soft edge.
                     double3 light = model.InScatter(p.Eye, p.Dir, p.Sun, p.Distance, FragmentSteps, out double3 T, t.Sun);
-                    return HazedColour * T + light + (1.0 - T) * model.Air.NightSky;
+                    double3 hazed = HazedColour * T + light + (1.0 - T) * model.Air.NightSky;
+                    double  nearness = 1.0;
+                    double  tube = model.Axial ? AtmosphereShell.AxialTubeDistance(model.Surface, p.Eye, p.Dir, model.Air.AxialLightRadius, out nearness)
+                                               : double.PositiveInfinity;
+                    if (!(tube < p.Distance)) return hazed;
+                    double3 tubeLight = model.InScatter(p.Eye, p.Dir, p.Sun, tube, FragmentSteps, out double3 tubeT, t.Sun);
+                    double3 seen = tubeLight + (1.0 - tubeT) * model.Air.NightSky + tubeT * disc.y / model.ZenithTransmittance;
+                    return math.lerp(hazed, seen, 1.0 - math.smoothstep(0.85, 1.0, nearness));
                 }
                 case SunLight:
-                    return t.Sun.Light(h, mu) * model.SunVisibility(p.Eye, p.Sun);
+                    return t.Sun.Light(h, mu) * model.SunVisibility(p.Eye, model.LightDirection(p.Eye, p.Sun));
                 case Ambient:
                 {
                     // Through the probe's own functions, so the shader's ambient and the scene's
@@ -543,12 +595,23 @@ namespace Sonoma.Tests
                 foreach (var (world, surface, rays) in worlds)
                 {
                     Assert.LessOrEqual(rays.Length, Probes);
-                    var model = AtmosphereModel.Create(surface, AtmosphereScattering.EarthLike);
+                    // A world named for its axial light runs one, its air filling the drum, and the sun
+                    // tube's radius rides in the disc's w as AtmosphereSettings.SunDiscParams puts it.
+                    var air = AtmosphereScattering.EarthLike;
+                    var worldDisc = disc;
+                    if (world.Contains("axial light"))
+                    {
+                        air.AxialLight       = true;
+                        air.AxialLightRadius = AxialRadius;
+                        air.Height           = surface.Radius;
+                        worldDisc.w          = (float)AxialRadius;
+                    }
+                    var model = AtmosphereModel.Create(surface, air);
                     luts?.Dispose();
                     luts = new AtmosphereLuts();
                     luts.Bake(model);
                     luts.Push();
-                    AtmosphereLuts.PushModel(model, disc);
+                    AtmosphereLuts.PushModel(model, worldDisc);
                     Shader.SetGlobalVector("_SonomaSurface", new Vector4((float)surface.Type, (float)surface.Radius, 0f, (float)surface.Length));
 
                     var eyes = new Vector4[Probes]; var dirs = new Vector4[Probes]; var suns = new Vector4[Probes];
@@ -587,7 +650,7 @@ namespace Sonoma.Tests
                     };
                     for (int i = 0; i < rays.Length; i++)
                     {
-                        double3 want = Expected(model, tables, disc, rays[i]);
+                        double3 want = Expected(model, tables, worldDisc, rays[i]);
                         Color   c    = read.GetPixel(i, 0);
                         var     got  = new double3(c.r, c.g, c.b);
                         string  line = $"{world}, {rays[i].Name}: shader ({got.x:G4}, {got.y:G4}, {got.z:G4}), model ({want.x:G4}, {want.y:G4}, {want.z:G4})";

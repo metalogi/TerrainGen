@@ -128,7 +128,8 @@ namespace Sonoma.Core.Rendering
         //   _SonomaAirOzone        (ozone absorption at the layer's peak, rgb)
         //   _SonomaAirOzoneLayer   (the layer's centre and half width, metres)
         //   _SonomaSunAbove        (the sun's light above the air, rgb, 1 / T(0, 1); 1 with air, 0 without)
-        //   _SonomaSunDisc         (cos of the disc's angular radius; its intensity; the glow's strength)
+        //   _SonomaSunDisc         (cos of the disc's angular radius; its intensity; the glow's strength; the sun tube's
+        //                          radius under an axial light, 0 without)
         public static void PushModel(in AtmosphereModel m, Vector4 sunDisc)
         {
             var a = m.Air;
