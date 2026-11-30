@@ -724,3 +724,16 @@ Valleys darker than ridges, through a per-vertex cavity term. Its own branch and
     and ambient; the shader matches the C# on every case.
   - The probe test and `EveryWorldHasItsAtmosphere` lean the cylinders' sun the same way.
   - The Editor's suite passed 353 with no failures.
+- **The ring's night ambient,** the user's own tuning: a neutral 0.14 rather than the bluish (0.10, 0.11,
+  0.14), so its shadowed floor reads more clearly.
+
+### 11. Tuning the narrow ring (2026-11-29)
+
+- **The ring's tuned values, kept at the user's word.** `SkyIntensity` 2, a 1° sun at disc intensity 5,
+  and the grey night ambient of 0.14, with its own haze of 6. Its sun is 45° from the axis, as the ring's
+  is (amendment 10).
+- **What they give.** On the floor halfway across, the sun 35° up, looking round the ring 10° above the
+  floor:
+  - the arch rises ahead as a slim pillar of pale haze, the band's 187.5 km width seen edge-on, curving up
+    from the horizon into a blue sky;
+  - the sea and the far coast in front fade into it.
