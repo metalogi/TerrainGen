@@ -26,6 +26,7 @@ namespace Sonoma.Core.Rendering
         public double3 OzoneAbsorption;     // per metre at the ozone layer's peak, rgb; it absorbs and does not scatter
         public double  OzoneCentre;         // metres: the altitude of the layer's peak
         public double  OzoneWidth;          // metres: the layer's full width, a tent falling to 0 at half of it each side
+        public double  SunAngularRadius;    // radians: the sun disc's, the width of a cylinder's shadow's penumbra
 
         // Earth's air at Earth's scale heights, with Mie for a visibility of about 120 km at the
         // surface, the haze the stress scenes ran before the model, and Earth's ozone: a layer peaking
@@ -48,6 +49,7 @@ namespace Sonoma.Core.Rendering
             OzoneAbsorption     = new double3(0.650e-6, 1.881e-6, 0.085e-6),
             OzoneCentre         = 25000.0,
             OzoneWidth          = 30000.0,
+            SunAngularRadius    = 0.5 * math.PI_DBL / 180.0,
         };
     }
 
@@ -123,6 +125,8 @@ namespace Sonoma.Core.Rendering
                 "the ozone layer's width must be finite and above 0");
             Check(!double.IsNaN(air.OzoneCentre) && !double.IsInfinity(air.OzoneCentre), nameof(air.OzoneCentre), air.OzoneCentre,
                 "the ozone layer's centre must be finite");
+            Check(air.SunAngularRadius > 0.0 && air.SunAngularRadius < 0.5 * math.PI_DBL, nameof(air.SunAngularRadius), air.SunAngularRadius,
+                "the sun's angular radius must be above 0 and under a right angle, in radians");
 
             var model = new AtmosphereModel(surface, air);
             Check(math.all(model.ZenithTransmittance > 1e-6), nameof(air.RayleighScatter), air.RayleighScatter.z,
@@ -231,6 +235,13 @@ namespace Sonoma.Core.Rendering
         // The sun's light at a point, per unit of the scene's light: 1 at the zenith on the base surface.
         public double3 SunLight(double altitude, double mu) => SunTransmittance(altitude, mu) / ZenithTransmittance;
 
+        // The share of the sun the absolute point p sees past its world's own body: inside a cylinder,
+        // whether its ray leaves through a rim before meeting the wall (AtmosphereShell.SunVisibility); 1
+        // elsewhere. SunLight is the table's, by altitude and angle alone; this is the position's part,
+        // multiplied in wherever the sun lights something.
+        public double SunVisibility(double3 p, double3 toSun) =>
+            AtmosphereShell.SunVisibility(Surface, p, toSun, Air.SunAngularRadius);
+
         // The optical depth along p + t d from ta to tb in the given number of steps.
         public double3 Depth(double3 p, double3 d, double ta, double tb, int steps)
         {
@@ -266,7 +277,8 @@ namespace Sonoma.Core.Rendering
 
         // The same, with the sun's light from the given source: a baked table, for the ambient bake.
         public double3 InScatter<TSun>(double3 p, double3 d, double3 toSun, double tMax, int steps,
-                                       out double3 transmittance, in TSun sunLight) where TSun : struct, ISunLight
+                                       out double3 transmittance, in TSun sunLight, bool selfShadow = true)
+            where TSun : struct, ISunLight
         {
             transmittance = new double3(1.0);
             var seg = AtmosphereShell.Air(Surface, Air.Height, p, d, tMax);
@@ -300,6 +312,7 @@ namespace Sonoma.Core.Rendering
                     double3 sigmaS = (phaseR + iso * Air.RayleighScatter) * depth.x + (phaseM + iso * Air.MieScatter) * depth.y;
                     double3 stepT  = math.exp(-sigmaT);
                     double3 sun    = sunLight.Light(hm, math.dot(up, toSun));
+                    if (selfShadow) sun *= SunVisibility(p + d * tm, toSun);
 
                     light += transmittance * sun * Ratio(sigmaS, sigmaT) * (1.0 - stepT);
                     transmittance *= stepT;
@@ -332,13 +345,13 @@ namespace Sonoma.Core.Rendering
         // no terrain was drawn. The sun's disc is the shader's.
         public double3 Sky(double3 p, double3 d, double3 toSun, int steps) => Sky(p, d, toSun, steps, Exact);
 
-        public double3 Sky<TSun>(double3 p, double3 d, double3 toSun, int steps, in TSun sunLight)
+        public double3 Sky<TSun>(double3 p, double3 d, double3 toSun, int steps, in TSun sunLight, bool selfShadow = true)
             where TSun : struct, ISunLight
         {
             double  ground = AtmosphereShell.GroundDistance(Surface, p, d);
-            double3 light  = InScatter(p, d, toSun, ground, steps, out double3 t, sunLight) + Air.NightSky;
+            double3 light  = InScatter(p, d, toSun, ground, steps, out double3 t, sunLight, selfShadow) + Air.NightSky;
             if (ground < double.PositiveInfinity)
-                light += t * GroundColor(p + d * ground, toSun, sunLight);
+                light += t * GroundColor(p + d * ground, toSun, sunLight, selfShadow);
             return light;
         }
 
@@ -347,11 +360,13 @@ namespace Sonoma.Core.Rendering
         // of; where it shows, the haze in front of it dominates.
         public double3 GroundColor(double3 p, double3 toSun) => GroundColor(p, toSun, Exact);
 
-        public double3 GroundColor<TSun>(double3 p, double3 toSun, in TSun sunLight) where TSun : struct, ISunLight
+        public double3 GroundColor<TSun>(double3 p, double3 toSun, in TSun sunLight, bool selfShadow = true)
+            where TSun : struct, ISunLight
         {
             Altitude(p, out double3 up);
             double mu = math.dot(up, toSun);
-            return Air.GroundAlbedo * (sunLight.Light(0.0, mu) * math.max(mu, 0.0) + Air.NightAmbient);
+            double shadow = selfShadow ? SunVisibility(p, toSun) : 1.0;
+            return Air.GroundAlbedo * (sunLight.Light(0.0, mu) * math.max(mu, 0.0) * shadow + Air.NightAmbient);
         }
 
         // The model's own sunlight, as a source.
@@ -361,7 +376,9 @@ namespace Sonoma.Core.Rendering
 
         // The sky's ambient at p: the cosine-weighted mean of the sky's radiance over the hemisphere
         // about the local up, what a surface facing straight up receives in Unity's units. Integrated
-        // in rings of equal weight, each sampled round its azimuth.
+        // in rings of equal weight, each sampled round its azimuth. Unshadowed: the ambient table holds
+        // it by altitude and angle alone, and a cylinder's shadow, which depends on the position along
+        // its axis, is applied where it is read (SonomaAmbient, AtmosphereLuts.AmbientProbe).
         public double3 SkyAmbient(double3 p, double3 toSun, int rings, int azimuths, int steps) =>
             SkyAmbient(p, toSun, rings, azimuths, steps, Exact);
 
@@ -381,7 +398,7 @@ namespace Sonoma.Core.Rendering
                 {
                     double  phi = 2.0 * math.PI_DBL * (j + 0.5 * (i & 1)) / azimuths;
                     double3 d   = up * cosT + (east * math.cos(phi) + north * math.sin(phi)) * sinT;
-                    sum += Sky(p, d, toSun, steps, sunLight);
+                    sum += Sky(p, d, toSun, steps, sunLight, selfShadow: false);
                 }
             }
             return sum / (rings * azimuths);

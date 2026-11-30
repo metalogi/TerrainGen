@@ -316,6 +316,24 @@
         return (1.0 - g * g) / (4.0 * PI * denom * sqrt(denom));
     }
 
+    // AtmosphereShell.SunVisibility: the share of the sun the absolute point p sees past a cylinder's own
+    // wall, 1 on a sphere or a plane. Lit if the sun's ray leaves through an open rim before meeting the
+    // wall, by the angle it clears the rim's edge by, over the sun's disc for a penumbra. The disc's
+    // angular radius is sqrt(2 (1 - cos r)), from _SonomaSunDisc.x, which keeps its digits.
+    float SonomaSunVisibility(float3 p, float3 toSun)
+    {
+        float  r      = _SonomaSurface.y - 1.0;
+        float2 q      = p.xy;
+        float  rho    = length(q);
+        q *= rho > r ? r / rho : 1.0;
+        float  dz     = abs(toSun.z) < 1e-9 ? 1e-9 : toSun.z;
+        float  tRim   = (toSun.z > 0.0 ? _SonomaSurface.w - p.z : -p.z) / dz;
+        float  margin = (_SonomaSurface.y - length(q + toSun.xy * tRim)) / max(tRim, 1e-3);
+        float  radius = sqrt(max(2.0 * (1.0 - _SonomaSunDisc.x), 1e-12));
+        float  vis    = abs(toSun.z) < 1e-9 ? 0.0 : (tRim <= 0.0 ? 1.0 : smoothstep(-radius, radius, margin));
+        return _SonomaSurface.x > 1.5 ? vis : 1.0;
+    }
+
     // ---- The sky --------------------------------------------------------------------------------
 
     // AtmosphereModel.InScatter: what the air scatters towards p along the unit ray p + t d, t in
@@ -348,7 +366,8 @@
             {
                 float3 up;
                 float  b     = SonomaAltitude(p + d * (ta + len * (i + 1)));
-                float  hm    = SonomaAltitudeUp(p + d * (ta + len * (i + 0.5)), up);
+                float3 mid   = p + d * (ta + len * (i + 0.5));
+                float  hm    = SonomaAltitudeUp(mid, up);
                 float3 depth = SonomaStepDepths(a, b, len);
 
                 // The species weighted by their own depths across the step, not by their densities
@@ -356,7 +375,7 @@
                 // absorbs, so it is in the extinction and not the scattering.
                 float3 sigmaT = betaR * depth.x + _SonomaAirMie.y * depth.y + _SonomaAirOzone.rgb * depth.z;
                 float3 sigmaS = scatterR * depth.x + scatterM * depth.y;
-                float3 sun    = SonomaSunTable(hm, dot(up, toSun));
+                float3 sun    = SonomaSunTable(hm, dot(up, toSun)) * SonomaSunVisibility(mid, toSun);
 
                 light += transmittance * sun * (sigmaS / max(sigmaT, 1e-30)) * SonomaOneMinusExp(sigmaT);
                 transmittance *= exp(-sigmaT);
@@ -371,11 +390,12 @@
     }
 
     // AtmosphereModel.GroundColor: the fallback ground at a point on the base surface, its albedo lit
-    // by the sun and the night ambient.
+    // by the sun, where the world's own body leaves it lit, and the night ambient.
     float3 SonomaGroundColor(float3 p, float3 toSun)
     {
         float mu = dot(SonomaUp(p), toSun);
-        return _SonomaAirGround.rgb * (SonomaSunTable(0.0, mu) * max(mu, 0.0) + _SonomaAirNightAmbient.rgb);
+        return _SonomaAirGround.rgb * (SonomaSunTable(0.0, mu) * max(mu, 0.0) * SonomaSunVisibility(p, toSun)
+                                      + _SonomaAirNightAmbient.rgb);
     }
 
     // How much of the space glow a camera at the absolute point eye sees: 0 at the base surface,
@@ -429,17 +449,22 @@
     // What ForwardLit takes from the model, at a fragment of absolute position p whose local up is up.
     // Per unit of the scene's light, so each caller multiplies by the main light's colour.
 
-    // The sun's light reaching p: AtmosphereModel.SunLight, from the table. Reddened at sunset, and 0
-    // where a sphere's ground hides the sun or, on a plane or in a cylinder, below the horizon, so the
-    // terminator is soft and the night side unlit. 1 with no air.
+    // The sun's light reaching p: AtmosphereModel.SunLight, from the table, times SonomaSunVisibility.
+    // Reddened at sunset, and 0 where a sphere's ground hides the sun, on a plane or in a cylinder below
+    // the horizon, and inside a cylinder where its own far wall does: so the terminator is soft and the
+    // night side unlit. 1 with no air.
     float3 SonomaSunLight(float3 p, float3 up, float3 toSun)
     {
-        return _SonomaSunAbove.w < 0.5 ? 1.0 : SonomaSunTable(SonomaAltitude(p), dot(up, toSun));
+        return _SonomaSunAbove.w < 0.5 ? 1.0
+             : SonomaSunTable(SonomaAltitude(p), dot(up, toSun)) * SonomaSunVisibility(p, toSun);
     }
 
     // AtmosphereModel.Ambient: the sky's ambient from the table above, the ground's below, its albedo
     // lit by the sun and the sky, by the hemisphere a surface of normal n faces about the local up,
-    // and the night ambient. 0 with no air, whose tables are black.
+    // and the night ambient. 0 with no air, whose tables are black. The day part is scaled by the sun's
+    // visibility at p: the table holds an unshadowed sky by altitude and angle alone, and inside a
+    // cylinder's shadow the air above a point is mostly in shadow too, so a shadowed floor goes to the
+    // night ambient rather than to a dim day.
     float3 SonomaAmbient(float3 n, float3 up, float3 p, float3 toSun)
     {
         float  h       = SonomaAltitude(p);
@@ -447,7 +472,7 @@
         float3 sky     = SonomaAmbientTable(h, mu);
         float3 ground  = _SonomaAirGround.rgb * (SonomaSunTable(h, mu) * max(mu, 0.0) + sky);
         float  skyView = 0.5 + 0.5 * dot(n, up);
-        return lerp(ground, sky, skyView) + _SonomaAirNightAmbient.rgb;
+        return lerp(ground, sky, skyView) * SonomaSunVisibility(p, toSun) + _SonomaAirNightAmbient.rgb;
     }
 
     // Aerial perspective (A6): a lit colour at positionWS, render space, seen from the camera

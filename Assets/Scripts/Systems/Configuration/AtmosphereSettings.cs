@@ -74,7 +74,8 @@ namespace Sonoma.Systems.Configuration
         public float RimStrength = 0f;
 
         [Header("Sun")]
-        [Tooltip("The sun disc's angular radius in degrees. The real sun's is 0.27.")]
+        [Tooltip("The sun disc's angular radius in degrees. The real sun's is 0.27. Inside a cylinder it is also the " +
+                 "width of the penumbra the world's own shadow has.")]
         [Range(0.05f, 5f)]
         public float SunAngularRadius = 0.5f;
         [Tooltip("The disc's brightness over the scene's light: above 1, bloom picks it up.")]
@@ -120,6 +121,7 @@ namespace Sonoma.Systems.Configuration
                 OzoneAbsorption     = new double3(OzoneAbsorption.x, OzoneAbsorption.y, OzoneAbsorption.z) * Micro,
                 OzoneCentre         = OzoneCentre,
                 OzoneWidth          = OzoneWidth,
+                SunAngularRadius    = SunAngularRadius * math.PI_DBL / 180.0,
             };
         }
 

@@ -130,6 +130,31 @@ namespace Sonoma.Core.Rendering
             }
         }
 
+        // The share of the sun a point sees past its world's own body, from 0 in shadow to 1 in full sun,
+        // for a sun of the given angular radius (radians) in the unit direction toSun. Only a cylinder
+        // shadows itself here: a sphere's own shadow is the transmittance table's ground test, and a
+        // plane casts none.
+        //
+        // Inside a cylinder the sun's ray from p either leaves through an open rim or meets the wall
+        // first. p's radius is convex along the ray, so if the ray is inside the wall where it crosses the
+        // rim's plane it was inside all the way: lit. The angle by which it clears the rim's edge, (R -
+        // its radius there) / the distance, is smoothed over the sun's disc for a penumbra. A ray along no
+        // axis never reaches a rim and is shadowed by the far wall; a point already past a rim is lit. A
+        // point below the wall, in a basin, is tested from just inside it.
+        public static double SunVisibility(in SurfaceDef s, double3 p, double3 toSun, double sunRadius)
+        {
+            if (s.Type != SurfaceType.Cylinder) return 1.0;
+            double2 q   = p.xy;
+            double  rho = math.length(q);
+            double  r   = s.Radius - 1.0;
+            if (rho > r) q *= r / rho;
+            if (math.abs(toSun.z) < 1e-9) return 0.0;
+            double tRim = (toSun.z > 0.0 ? s.Length - p.z : -p.z) / toSun.z;
+            if (tRim <= 0.0) return 1.0;
+            double margin = (s.Radius - math.length(q + toSun.xy * tRim)) / tRim;
+            return math.smoothstep(-sunRadius, sunRadius, margin);
+        }
+
         // True when the absolute point p is in the air.
         public static bool Inside(in SurfaceDef s, double height, double3 p)
         {

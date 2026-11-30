@@ -346,10 +346,16 @@ namespace Sonoma.Tests
         [Test]
         public void EveryTopologyHasABlueDaySky()
         {
+            // The ring's sun leans along its axis, so it reaches the floor through a rim; across the axis it
+            // is behind the far wall, and the same sky is the night's.
             var ringFloor = new double3(0, -Ring.Radius + 2.0, 300000.0);
             var ringUp    = new double3(0, 1, 0);
             var ring      = Model(Ring);
-            BlueDominant(ring.Sky(ringFloor, ringUp, math.normalize(new double3(0.5, 1, 0)), 16), "the ring's zenith");
+            double3 ringDay = ring.Sky(ringFloor, ringUp, math.normalize(new double3(0.2, 0.6, -0.8)), 16);
+            BlueDominant(ringDay, "the ring's zenith");
+            Assert.Greater(Luminance(ringDay), 10.0 * Luminance(Air.NightSky), "the ring's day sky is lit");
+            double3 ringShadowed = ring.Sky(ringFloor, ringUp, math.normalize(new double3(0.5, 1, 0)), 16);
+            Assert.Less(Luminance(ringShadowed), 0.1 * Luminance(ringDay), "behind the far wall the ring's sky is still lit");
 
             var plane = Model(Plane);
             BlueDominant(plane.Sky(new double3(0, 2, 0), new double3(0, 1, 0), Sun(60), 16), "the plane's zenith");
@@ -387,6 +393,52 @@ namespace Sonoma.Tests
             AssertRefused("an ozone layer of no width", (ref AtmosphereScattering a) => a.OzoneWidth = 0.0);
             AssertRefused("a NaN ozone centre", (ref AtmosphereScattering a) => a.OzoneCentre = double.NaN);
             Assert.DoesNotThrow(() => AtmosphereModel.Create(Earth, Air), "the defaults");
+        }
+
+        // ---- A cylinder's own shadow --------------------------------------------------------------------
+
+        // Inside a cylinder the sun reaches a point only through a rim. A sun across the axis is behind the
+        // far wall everywhere; leaning along the axis it lights the floor near the rim it shines in through
+        // and not the floor far from it, by a margin smoothed over the sun's disc; and a sphere or a plane
+        // never shadows itself here.
+        [Test]
+        public void ACylinderShadowsItselfButNotThroughItsRims()
+        {
+            double r = Air.SunAngularRadius;
+            double3 Floor(double z) => new double3(0, -Ring.Radius + 2.0, z);
+            double3 Leaning(double fromAxisDeg)
+            {
+                double b = math.radians(fromAxisDeg);
+                return new double3(0, math.sin(b), -math.cos(b)); // up from the floor, and towards the z = 0 rim
+            }
+
+            Assert.AreEqual(0.0, AtmosphereShell.SunVisibility(Ring, Floor(625000.0), math.normalize(new double3(0.3, 1, 0)), r),
+                "a sun across the axis lights nothing inside");
+            Assert.AreEqual(1.0, AtmosphereShell.SunVisibility(Ring, Floor(100000.0), Leaning(30.0), r),
+                "near the rim the sun leans in through, the floor is lit");
+            Assert.AreEqual(0.0, AtmosphereShell.SunVisibility(Ring, Floor(1200000.0), Leaning(70.0), r),
+                "far from that rim, with the sun steep, the far wall is in the way");
+            Assert.AreEqual(0.0, AtmosphereShell.SunVisibility(Ring, Floor(100000.0), new double3(0, -0.6, -0.8), r),
+                "a sun below the floor's horizon");
+
+            // Along the floor from the rim the sun shines in through, the light goes once, smoothly: no step
+            // between neighbouring points is more than a small share, and it ends in shadow.
+            double last = 1.0;
+            int fallingSteps = 0;
+            for (double z = 0.0; z <= Ring.Length; z += 1000.0)
+            {
+                double v = AtmosphereShell.SunVisibility(Ring, Floor(z), Leaning(80.0), r);
+                Assert.LessOrEqual(v, last + 1e-12, $"the light comes back at z = {z}");
+                Assert.Less(last - v, 0.2, $"a hard edge at z = {z}");
+                if (v < last) fallingSteps++;
+                last = v;
+            }
+            Assert.AreEqual(0.0, last, "the far end of the floor is lit");
+            Assert.Greater(fallingSteps, 5, "the penumbra is not spread over several points");
+
+            Assert.AreEqual(1.0, AtmosphereShell.SunVisibility(Earth, new double3(0, Earth.Radius, 0), new double3(0, -1, 0), r),
+                "a sphere's own shadow is the table's, not this");
+            Assert.AreEqual(1.0, AtmosphereShell.SunVisibility(Plane, new double3(0, 2, 0), new double3(0, -1, 0), r));
         }
 
         // ---- Ozone ---------------------------------------------------------------------------------

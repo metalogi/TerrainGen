@@ -177,7 +177,9 @@ namespace Sonoma.Core.Rendering
         {
             AtmosphereTables.AmbientAt(model, SunTable(model.Air.Height), AmbientTable, p, toSun,
                                        out double3 sky, out double3 ground, out double3 up);
-            AtmosphereTables.ProbeCoefficients(sky, ground, model.Air.NightAmbient, out double3 l0, out double3 l1);
+            // Inside a cylinder's own shadow the day part goes, as SonomaAmbient scales it.
+            double shadow = model.SunVisibility(p, toSun);
+            AtmosphereTables.ProbeCoefficients(sky * shadow, ground * shadow, model.Air.NightAmbient, out double3 l0, out double3 l1);
             var sh = new SphericalHarmonicsL2();
             for (int c = 0; c < 3; c++)
             {
