@@ -104,8 +104,6 @@ Material:
         m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
-    - _SonomaBiomes: 1
-    - _SonomaSky: 1
     - _AddPrecomputedVelocity: 0
     - _AlphaClip: 0
     - _AlphaToMask: 0
@@ -140,6 +138,8 @@ Material:
     - _SlopeThreshold: 0.04
     - _Smoothness: 0.5
     - _SmoothnessTextureChannel: 0
+    - _SonomaBiomes: 1
+    - _SonomaSky: 1
     - _SpecularHighlights: 1
     - _SrcBlend: 1
     - _SrcBlendAlpha: 1
