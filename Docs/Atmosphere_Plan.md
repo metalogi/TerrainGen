@@ -822,3 +822,25 @@ The terrarium waited for a central light (amendment 13). The user chose a line a
   intensity 5. The sky is near grey, 1.16 times as blue as red away from the tube, so the terrarium's
   blue check asks 1.1 where the other worlds ask 1.5, and its pin that the air reaches the axis became
   one that it runs the axial light. No other world changed.
+
+### 15. The terrarium's cost (2026-11-29)
+
+Measured as amendment 13 measured Earth: Editor play mode, an RTX 3060 Ti, 30 timed renders at
+3840 × 2160 per setup, three rounds, in `TerrariumStress` under its tuned air and axial light, 836 m up
+with 1,688 chunks drawn.
+
+| view, 3840 × 2160 | full | sky path off | skybox off too | the sky path costs | the skybox costs |
+|---|---|---|---|---|---|
+| straight up across the drum, the tube over the far wall | 14.7 ms | 9.9 ms | 6.5 ms | 4.9 ms | 3.4 ms |
+| level, along the axis | 13.3 ms | 6.5 ms | 5.3 ms | 6.8 ms | 1.1 ms |
+
+- **The sky path costs two to three times Earth's 2.4 ms,** because terrain and sea fill the whole view
+  inside a drum, where at Earth's ground half the screen is sky. The level view also has the sea, drawn
+  transparent over the floor, in most of the lower half. About a quarter of that at 1080p: 1.2–1.7 ms.
+- **The tube costs nothing measurable.** Shrinking it to 1 mm through `_SonomaSunDisc.w`, so that no pixel
+  meets it, moved the frame by under 0.1 ms in both views, within the noise between rounds: it covers about
+  1% of the screen, and only those pixels march twice.
+- **The skybox's 3.4 ms looking up** is where only the rim's opening shows sky. That it costs more than
+  Earth's at the ground suggests the skybox's pixels are shaded before the depth test rejects them; not
+  investigated here.
+- As for Earth, a weaker card, or a build no longer CPU-bound, should be measured before shipping.
