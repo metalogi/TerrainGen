@@ -124,7 +124,12 @@ namespace Sonoma.Tests
                 double3 helper = math.abs(up.z) < 0.9 ? new double3(0, 0, 1) : new double3(1, 0, 0);
                 double3 east   = math.normalize(math.cross(helper, up));
                 double  e      = math.radians(sunDegrees);
-                double3 toSun  = up * math.sin(e) + east * math.cos(e);
+                // On the ring the sun leans along the axis, so it reaches the floor through a rim rather
+                // than from behind the far wall, where the ring's own shadow would leave only the night.
+                double3 level  = world == 0 ? east : math.normalize(east * 0.5 + new double3(0, 0, 0.866));
+                double3 toSun  = up * math.sin(e) + level * math.cos(e);
+                double  shadow = model.SunVisibility(p, toSun);
+                if (sunDegrees > 0.0) Assert.Greater(shadow, 0.99, $"world {world}, sun {sunDegrees} degrees: the point is in shadow");
 
                 var sh = _luts.AmbientProbe(model, p, toSun, light);
                 var got = new Color[normals.Length];
@@ -135,14 +140,17 @@ namespace Sonoma.Tests
                 for (int i = 0; i < normals.Length; i++)
                 {
                     double  skyView = 0.5 + 0.5 * math.dot((double3)(float3)normals[i], up);
-                    double3 want    = (math.lerp(ground, sky, skyView) + model.Air.NightAmbient) * new double3(light.r, light.g, light.b);
+                    double3 want    = (math.lerp(ground, sky, skyView) * shadow + model.Air.NightAmbient) * new double3(light.r, light.g, light.b);
                     var     g       = new double3(got[i].r, got[i].g, got[i].b);
                     Assert.IsTrue(math.all(math.abs(g - want) <= 1e-6 + 1e-5 * want),
                         $"world {world}, sun {sunDegrees} degrees, normal {normals[i]}: {g} against {want}");
                 }
-                // Against the model integrated exactly, through the shader's split: within the ambient
-                // table's 8%, facing up.
-                double3 exact = model.SkyAmbient(p, toSun, 12, 16, 48) + model.Air.NightAmbient;
+                // Against the model integrated exactly, through the shader's split, where the sun is up:
+                // within the ambient table's 8%, facing up. The table's sky is the one baked in its own
+                // frame (AtmosphereTables.Frame), by altitude and the sun's angle alone.
+                if (sunDegrees <= 0.0) continue;
+                AtmosphereTables.Frame(surface, model.Air.Height, model.Altitude(p, out _), math.sin(e), out double3 fp, out double3 fs);
+                double3 exact = model.SkyAmbient(fp, fs, 12, 16, 48) + model.Air.NightAmbient;
                 var upward = new Color[1];
                 sh.Evaluate(new[] { (Vector3)(float3)up }, upward);
                 Assert.AreEqual(exact.z * light.b, upward[0].b, 0.002 + 0.08 * exact.z * light.b,

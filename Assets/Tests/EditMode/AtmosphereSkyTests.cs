@@ -113,6 +113,14 @@ namespace Sonoma.Tests
                 SurfaceDef surface = SceneSurface(s.Scene);
                 var model = AtmosphereModel.Create(surface, atmosphere.ToScattering(linear: true));
                 AtmosphereTables.Frame(surface, model.Air.Height, 2.0, math.sin(math.radians(60.0)), out double3 p, out double3 toSun);
+                // Inside a cylinder a sun across the axis is behind the far wall, so its day sun leans
+                // along the axis and reaches the floor's middle through a rim: 30 degrees up.
+                if (surface.Type == SurfaceType.Cylinder)
+                {
+                    toSun = new double3(math.cos(math.radians(30.0)) * math.cos(math.radians(75.0)), math.sin(math.radians(30.0)),
+                                        math.cos(math.radians(30.0)) * math.sin(math.radians(75.0)));
+                    Assert.Greater(model.SunVisibility(p, toSun), 0.99, $"{s.Scene}: the day sun is behind the far wall");
+                }
                 double3 zenith  = model.Sky(p, new double3(0, 1, 0), toSun, 32);
                 double3 horizon = model.Sky(p, math.normalize(new double3(-1, 0.05, 0.3)), toSun, 32);
                 Assert.Greater(zenith.z, 1.5 * zenith.x, $"{s.Scene}: the noon sky overhead is not blue, {zenith}");
@@ -352,19 +360,20 @@ namespace Sonoma.Tests
             double3 ringFloor = new double3(0, -(ringSurface.Radius - 2.0), 0.5 * ringSurface.Length);
             var ring = new[]
             {
-                P("the zenith, to the far side",   ringFloor, new double3(0, 1, 0),        Elevated(60)),
-                P("along the axis, out a rim",     ringFloor, new double3(0, 0.34, 0.94),  Elevated(60)),
-                P("10 degrees across",             ringFloor, Elevated(10),                Elevated(60)),
+                P("the zenith, to the far side",   ringFloor, new double3(0, 1, 0),        Elevated(40, 60)),
+                P("along the axis, out a rim",     ringFloor, new double3(0, 0.34, 0.94),  Elevated(40, 60)),
+                P("10 degrees across",             ringFloor, Elevated(10),                Elevated(40, 60)),
                 P("night, the zenith",             ringFloor, new double3(0, 1, 0),        Elevated(-60)),
+                P("in the far wall's shadow",      ringFloor, new double3(0, 1, 0),        Elevated(60)),
             };
 
             var terrariumSurface = SurfaceDef.Cylinder(10000.0, 30000.0, 8, 4);
             double3 terrariumFloor = new double3(0, -(terrariumSurface.Radius - 2.0), 0.5 * terrariumSurface.Length);
             var terrarium = new[]
             {
-                P("the zenith, to the far side",   terrariumFloor, new double3(0, 1, 0),   Elevated(60)),
-                P("along the axis, out a rim",     terrariumFloor, new double3(0, 0.1, 1), Elevated(60)),
-                P("30 degrees across",             terrariumFloor, Elevated(30, 90),       Elevated(60)),
+                P("the zenith, to the far side",   terrariumFloor, new double3(0, 1, 0),   Elevated(30, 75)),
+                P("along the axis, out a rim",     terrariumFloor, new double3(0, 0.1, 1), Elevated(30, 75)),
+                P("30 degrees across",             terrariumFloor, Elevated(30, 90),       Elevated(30, 75)),
             };
 
             var plane = new[]
@@ -418,19 +427,21 @@ namespace Sonoma.Tests
             double3 ringFloor = new double3(0, -(ringSurface.Radius - 2.0), 0.5 * ringSurface.Length);
             var ring = new[]
             {
-                F("haze over 30 km",                 Aerial,     ringFloor, Elevated(-0.2, 90), Elevated(60), 30000),
-                F("haze to the far side",            Aerial,     ringFloor, new double3(0, 1, 0), Elevated(60), 2.0 * ringSurface.Radius - 4.0),
-                F("the sun",                         SunLight,   ringFloor, 0,                  Elevated(60)),
-                F("the ambient facing up",           Ambient,    ringFloor, new double3(0, 1, 0), Elevated(60)),
-                F("the sea reflecting 10 degrees up", Reflection, ringFloor, Elevated(10, 90),  Elevated(60)),
+                F("haze over 30 km",                 Aerial,     ringFloor, Elevated(-0.2, 90), Elevated(40, 60), 30000),
+                F("haze to the far side",            Aerial,     ringFloor, new double3(0, 1, 0), Elevated(40, 60), 2.0 * ringSurface.Radius - 4.0),
+                F("the sun",                         SunLight,   ringFloor, 0,                  Elevated(40, 60)),
+                F("the ambient facing up",           Ambient,    ringFloor, new double3(0, 1, 0), Elevated(40, 60)),
+                F("the sea reflecting 10 degrees up", Reflection, ringFloor, Elevated(10, 90),  Elevated(40, 60)),
+                F("the sun across the axis: shadow", SunLight, ringFloor, 0,                  Elevated(60)),
+                F("the ambient in the shadow",     Ambient,    ringFloor, new double3(0, 1, 0), Elevated(60)),
             };
 
             var terrariumSurface = SurfaceDef.Cylinder(10000.0, 30000.0, 8, 4);
             double3 terrariumFloor = new double3(0, -(terrariumSurface.Radius - 2.0), 0.5 * terrariumSurface.Length);
             var terrarium = new[]
             {
-                F("haze to the far side",            Aerial,     terrariumFloor, new double3(0, 1, 0), Elevated(60), 2.0 * terrariumSurface.Radius - 4.0),
-                F("the ambient facing up",           Ambient,    terrariumFloor, new double3(0, 1, 0), Elevated(60)),
+                F("haze to the far side",            Aerial,     terrariumFloor, new double3(0, 1, 0), Elevated(30, 75), 2.0 * terrariumSurface.Radius - 4.0),
+                F("the ambient facing up",           Ambient,    terrariumFloor, new double3(0, 1, 0), Elevated(30, 75)),
             };
 
             var plane = new[]
@@ -488,13 +499,14 @@ namespace Sonoma.Tests
                     return HazedColour * T + light + (1.0 - T) * model.Air.NightSky;
                 }
                 case SunLight:
-                    return t.Sun.Light(h, mu);
+                    return t.Sun.Light(h, mu) * model.SunVisibility(p.Eye, p.Sun);
                 case Ambient:
                 {
                     // Through the probe's own functions, so the shader's ambient and the scene's
                     // probe are held to one formula: L0 + L1 (n . up).
                     AtmosphereTables.AmbientAt(model, t.Sun, t.Ambient, p.Eye, p.Sun, out double3 sky, out double3 ground, out _);
-                    AtmosphereTables.ProbeCoefficients(sky, ground, model.Air.NightAmbient, out double3 l0, out double3 l1);
+                    double shadow = model.SunVisibility(p.Eye, p.Sun);
+                    AtmosphereTables.ProbeCoefficients(sky * shadow, ground * shadow, model.Air.NightAmbient, out double3 l0, out double3 l1);
                     return l0 + l1 * math.dot(p.Dir, up);
                 }
                 default:

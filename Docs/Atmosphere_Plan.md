@@ -665,3 +665,62 @@ Valleys darker than ridges, through a per-vertex cavity term. Its own branch and
     through the ring's open rim instead: the edge of the ring's far side, in perspective.
   - **Dark flecks on the water** are wave facets reflecting rays that cross the ring to its far floor, in
     darkness at this sun.
+
+### 10. A cylinder's own shadow (2026-11-29)
+
+- **What the user saw.** From outside the ring, the day/night line ran straight along the axis whatever
+  the sun's angle, and it was hard. Nothing glowed on the band's edge in front of the sun.
+- **Why.** A cylinder's sunlight came from the table alone, by the sun's angle above each point's local
+  horizon. There the up points at the axis, so only the sun's direction across the axis counted, and its
+  tilt along the axis never entered. Nothing asked whether the sun's ray left the ring. The air by the
+  band's edge in front of the sun had the sun below its horizon, so it scattered nothing, though sunlight
+  comes in through the open rim there.
+- **The shadow.** `AtmosphereShell.SunVisibility` decides whether a point inside a cylinder sees the sun:
+  - lit if the sun's ray from the point leaves through an open rim before meeting the wall;
+  - the point's radius is convex along the ray, so the ray is inside all the way if it is inside where it
+    crosses the rim's plane;
+  - the angle by which it clears the rim's edge is smoothed over the sun's disc for a penumbra, using the
+    new `AtmosphereScattering.SunAngularRadius`, the settings' `SunAngularRadius`;
+  - a sun with no component along the axis lights nothing inside, and a sphere or a plane is always 1.
+
+  `SonomaSunVisibility` repeats it in float.
+- **Where it applies.** The model and the shader multiply it into:
+  - the sun's light at every step of the sky's march;
+  - the fallback ground;
+  - the terrain's and sea's direct sun;
+  - the day part of the ambient (`SonomaAmbient`, `AtmosphereLuts.AmbientProbe`), so a shadowed floor
+    goes to the night ambient rather than a dim day.
+
+  The ambient table is baked unshadowed (`selfShadow: false`), since the shadow depends on the position
+  along the axis, which the table does not hold.
+- **The rings' sun.** A directional sun lights at most half the floor, the side facing it.
+  - Tilting it towards the axis lets more of that side see it through a rim, but lowers it: its highest
+    elevation anywhere is its angle from the axis.
+  - The lit share of the floor, measured over 360 × 50 points:
+
+    | sun's angle from the axis | the ring | the narrow ring |
+    |---|---|---|
+    | 65°, as it was | 35% | 47% |
+    | 45° | 44% | 49% |
+    | 35° | 46% | 49% |
+    | 25° | 47% | 49% |
+
+  - Both rings now run 45°, keeping the bearing round the axis. Each scene's starting camera stays in full
+    sun, now 41° up rather than 58°.
+  - `RingworldStress`'s unsaved changes in the Editor were discarded at the user's word before saving.
+    Saving also wrote `TerrainRoot`'s `FrameLog` fields, at their defaults, into both scenes.
+- **What it gives.** From the sun's side the lit inner wall's edges curve and run diagonally across the
+  band, set by where the sun comes in through the rim, with a reddened fringe where it grazes the rim
+  through a long path of air. The terrarium shadows itself by the same rule. Its sun is to become a
+  central light, a separate piece of work.
+- **Tests.**
+  - `ACylinderShadowsItselfButNotThroughItsRims`, pure: a sun across the axis lights nothing; near the
+    rim the light comes in through, the floor is lit, and far from it, with a steep sun, it is not; along
+    the floor the light goes once, smoothly, through a penumbra of several points; a sphere and a plane
+    are never shadowed here.
+  - `EveryTopologyHasABlueDaySky` now asks for a ring sky lit far above the night's, and one behind the
+    far wall that is not.
+  - The render checks give the cylinders a sun that leans along the axis, and add the shadow's sunlight
+    and ambient; the shader matches the C# on every case.
+  - The probe test and `EveryWorldHasItsAtmosphere` lean the cylinders' sun the same way.
+  - The Editor's suite passed 353 with no failures.

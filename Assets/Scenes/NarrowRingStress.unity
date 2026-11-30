@@ -373,7 +373,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 410087039}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.288124, y: 0.4527526, z: 0.71187586, w: 0.45302564}
+  m_LocalRotation: {x: 0.20545776, y: 0.3228525, z: 0.7794347, w: 0.4960191}
   m_LocalPosition: {x: 0, y: 3, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -497,6 +497,8 @@ MonoBehaviour:
   Cols: 40
   Rows: 1
   TangentAdjust: 1
+  FrameLog: 1
+  FrameLogCapacity: 120000
 --- !u!4 &1981064311
 Transform:
   m_ObjectHideFlags: 0
