@@ -371,7 +371,7 @@ Shader "Sonoma/TerrainTriplanar"
                     half3  lit     = albedo;
                     #if defined(_SONOMA_BIOMES)
                         [branch] if (ground.near > 0.0)
-                            lit += ground.near * SonomaGroundSpecular(N, toLight, normalize(_WorldSpaceCameraPos - input.positionWS), ground.roughness);
+                            lit += ground.near * SonomaGroundShine(N, toLight, normalize(_WorldSpaceCameraPos - input.positionWS), ground.roughness);
                     #endif
                     half3  direct  = lit * sun * SonomaSunLight(positionAbs, topoUp, ml.direction) * NdotLight;
                     half3  ambient = albedo * ml.color * SonomaAmbient(N, topoUp, positionAbs, ml.direction);

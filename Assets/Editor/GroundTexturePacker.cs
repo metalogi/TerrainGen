@@ -8,9 +8,9 @@ using Sonoma.Systems.Configuration;
 // Packs a downloaded ground texture into the two the terrain shader reads, and makes or updates its
 // GroundMaterial (Docs/M7_Content_Plan.md, M7c).
 //
-// It takes Poly Haven's 1K JPGs, unpacked in any folder outside the project: <id>_diff, <id>_nor (OpenGL),
-// <id>_arm (occlusion, roughness, metal) and <id>_disp. The originals are not kept in the project;
-// GroundMaterial.Source says where they came from.
+// It takes Poly Haven's 1K JPGs as downloaded, in any folder outside the project: <id>_diff_1k,
+// <id>_nor_gl_1k, <id>_arm_1k (occlusion, roughness, metal) and <id>_disp_1k. The originals are not kept
+// in the project; GroundMaterial.Source says where they came from.
 //
 // What it does to them:
 //   - The albedo is divided by its own mean, so the shader can colour it as the biome and it averages to
@@ -27,21 +27,37 @@ public static class GroundTexturePacker
     const float Flatten = 0.7f;
     const int   Blocks  = 8;
 
+    // How each map's file ends after the id: as downloaded, then the shorter names the first five had.
+    static readonly string[] Diffuse = { "_diff_1k.jpg", "_diff.jpg" }, Normal = { "_nor_gl_1k.jpg", "_nor.jpg" },
+                             Arm     = { "_arm_1k.jpg", "_arm.jpg" },   Height = { "_disp_1k.jpg", "_disp.jpg" };
+
     [MenuItem("Tools/Sonoma/Pack Ground Textures...")]
     static void PackFolder()
     {
-        string folder = EditorUtility.OpenFolderPanel("A folder of <id>_diff, _nor, _arm and _disp images", "", "");
+        string folder = EditorUtility.OpenFolderPanel("A folder of Poly Haven's _diff, _nor_gl, _arm and _disp JPGs", "", "");
         if (string.IsNullOrEmpty(folder)) return;
-        string[] ids = Directory.GetFiles(folder, "*_diff.jpg").Select(f => Path.GetFileName(f)).Select(f => f.Substring(0, f.Length - 9)).ToArray();
+        string[] ids = Ids(folder);
         foreach (string id in ids) Pack(folder, id, id, null);
-        Debug.Log(ids.Length == 0 ? $"[GroundTexturePacker] No *_diff.jpg in {folder}."
+        Debug.Log(ids.Length == 0 ? $"[GroundTexturePacker] No *_diff_1k.jpg or *_diff.jpg in {folder}."
                                   : $"[GroundTexturePacker] Packed {string.Join(", ", ids)} into {TextureFolder} and {MaterialFolder}.");
     }
+
+    // The texture sets in a folder, by their diffuse images.
+    static string[] Ids(string folder) =>
+        Directory.GetFiles(folder).Select(Path.GetFileName)
+                 .Select(f => (File: f, End: Diffuse.FirstOrDefault(e => f.EndsWith(e, StringComparison.OrdinalIgnoreCase))))
+                 .Where(f => f.End != null).Select(f => f.File.Substring(0, f.File.Length - f.End.Length)).Distinct().ToArray();
 
     // Reads <folder>/<id>_*.jpg and writes <name>_albedo.png, <name>_detail.png and the <name> material.
     // An existing material keeps its period and strengths.
     public static GroundMaterial Pack(string folder, string id, string name, string source)
     {
+        // Read and checked first, so a missing or wrong image leaves nothing half made.
+        Color32[] diff = Read(folder, id, Diffuse, out int size), nor = Read(folder, id, Normal, out int n1),
+                  arm  = Read(folder, id, Arm, out int n2),       disp = Read(folder, id, Height, out int n3);
+        if (n1 != size || n2 != size || n3 != size)
+            throw new ArgumentException($"{id}: its four images are not one size.");
+
         Directory.CreateDirectory(TextureFolder);
         Directory.CreateDirectory(MaterialFolder);
         string a = $"{TextureFolder}/{name}_albedo.png", d = $"{TextureFolder}/{name}_detail.png", m = $"{MaterialFolder}/{name}.asset";
@@ -51,11 +67,6 @@ public static class GroundTexturePacker
             material = ScriptableObject.CreateInstance<GroundMaterial>();
             AssetDatabase.CreateAsset(material, m);
         }
-
-        Color32[] diff = Read(folder, id, "diff", out int size), nor = Read(folder, id, "nor", out int n1),
-                  arm  = Read(folder, id, "arm", out int n2),    disp = Read(folder, id, "disp", out int n3);
-        if (n1 != size || n2 != size || n3 != size)
-            throw new ArgumentException($"{id}: its four images are not one size.");
 
         Color32[] albedo = new Color32[size * size], detail = new Color32[size * size];
         float[][] rgb = Enumerable.Range(0, 3).Select(c => Centred(Flat(Linear(diff, c), size), GroundMaterial.PackedMean)).ToArray();
@@ -83,9 +94,10 @@ public static class GroundTexturePacker
         return material;
     }
 
-    static Color32[] Read(string folder, string id, string map, out int size)
+    static Color32[] Read(string folder, string id, string[] ends, out int size)
     {
-        string path = Path.Combine(folder, $"{id}_{map}.jpg");
+        string path = ends.Select(e => Path.Combine(folder, id + e)).FirstOrDefault(File.Exists) ??
+                      throw new ArgumentException($"{folder} has no {string.Join(" or ", ends.Select(e => id + e))}.");
         var t = new Texture2D(2, 2, TextureFormat.RGB24, false, true);
         try
         {

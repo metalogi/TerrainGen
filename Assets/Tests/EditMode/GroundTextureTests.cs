@@ -287,6 +287,33 @@ namespace Sonoma.Tests
             }
         }
 
+        // The rule holds for the lit ground too: dry ground seen across the light is hardly brighter for its
+        // shine, whatever its biome, and a fully rough surface has none. URP's whole specular term, which
+        // M7c was first built with, adds about a quarter to the rainforest's. Wet ground does glint towards
+        // the light, or this would pass with no shine at all.
+        [Test]
+        public void DryGroundKeepsItsColourInTheLight()
+        {
+            using var probe = new Probe();
+            foreach (var (asset, _, c) in MacroTests.BiomeTable)
+            {
+                string name    = Path.GetFileNameWithoutExtension(asset);
+                var    climate = new Vector4(c.Temperature, c.Moisture, 0f, 0f);
+                probe.Look(float3.zero, 4f, 5f, climate);
+                float flat = math.dot(probe.Mean(1), new float3(0.2126f, 0.7152f, 0.0722f));
+
+                probe.Light(sun: 40f, eye: 10f, between: 90f);
+                float3 dry = probe.Mean(4);
+                probe.Look(float3.zero, 4f, 5f, climate, wet: 1f);
+                probe.Light(sun: 40f, eye: 10f, between: 180f);
+                float3 wet = probe.Mean(4);
+                TestContext.WriteLine($"{name}: the shine adds {100f * dry.x / dry.y / flat:F1}% dry across the light, {100f * wet.x / wet.y / flat:F0}% wet towards it");
+                Assert.Less(dry.x / dry.y, 0.05f * flat, $"{name}: the shine brightens dry ground");
+                Assert.AreEqual(0f, dry.z + wet.z, $"{name}: a fully rough surface shines");
+                Assert.Greater(wet.x / wet.y, 0.02f, $"{name}: wet ground has no glint");
+            }
+        }
+
         // Two axes a point, and no jump as the surface turns: neighbouring pixels of a patch of directions
         // never differ by much, except around the one direction where all three axes tie.
         [Test]
@@ -357,6 +384,19 @@ namespace Sonoma.Tests
                 _material.SetVector("_ProbeWet", new Vector4(wet, 0f, 0f, 0f));
                 float3 c = at + normal * distance;
                 _camera  = new Vector4(c.x, c.y, c.z, 0f);
+            }
+
+            // The sun and the eye at these heights over flat ground, in degrees, and this far apart round it.
+            public void Light(float sun, float eye, float between)
+            {
+                float3 At(float up, float round)
+                {
+                    math.sincos(math.radians(new float2(up, round)), out float2 s, out float2 c);
+                    return new float3(c.x * c.y, s.x, c.x * s.y);
+                }
+                float3 l = At(sun, 0f), e = At(eye, between);
+                _material.SetVector("_ProbeLight", new Vector4(l.x, l.y, l.z, 0f));
+                _material.SetVector("_ProbeEye",   new Vector4(e.x, e.y, e.z, 0f));
             }
 
             public void Patch(float3 corner, float3 across, float3 up)

@@ -619,6 +619,29 @@ Built on branch `m7-ground-materials`, off main at dcb46e2.
 8. **A trap in driving the terrain from a script in edit mode:** `TerrainChunk.Awake` does not run there, so
    chunks are not registered and a rebase leaves them behind. They showed as arcs of ground across the sky.
    Add them to `TerrainChunk.AllChunks` first, as the tests do. Play mode is not affected.
+9. **The shine coloured the ground (review).** URP's whole specular term was added close up and nothing
+   further off. A fully rough surface has some too, an even veil, and on dark ground it is a large share of
+   the colour. The shine is now the specular less that part. What it adds to dry ground's direct light,
+   computed from the packed roughness and normals, the eye near level:
+
+   | | before, red / green | now |
+   |---|---|---|
+   | rainforest, sun 40° up, across the light | 55 / 18% | 5 / 2% |
+   | rainforest, noon | 62 / 20% | 11 / 3% |
+   | rainforest, towards a sun 40° up | 263 / 85% | 93 / 30% |
+   | grassland, across the light | 8 / 6% | 1 / 1% |
+   | tundra, across the light | 6 / 6% | 1 / 1% |
+
+   Towards the sun a glint is left, as smooth ground should have; whether the rainforest's is too strong is
+   for the eye. `GroundTextureTests.DryGroundKeepsItsColourInTheLight` holds the first row, on the GPU.
+10. **Wet ground is let off the colour rule,** by design: up to 25% darker, fading out by 5 km. Over 20,000
+    or more random points a scene that is 2–3% on average over the land, and over 5% on 11–22% of it.
+11. **Beaches and the cover fields overlap in the terrarium.** Beach covers 0.03–0.11% of the land on the
+    planets and rings and 4.2% in the terrarium, where 0.4% of the land is beach that the cover still gives
+    some forest, 2 to 6 m above the sea. M7d should keep trees off it.
+12. **The packer takes Poly Haven's file names as downloaded (review).** It wanted them renamed, and found
+    nothing otherwise. It also reads the images before it makes anything, so a missing one leaves no empty
+    material behind.
 
 ## M7d — The scatter system, with rocks
 
