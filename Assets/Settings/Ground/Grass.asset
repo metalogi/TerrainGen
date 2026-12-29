@@ -1,0 +1,26 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4deb4a5d72114d940abc0b71e2c70f1e, type: 3}
+  m_Name: Grass
+  m_EditorClassIdentifier: Sonoma.Core::Sonoma.Systems.Configuration.GroundMaterial
+  Albedo: {fileID: 2800000, guid: ce2f0a97c65f7ee42b341cbbee802c8a, type: 3}
+  Detail: {fileID: 2800000, guid: 85fec5cc768ab5d409b605472289db51, type: 3}
+  Period: 2
+  AlbedoStrength: 0.9
+  NormalStrength: 1
+  RoughnessScale: 1.3
+  Source: '"Leafy Grass" by Charlotte Baglioni, Poly Haven, CC0 1.0.
+
+    https://polyhaven.com/a/leafy_grass
+
+    Packed
+    from its 1K JPGs by GroundTexturePacker.'

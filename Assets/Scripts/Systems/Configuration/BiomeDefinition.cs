@@ -4,8 +4,8 @@ using Sonoma.Core.Generation;
 
 namespace Sonoma.Systems.Configuration
 {
-    // One biome: where it sits in climate, how it scales the detail noise, its colour, and what
-    // grows on it. A MacroLayerSettings lists up to eight. Biomes are classified from temperature
+    // One biome: where it sits in climate, how it scales the detail noise, its colour and texture, and
+    // what grows on it. A MacroLayerSettings lists up to eight. Biomes are classified from temperature
     // and moisture (Biomes.Classify), never stored in the maps: the macro layer's for the terrain's
     // shape, and the temperature at the ground for its colour and cover, so a warm biome's
     // mountains are shaped by it and capped with snow (M7b).
@@ -13,8 +13,12 @@ namespace Sonoma.Systems.Configuration
     public class BiomeDefinition : ScriptableObject
     {
         [Tooltip("Ground colour under the biome material (the _SONOMA_BIOMES keyword), pushed to " +
-                 "the shader as _SonomaBiomeColors. Textures per biome wait for M7.")]
+                 "the shader as _SonomaBiomeColors. Its Ground texture varies it close up and averages " +
+                 "to it.")]
         public Color Color = new Color(0.35f, 0.5f, 0.25f, 1f);
+        [Tooltip("The texture its ground has close up, in a scene with GroundSettings. Several biomes can " +
+                 "share one: it takes this biome's colour.")]
+        public GroundMaterial Ground;
 
         [Header("Climate Centre")]
         [Tooltip("The temperature this biome is centred on, in degrees C.")]

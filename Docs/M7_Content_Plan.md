@@ -34,7 +34,7 @@ to be settled.
 |---|---|---|---|
 | D1 | How many biomes | Up to eight, from four | taken; the set itself in M7b |
 | D2 | Tree species | Pines only through M7f. Broadleaf and rainforest trees need generator work and come after | taken |
-| D3 | Textures | A CC0 library, not procedural | taken; which one in M7c |
+| D3 | Textures | A CC0 library, not procedural | taken; Poly Haven, in M7c |
 | D4 | Scenes | Tune on `EarthStress`, then carry to the other four stress scenes. `SampleScene` keeps its look and its heights | taken |
 | D5 | What the vertex carries for biomes | The climate, not the weights (C1) | settled in M7b: 0.14 ms at 4K |
 | D6 | Where the forest hands over to the shell | 1.5–2 km | M7f, from M7a's figures |
@@ -569,6 +569,56 @@ pins are re-measured, the C# and HLSL classifications agree, and the suite is gr
 
 **Done when** the ground reads as grass, sand, rock and snow from standing height, the orbit view matches
 today's, no texture jumps on a rebase, and the GPU cost is recorded against today's.
+
+Built on branch `m7-ground-materials`, off main at dcb46e2.
+
+### How it works
+
+- **A texture varies the ground and never colours it.** The packer divides each albedo by its own mean, so
+  the shader multiplies it by the biome's colour and the result averages to that colour. What the fragment
+  gets is `flat + drawn − mean`, which is the flat colour exactly once the textures have faded.
+- **Five materials,** each a `GroundMaterial` asset with two 1K BC7 textures:
+
+  | material | Poly Haven | period | drawn on |
+  |---|---|---|---|
+  | Grass | Leafy Grass | 2 m | grassland, savanna, boreal, temperate forest, rainforest |
+  | Gravel | Rocky Trail | 2 m | tundra |
+  | Sand | Gravelly Sand | 2 m | desert, beaches |
+  | Rock | Rock Face 03 | 4 m | slopes past the cliff threshold |
+  | Snow | Snow 02 | 2 m | ice, which the local temperature places |
+
+  `Assets/Settings/Ground.asset` (`GroundSettings`) names the rock and the beach and holds the fades, and
+  every stress scene's macro asset names it. Without it a scene draws flat colours.
+- **Per fragment:** the two heaviest materials, less the third's weight so nothing jumps where the order
+  changes; the two axes the surface faces most; the higher texture showing through where two meet.
+- **Two scales.** The near texture fades from 60 to 300 m. The same one sixteen times as large, blurred to
+  patches, fades from 1 to 5 km.
+- **The origin.** `WorldOriginSystem.TextureOrigin` is the origin modulo 1,024 m, in double. Periods snap to
+  powers of two up to 64 m, so the enlarged copy's period divides it too.
+- **The beach** is sand up to 2 m above the sea, gone by 6 m, and none below −8 °C.
+
+### Amendments from building M7c
+
+1. **With the textures off the new shader is the old one,** within one level in 255, in all five scenes: the
+   old shader was drawn beside it in the same frame. From 3,000 km up over `EarthStress`, textures on and off
+   differ in 0.03% of the pixels, along the coasts, where the beach is.
+2. **The rebase holds.** Over 2,000 random origins at Earth's radius the coordinate moves by at most 0.29 mm;
+   from the float origin it is up to half a metre. On screen, a view from two origins differs by 0.2 levels
+   on average.
+3. **The cost is 1.4 ms at 4K,** and 1.7 to 2.0 on rock and tundra, which break their tiling (RTX 3060 Ti,
+   Editor). About a quarter of that at 1080p. Measured at 8K and divided by four, because at 4K the Editor's
+   frame is bound by the CPU and hides part of it.
+4. **The slate was dropped.** Forest Ground 04 was downloaded for the forest floor and turned out to be chips
+   of slate, which read as green rock under a forest's colour. Leafy Grass has twigs and litter in it and
+   does better. M7e can revisit it, once there are trees over it.
+5. **Snow 02's normals lean by nine degrees,** which would light every snowfield as if it were tilted. The
+   packer takes out each texture's mean slope.
+6. **The enlarged copy drew leaves two metres long.** Its footprint is now at least a 64th of the texture.
+7. **Rock repeated in rows,** its cracks lining up every 4 m on the terrarium's slopes. `BreakTiling` draws
+   the near texture at two offsets that wander with the enlarged copy. A trace is left on the steepest rock.
+8. **A trap in driving the terrain from a script in edit mode:** `TerrainChunk.Awake` does not run there, so
+   chunks are not registered and a rebase leaves them behind. They showed as arcs of ground across the sky.
+   Add them to `TerrainChunk.AllChunks` first, as the tests do. Play mode is not affected.
 
 ## M7d — The scatter system, with rocks
 

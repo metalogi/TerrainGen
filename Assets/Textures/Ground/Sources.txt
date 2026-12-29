@@ -1,0 +1,8 @@
+Every texture here is from Poly Haven (https://polyhaven.com), licensed CC0 1.0, and was packed from its
+1K JPGs by Tools > Sonoma > Pack Ground Textures. Each GroundMaterial in Assets/Settings/Ground names its own.
+
+Grass   Leafy Grass, by Charlotte Baglioni                          https://polyhaven.com/a/leafy_grass
+Gravel  Rocky Trail, by Amal Kumar                                  https://polyhaven.com/a/rocky_trail
+Sand    Gravelly Sand, by Dario Barresi                             https://polyhaven.com/a/gravelly_sand
+Rock    Rock Face 03, by Dario Barresi and Rico Cilliers            https://polyhaven.com/a/rock_face_03
+Snow    Snow 02, by Rob Tuytel                                      https://polyhaven.com/a/snow_02

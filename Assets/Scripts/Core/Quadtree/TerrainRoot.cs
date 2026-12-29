@@ -96,6 +96,8 @@ namespace Sonoma.Core.Quadtree
         readonly        Vector4[] _biomeTemperature = new Vector4[Biomes.MaxBiomes / 4];
         readonly        Vector4[] _biomeMoisture    = new Vector4[Biomes.MaxBiomes / 4];
         Vector4                 _biomeParams;
+        // The ground's textures close up (M7c), or null for flat biome colours.
+        GroundTextures          _ground;
 
         // The surface the sky's shell is found on: its type, radius and a cylinder's length. A global,
         // with the atmosphere's (AtmosphereLuts.PushModel), because the material is shared by scenes
@@ -347,6 +349,7 @@ namespace Sonoma.Core.Quadtree
                 _params = _params.WithShore(Settings.SeaLevel, Settings.ShoreLead, Settings.ShoreReferenceSize);
             _lod    = LodMath.Create(Surface, Settings, _params);
             FillBiomeColors();
+            _ground = BuildGround();
             // The atmosphere's model and tables, validated and baked. Without one the sky is black
             // and nothing hazes.
             _airVersion = int.MinValue;
@@ -479,6 +482,8 @@ namespace Sonoma.Core.Quadtree
             Shader.SetGlobalVectorArray(BiomeTemperatureId, _biomeTemperature);
             Shader.SetGlobalVectorArray(BiomeMoistureId, _biomeMoisture);
             Shader.SetGlobalVector(BiomeParamsId, _biomeParams);
+            if (_ground != null) _ground.Push(_ocean.Enabled, (float)Settings.SeaLevel, Linear);
+            else                 GroundTextures.PushNone();
             PushSky();
             _waveGlobals.Push(WaveTimeOverride ?? Time.timeAsDouble);
             Shader.SetGlobalFloat(OceanOverlapId, _ocean.Enabled ? _ocean.TerrainOverlap : 0f);
@@ -650,6 +655,23 @@ namespace Sonoma.Core.Quadtree
             {
                 Color c = biomes != null && b < biomes.Length && biomes[b] != null ? biomes[b].Color : Color.black;
                 _biomeColors[b] = linear ? c.linear : c;
+            }
+        }
+
+        // The ground's textures for this scene's biomes. Settings it cannot draw are an error naming the
+        // asset, and the ground keeps its flat colours: they are no reason to have no terrain.
+        GroundTextures BuildGround()
+        {
+            MacroLayerSettings macro = Settings.Macro;
+            if (macro == null || macro.Ground == null || macro.Biomes == null || macro.Biomes.Length == 0) return null;
+            try
+            {
+                return new GroundTextures(macro.Ground, macro.Biomes);
+            }
+            catch (System.ArgumentException e)
+            {
+                Debug.LogError($"[TerrainRoot] No ground textures: {e.Message}");
+                return null;
             }
         }
 
@@ -862,6 +884,8 @@ namespace Sonoma.Core.Quadtree
             _luts?.Dispose();
             _luts   = null;
             _hasAir = false;
+            _ground?.Dispose();
+            _ground = null;
         }
     }
 }

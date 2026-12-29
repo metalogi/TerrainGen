@@ -1,0 +1,27 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4deb4a5d72114d940abc0b71e2c70f1e, type: 3}
+  m_Name: Rock
+  m_EditorClassIdentifier: Sonoma.Core::Sonoma.Systems.Configuration.GroundMaterial
+  Albedo: {fileID: 2800000, guid: db38bcb76c9c26d4db89f8ca2a824f90, type: 3}
+  Detail: {fileID: 2800000, guid: f3f2eef12c3ebf2428315589986bd888, type: 3}
+  Period: 4
+  BreakTiling: 1
+  AlbedoStrength: 1
+  NormalStrength: 1
+  RoughnessScale: 1
+  Source: '"Rock Face 03" by Dario Barresi and Rico Cilliers, Poly Haven, CC0 1.0.
+
+    https://polyhaven.com/a/rock_face_03
+
+    Packed
+    from its 1K JPGs by GroundTexturePacker.'
