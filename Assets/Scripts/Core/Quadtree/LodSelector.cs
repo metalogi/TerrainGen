@@ -132,7 +132,7 @@ namespace Sonoma.Core.Quadtree
         public int ResidentOcean => _residentOcean;
 
         // The grids resident chunks hold, a Coast chunk's two counted: what their vertex memory
-        // scales with, ChunkMeshLayout.VertexCount(R) x 80 B a grid.
+        // scales with, ChunkMeshLayout.VertexCount(R) x TerrainVertex.SizeInBytes a grid.
         public static int GridCount(int land, int coast, int ocean) => land + 2 * coast + ocean;
         public int VisibleCount  => _shownCount;
         public int WantedCount   => _nodes.Count;

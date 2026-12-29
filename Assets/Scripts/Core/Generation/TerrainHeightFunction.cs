@@ -90,6 +90,40 @@ namespace Sonoma.Core.Generation
             return (float)(p.HeightScale * fbm + macro.BaseHeight);
         }
 
+        // Height, with the tangent slope of its first slopeOctaves octaves beside it, in metres per
+        // metre: what the cover fields read (M7b, CoverParams.SlopeOctaves). The same bits of height
+        // as Height, on any path it takes: the damped sum below its first damped octave is the general
+        // sum, and with zero gains and one slope of spectrum that is the original.
+        // SurfaceSiteTests.TheSlopeLeavesTheHeightAlone holds that.
+        //
+        // The detail's slope alone. The macro base height's would need a macro derivative, which each
+        // quad takes from its own border texels, so it disagrees across a root-quad edge. Its slopes
+        // are small on the planets and rings, a few hundredths at a coast. In the terrarium, whose
+        // channels are 60 m texels wide, it is not, and the cover there does not see their walls.
+        public static float Height(in double3 surfacePos, int maxOctave, in MacroSample macro, in HeightParams p,
+                                   int slopeOctaves, out float slope)
+        {
+            double3 n       = surfacePos / p.OctaveWavelength0;
+            double  scale   = p.HeightScale / p.OctaveWavelength0;
+            double3 up      = p.SurfaceUp(surfacePos);
+            bool    gullies = p.HasGullies, stripes = p.HasStripes;
+            double fbm = LatticeNoise.Fbm(n, maxOctave + 1, p.Persistence, p.Lacunarity, p.Seed,
+                                          macro.BandGain, p.LowBandEnd, p.MidBandEnd,
+                                          p.FinePersistence, p.CrossoverOctave,
+                                          p.FirstOctave, p.CoarseGain,
+                                          gullies ? p.GullyStartOctave : p.OctaveCount,
+                                          p.GullyDamping * (1.0 + (double)p.WetFloorDamping * macro.Wetness),
+                                          scale, up,
+                                          stripes ? p.StripeStartOctave : p.OctaveCount,
+                                          stripes ? p.StripeEndOctave   : p.OctaveCount,
+                                          stripes ? p.GullyAmplitude / (1.0 + (double)p.WetGullyFade * macro.Wetness) : 0.0,
+                                          (double)p.GullySlope * p.GullySlope,
+                                          slopeOctaves, out double3 d);
+            double3 t = d - up * (math.dot(d, up) / math.dot(up, up));
+            slope = (float)(math.abs(scale) * math.sqrt(math.dot(t, t)));
+            return (float)(p.HeightScale * fbm + macro.BaseHeight);
+        }
+
         // The height at full detail at a base-surface point, as the deepest chunks draw it:
         // octaves to MaxOctave(maxDepth), and the macro maps at MacroLevel(maxDepth) with their
         // biome band gains. For tools, through TerrainRoot.HeightAt -- the fly camera's
@@ -112,24 +146,31 @@ namespace Sonoma.Core.Generation
             if (macro.Enabled)
             {
                 SurfaceMath.Locate(s, surfacePoint, out int quad, out double u, out double v);
-                sample = Macro(texels, macro, p, quad, macro.Layout.MacroLevel(maxDepth), u, v, octave, out _);
+                sample = Macro(texels, macro, p, quad, macro.Layout.MacroLevel(maxDepth), u, v, octave);
             }
             return Height(surfacePoint, octave, sample, p);
         }
 
         // The macro sample Height takes at (quad, u, v) on this level: the bicubic read, the biomes'
-        // band gains (Biomes.Modulate, whose weights come back for the splat), and the wetness the
-        // gully term's wet-floor damping reads -- only when that damping is on and maxOctave reaches
-        // the damped octaves, since otherwise nothing reads it. The one route for both sample jobs,
-        // HeightAtPoint and the tests' copies, so none can leave the wetness out or read it at
-        // another level than the rest of the sample.
+        // band gains (Biomes.Modulate), and the drainage -- the wetness the gully term's wet-floor
+        // damping reads, and the correction D the cover's temperature does -- only when one of them is
+        // on and maxOctave reaches the damped octaves, since otherwise nothing reads it. The one route
+        // for both sample jobs, HeightAtPoint and the tests' copies, so none can leave the wetness out
+        // or read it at another level than the rest of the sample.
+        //
+        // With cover on, the wetness is read below the damped octaves too. The height is the same
+        // bits: every term that reads it belongs to an octave that depth does not carry.
         public static MacroSample Macro<T>(T texels, in MacroParams macro, in HeightParams p, int quad, int level,
-                                           double u, double v, int maxOctave, out float4 weights)
+                                           double u, double v, int maxOctave)
             where T : struct, IMacroTexels
         {
-            var sample = Biomes.Modulate(MacroSampler.Read(texels, macro, quad, level, u, v), macro, out weights);
-            if (p.ReadsWetness(maxOctave))
-                sample.Wetness = MacroSampler.ReadWetness(texels, macro, quad, level, u, v);
+            var sample = Biomes.Modulate(MacroSampler.Read(texels, macro, quad, level, u, v), macro);
+            if (macro.Cover.Enabled || p.ReadsWetness(maxOctave))
+            {
+                float2 drainage   = MacroSampler.ReadDrainage(texels, macro, quad, level, u, v);
+                sample.Wetness    = drainage.x;
+                sample.Correction = drainage.y;
+            }
             return sample;
         }
 
@@ -239,7 +280,7 @@ namespace Sonoma.Core.Generation
 
             var sample = MacroSample.Zero;
             if (macro.Enabled)
-                sample = Macro(texels, macro, p, quad, macro.Layout.MacroLevel(refDepth), u, v, refOctave, out _);
+                sample = Macro(texels, macro, p, quad, macro.Layout.MacroLevel(refDepth), u, v, refOctave);
             float reference = Height(surfacePos, refOctave, sample, p);
             return (above > 0.0) == (reference - p.ShoreSea > 0.0) ? height : reference;
         }

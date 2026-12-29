@@ -59,7 +59,7 @@ namespace Sonoma.Systems.Configuration
         public uint Seed = 7;
 
         [Header("Biomes")]
-        [Tooltip("Up to four. Each vertex takes a weight of every biome from its temperature and " +
+        [Tooltip("Up to eight. Each point takes a weight of every biome from its temperature and " +
                  "moisture, so their borders blend rather than cut. None leaves the terrain as the " +
                  "macro layer alone makes it.")]
         public BiomeDefinition[] Biomes = new BiomeDefinition[0];
@@ -91,6 +91,11 @@ namespace Sonoma.Systems.Configuration
         [Min(0f)]
         public float RuggednessMax = 1f;
 
+        [Header("Cover")]
+        [Tooltip("What shapes where the biomes' forest, rock and grass grow. None means no cover. It " +
+                 "changes no height.")]
+        public CoverSettings Cover;
+
         [Header("Continents")]
         [Tooltip("A Voronoi continent map whose height is added to the base height, and whose detail " +
                  "cutoff drops the coarse detail octaves it replaces. None means no continents.")]
@@ -100,7 +105,8 @@ namespace Sonoma.Systems.Configuration
         [Tooltip("Stream-power erosion of the top level, once, at startup (M5c). None means no erosion.")]
         public ErosionSettings Erosion;
 
-        public MacroConfig ToConfig()
+        // seaLevel is the scene's own, TerrainSettings.SeaLevel, which the cover is measured from.
+        public MacroConfig ToConfig(double seaLevel)
         {
             var biomes = new BiomeConfig[Biomes?.Length ?? 0];
             for (int b = 0; b < biomes.Length; b++)
@@ -135,6 +141,7 @@ namespace Sonoma.Systems.Configuration
                 RuggednessGainMax  = RuggednessMax - 1f,
                 Continents         = Continents != null ? Continents.ToConfig() : (ContinentConfig?)null,
                 Erosion            = Erosion != null ? Erosion.ToConfig() : (ErosionConfig?)null,
+                Cover              = Cover != null ? Cover.ToConfig(seaLevel) : (CoverConfig?)null,
             };
         }
     }

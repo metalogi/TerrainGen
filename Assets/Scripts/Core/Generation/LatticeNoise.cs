@@ -316,6 +316,27 @@ namespace Sonoma.Core.Generation
                                  int firstOctave, float coarseGain,
                                  int gullyStartOctave, double damping, double slopeScale, double3 up,
                                  int stripeStartOctave, int stripeEndOctave, double stripeAmplitude, double stripeSlope2)
+            => Fbm(p, octaveCount, persistence, lacunarity, seed, bandGain, lowBandEnd, midBandEnd,
+                   finePersistence, crossoverOctave, firstOctave, coarseGain,
+                   gullyStartOctave, damping, slopeScale, up,
+                   stripeStartOctave, stripeEndOctave, stripeAmplitude, stripeSlope2, 0, out _);
+
+        // The same, with the slope of its own first octaves: slopeAt is d sum / d p over octaves 0 ..
+        // slopeOctaves - 1, stripes included, or over all of them where the sum has fewer. The cover
+        // fields read it (M7b): it is the same at every band limit that carries those octaves, where
+        // a slope taken from a chunk's own normals would change with its depth. Past the first damped
+        // octave it is the slope the gully term steers by, each factor's own variation left out.
+        //
+        // It changes no bit of the sum: the derivatives are the ones the gully term already
+        // accumulates, and the last octave takes its own only when the slope reaches it, its value
+        // being Gradient3D's either way.
+        public static double Fbm(double3 p, int octaveCount, float persistence, float lacunarity, uint seed,
+                                 float3 bandGain, int lowBandEnd, int midBandEnd,
+                                 float finePersistence, int crossoverOctave,
+                                 int firstOctave, float coarseGain,
+                                 int gullyStartOctave, double damping, double slopeScale, double3 up,
+                                 int stripeStartOctave, int stripeEndOctave, double stripeAmplitude, double stripeSlope2,
+                                 int slopeOctaves, out double3 slopeAt)
         {
             double  lac   = lacunarity;
             double3 q     = p;
@@ -325,6 +346,7 @@ namespace Sonoma.Core.Generation
             double3 slope = double3.zero;   // d sum / d p
             double  upLen2 = math.dot(up, up);
             bool    stripes = stripeAmplitude > 0.0;
+            slopeAt = double3.zero;
 
             for (int k = 0; k < octaveCount; k++)
             {
@@ -355,8 +377,8 @@ namespace Sonoma.Core.Generation
 
                     if (damped) a /= 1.0 + damping * g2;
 
-                    // The last octave's derivatives would never be read.
-                    bool last = k + 1 >= octaveCount;
+                    // The last octave's derivatives would never be read, unless the slope wants them.
+                    bool last = k + 1 >= octaveCount && k >= slopeOctaves;
                     if (!last)
                     {
                         sum   += a * Gradient3DD(q, seed + (uint)k, out double3 d);
@@ -384,6 +406,7 @@ namespace Sonoma.Core.Generation
                 amp   *= k + 1 < crossoverOctave ? persistence : finePersistence;
                 q     *= lac;
                 scale *= lac;
+                if (k < slopeOctaves) slopeAt = slope;
             }
 
             return sum;

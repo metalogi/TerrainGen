@@ -8,17 +8,20 @@
 //   TEXCOORD2.w   = the chunk quadtree depth, which indexes the morph range array
 //   TEXCOORD3.xyz = geomorph target normal
 //   TEXCOORD3.w   = geomorph target elevation, blended against TEXCOORD1.w
-//   COLOR         = biome weights, UNorm8 x 4, one per biome slot (Biomes.Pack)
-//   TEXCOORD0     = geomorph target biome weights, UNorm8 x 4, blended against COLOR on the
-//                   morph's k for the reason the elevation is: without them the colour pops at
-//                   the swap where the geometry does not. TEXCOORD0 was a float2 uv nothing
-//                   read; the two splats took its eight bytes, so the vertex is still 80.
+//   COLOR         = the climate at the ground, UNorm8 x 4: temperature then moisture, 16 bits
+//                   each (Biomes.PackClimate). ForwardLit classifies the biomes from it per
+//                   fragment, in SonomaBiomes.hlsl (Docs/M7_Content_Plan.md, C1)
+//   TEXCOORD0     = the geomorph target's climate, blended against COLOR's on the morph's k for
+//                   the reason the elevation is: without it the colour pops at the swap where the
+//                   geometry does not
+//   TEXCOORD4     = forest density and wetness, then the geomorph target's, UNorm8 x 4 (C3).
+//                   Nothing here reads it yet: it is for M7's ground materials and forests
 //
 // Biome colours are a feature keyword, _SONOMA_BIOMES, local and shader_feature: a material
 // that enables it is what keeps the variant in a build, and a global keyword would leak
 // between scenes in the Editor. TerrainBiomes.mat enables it for the stress scenes;
 // TerrainTriplaner.mat, SampleScene's, does not, so SampleScene never compiles the path.
-// Under it the ground colour is the weights' blend of _SonomaBiomeColors and the elevation
+// Under it the ground colour is SonomaBiomeColor's blend of _SonomaBiomeColors and the elevation
 // bands are unused; the cliff overlay stays. Only ForwardLit reads colour, so only it changes.
 //
 // The sky is a second feature keyword of the same kind, _SONOMA_SKY, on in TerrainBiomes.mat
@@ -31,8 +34,8 @@
 // fragment fading it to the sky behind it. That is the cue that separates one ridge from the
 // ridge behind it, which a directional light alone shows only near the terminator.
 //
-// Per-frame globals. All but _SonomaBiomeColors are declared in two includes, so that the ocean
-// shader (ocean-a) can share them: the morph's in SonomaCommon.hlsl, the sky's in SonomaSky.hlsl.
+// Per-frame globals, declared in three includes so that other shaders can share them: the morph's
+// in SonomaCommon.hlsl, the sky's in SonomaSky.hlsl, the biomes' in SonomaBiomes.hlsl.
 //   _SonomaWorldOrigin (float3), from WorldOriginSystem.PushOriginToShader — added to
 //   positionWS so triplanar samples on true world coordinates and stays continuous
 //   through floating-origin rebases.
@@ -52,10 +55,10 @@
 //   property block breaks SRP batching; that is the whole reason depth travels in a
 //   vertex attribute instead of a material property.
 //
-//   _SonomaBiomeColors (float4[4]), from TerrainRoot.PushShaderGlobals — one linear colour
-//   per biome slot, from the BiomeDefinition assets. A global for the reason the morph ranges
-//   are; written into a material instead it would, in the Editor, permanently edit the .mat
-//   asset from play mode.
+//   _SonomaBiomeColors (float4[8]) and the classifier's table, from TerrainRoot.PushShaderGlobals
+//   — one linear colour per biome slot, from the BiomeDefinition assets, and their climate
+//   centres. Globals for the reason the morph ranges are; written into a material instead they
+//   would, in the Editor, permanently edit the .mat asset from play mode.
 //
 //   _SonomaSurface (float4), from TerrainRoot.PushShaderGlobals: the surface's type, radius and,
 //   for a cylinder, length. The atmosphere's tables and coefficients, from AtmosphereLuts, every
@@ -169,10 +172,6 @@ Shader "Sonoma/TerrainTriplanar"
 
         // The morph globals and functions, shared with every shader drawn on the terrain's nodes.
         #include "SonomaCommon.hlsl"
-
-        // Per-frame global (NOT in UnityPerMaterial -- set via Shader.SetGlobal*). One linear
-        // colour per biome slot; see the header. Read only under _SONOMA_BIOMES.
-        float4 _SonomaBiomeColors[4];
         ENDHLSL
 
         Pass
@@ -201,14 +200,15 @@ Shader "Sonoma/TerrainTriplanar"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 
             #include "SonomaSky.hlsl"
+            #include "SonomaBiomes.hlsl"
 
             struct Attributes
             {
                 float4 positionOS : POSITION;
                 float3 normalOS   : NORMAL;
                 #if defined(_SONOMA_BIOMES)
-                    float4 splat      : COLOR;     // biome weights
-                    float4 morphSplat : TEXCOORD0; // geomorph target biome weights
+                    float4 climate      : COLOR;     // temperature and moisture, two bytes each
+                    float4 morphClimate : TEXCOORD0; // the geomorph target's
                 #endif
                 float4 uv2        : TEXCOORD1; // (topoUp.xyz, elevation)
                 float4 morphPos   : TEXCOORD2; // (geomorph target position.xyz, node depth)
@@ -234,7 +234,7 @@ Shader "Sonoma/TerrainTriplanar"
                     float4 shadowCoord : TEXCOORD4;
                 #endif
                 #if defined(_SONOMA_BIOMES)
-                    float4 splat       : TEXCOORD5;
+                    float2 climate     : TEXCOORD5; // (temperature, moisture)
                 #endif
             };
 
@@ -271,9 +271,9 @@ Shader "Sonoma/TerrainTriplanar"
                 // geometric one.
                 o.elevation   = lerp(input.uv2.w, input.morphNrm.w, k);
                 #if defined(_SONOMA_BIOMES)
-                    // The biome weights morph on the same k, towards the parent's at the even
-                    // vertex, for the elevation's reason.
-                    o.splat   = lerp(input.splat, input.morphSplat, k);
+                    // The climate morphs on the same k, towards the parent's at the even vertex, for
+                    // the elevation's reason. Unpacked first: its bytes do not blend.
+                    o.climate = lerp(SonomaUnpackClimate(input.climate), SonomaUnpackClimate(input.morphClimate), k);
                 #endif
                 #if defined(REQUIRES_VERTEX_SHADOW_COORD_INTERPOLATOR)
                     o.shadowCoord = GetShadowCoord(vpi);
@@ -294,19 +294,12 @@ Shader "Sonoma/TerrainTriplanar"
                 half3 clf = _CliffColor.rgb * SampleTriplanar(_CliffTex, sampler_CliffTex, wpTri, absN, _CliffScale);
 
                 #if defined(_SONOMA_BIOMES)
-                    // The biome colours blended by the vertex's weights, renormalised: they
-                    // arrive as bytes summing to within two of 255, and interpolation across a
-                    // triangle keeps them non-negative but not summing to one. A vertex with no
-                    // weight at all -- a terrain with this material and no biomes -- falls back
-                    // to the low band's colour rather than black. The low band's texture stays as
-                    // the triplanar detail, white until textures are real (M7).
-                    float4 s   = max(input.splat, 0);
-                    float  sum = s.x + s.y + s.z + s.w;
-                    half3  biome = (s.x * _SonomaBiomeColors[0].rgb + s.y * _SonomaBiomeColors[1].rgb +
-                                    s.z * _SonomaBiomeColors[2].rgb + s.w * _SonomaBiomeColors[3].rgb)
-                                   / max(sum, 1e-5);
-                    half3  band = sum > 1e-3
-                        ? biome * SampleTriplanar(_LowTex, sampler_LowTex, wpTri, absN, _LowScale)
+                    // The biome colours blended by the weights this climate has. A terrain with
+                    // this material and no biomes falls back to the low band's colour rather than
+                    // black. The low band's texture stays as the triplanar detail, white until
+                    // textures are real (M7c).
+                    half3  band = SonomaHasBiomes()
+                        ? (half3)SonomaBiomeColor(input.climate) * SampleTriplanar(_LowTex, sampler_LowTex, wpTri, absN, _LowScale)
                         : lo;
                 #else
                     float halfBlend = _BandBlend * 0.5;

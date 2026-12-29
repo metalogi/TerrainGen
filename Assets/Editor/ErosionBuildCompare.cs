@@ -98,16 +98,18 @@ static class ErosionBuildCompare
         var baseM = new double[g.NodeCount];
         var climM = new float4[g.NodeCount];
         var wM    = new float4[g.NodeCount];
+        var w2M   = new float4[g.NodeCount];
         var gainM = new float4[g.NodeCount];
         var hM    = new float[g.NodeCount];
         for (int node = 0; node < g.NodeCount; node++)
         {
             int tx = g.NodeTexel[node];
             ErosionGraph.Coords(g.Cells, tx, out int q, out int i, out int j);
-            ErosionChannels.UnerodedHeightParts(hp, mp, reader, g.Points[tx], q, i, j, out MacroSample m, out float4 w, out float h);
+            ErosionChannels.UnerodedHeightParts(hp, mp, reader, g.Points[tx], q, i, j, out MacroSample m, out BiomeWeights w, out float h);
             baseM[node] = m.BaseHeight;
             climM[node] = new float4(m.Temperature, m.Moisture, m.Ruggedness, 0f);
-            wM[node]    = w;
+            wM[node]    = w.Low;
+            w2M[node]   = w.High;
             gainM[node] = new float4(m.BandGain, 0f);
             hM[node]    = h;
         }
@@ -116,6 +118,7 @@ static class ErosionBuildCompare
         using (var baseB = new NativeArray<double>(g.NodeCount, Allocator.TempJob))
         using (var climB = new NativeArray<float4>(g.NodeCount, Allocator.TempJob))
         using (var wB    = new NativeArray<float4>(g.NodeCount, Allocator.TempJob))
+        using (var w2B   = new NativeArray<float4>(g.NodeCount, Allocator.TempJob))
         using (var gainB = new NativeArray<float4>(g.NodeCount, Allocator.TempJob))
         using (var hB    = new NativeArray<float>(g.NodeCount, Allocator.TempJob))
         {
@@ -123,11 +126,12 @@ static class ErosionBuildCompare
             {
                 Height = hp, Macro = mp, Cells = ng.Cells, Texels = nativeTexels, Drainage = nativeDrainage,
                 NodeTexel = ng.NodeTexel, Points = ng.Points,
-                BaseHeight = baseB, Climate = climB, Weights = wB, BandGain = gainB, Heights = hB,
+                BaseHeight = baseB, Climate = climB, Weights = wB, Weights2 = w2B, BandGain = gainB, Heights = hB,
             }.Schedule(g.NodeCount, 256).Complete();
             Report(scene, "2a macro read: base height", baseM, baseB);
             Report(scene, "2a macro read: climate", climM, climB);
-            Report(scene, "2b biome weights", wM, wB);
+            Report(scene, "2b biome weights 0-3", wM, wB);
+            Report(scene, "2b biome weights 4-7", w2M, w2B);
             Report(scene, "2c band gains", gainM, gainB);
             Report(scene, "2d height", hM, hB);
         }
@@ -235,7 +239,8 @@ static class ErosionBuildCompare
 
         [WriteOnly] public NativeArray<double> BaseHeight;
         [WriteOnly] public NativeArray<float4> Climate;    // temperature, moisture, ruggedness, 0
-        [WriteOnly] public NativeArray<float4> Weights;
+        [WriteOnly] public NativeArray<float4> Weights;    // slots 0..3
+        [WriteOnly] public NativeArray<float4> Weights2;   // slots 4..7
         [WriteOnly] public NativeArray<float4> BandGain;   // low, mid, high, 0
         [WriteOnly] public NativeArray<float>  Heights;
 
@@ -244,10 +249,11 @@ static class ErosionBuildCompare
             int texel = NodeTexel[node];
             ErosionGraph.Coords(Cells, texel, out int q, out int i, out int j);
             ErosionChannels.UnerodedHeightParts(Height, Macro, new MacroMapReader(Texels, Drainage), Points[texel], q, i, j,
-                                                out MacroSample read, out float4 weights, out float height);
+                                                out MacroSample read, out BiomeWeights weights, out float height);
             BaseHeight[node] = read.BaseHeight;
             Climate[node]    = new float4(read.Temperature, read.Moisture, read.Ruggedness, 0f);
-            Weights[node]    = weights;
+            Weights[node]    = weights.Low;
+            Weights2[node]   = weights.High;
             BandGain[node]   = new float4(read.BandGain, 0f);
             Heights[node]    = height;
         }

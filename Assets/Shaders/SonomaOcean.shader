@@ -18,7 +18,7 @@
 //   COLOR.rg      = the floor's depth below the sea, 16 bits, d / (d + 64 m) (ChunkMeshLayout.EncodeFloor)
 //   COLOR.b       = 1 on the skirt's bottom row, 0 on the grid (ChunkMeshLayout.WaterSkirtFlag)
 //   TEXCOORD0.rg  = the morph target's floor depth, the parent's floor there, encoded the same way
-//   The vertex layout is the terrain's; COLOR and TEXCOORD0 are its splat and morph splat there.
+//   The vertex layout is the terrain's; COLOR and TEXCOORD0 are its climate and morph climate there.
 //
 // The floor morphs on the geometry's k (ocean-b, B5): a fully morphed child's floor is its
 // parent's, so the depth colour no longer pops at a swap.

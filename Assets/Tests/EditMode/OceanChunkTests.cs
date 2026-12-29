@@ -182,12 +182,14 @@ namespace Sonoma.Tests
                     $"{what} edge {edge}, post {k}: the skirt bottom's morph target is not {d} m below its top's");
 
                 // ocean-b: the water's skirt bottoms carry the flag the shader leaves undisplaced, over
-                // the top's floor; the terrain's carry their top's splat untouched.
-                uint expected = wb == 0 ? top.Splat : top.Splat | ChunkMeshLayout.WaterSkirtFlag;
-                Assert.AreEqual(expected, bottom.Splat, $"{what} edge {edge}, post {k}: the skirt bottom's COLOR");
-                Assert.AreEqual(top.MorphSplat, bottom.MorphSplat, $"{what} edge {edge}, post {k}: the skirt bottom's TEXCOORD0");
+                // the top's floor; the terrain's carry their top's climate untouched.
+                uint expected = wb == 0 ? top.Climate : top.Climate | ChunkMeshLayout.WaterSkirtFlag;
+                Assert.AreEqual(expected, bottom.Climate, $"{what} edge {edge}, post {k}: the skirt bottom's COLOR");
+                Assert.AreEqual(top.MorphClimate, bottom.MorphClimate, $"{what} edge {edge}, post {k}: the skirt bottom's TEXCOORD0");
+                Assert.AreEqual(top.Cover, bottom.Cover, $"{what} edge {edge}, post {k}: the skirt bottom's TEXCOORD4");
+                if (wb != 0) Assert.AreEqual(0u, top.Cover, $"{what} edge {edge}, post {k}: water with cover");
                 if (wb != 0)
-                    Assert.AreEqual(0u, top.Splat & ChunkMeshLayout.WaterSkirtFlag,
+                    Assert.AreEqual(0u, top.Climate & ChunkMeshLayout.WaterSkirtFlag,
                         $"water edge {edge}, post {k}: a grid vertex carries the skirt flag");
             }
 
@@ -263,7 +265,7 @@ namespace Sonoma.Tests
         // FrozenChunkMeshJob, main's job before ocean-a, with the buffers set as main's scheduler
         // set them: vertices, indices, the one submesh and both bounds, byte for byte, on all three
         // topologies (the cube sphere's winding flips), with a skirt fraction and a chord sag, and
-        // over a macro layer with biomes, so the splats and the morph targets' splats are compared
+        // over a macro layer with biomes, so the climates and the morph targets' climates are compared
         // too. A first version compared the new code with itself, which a change to code both paths
         // share passes (PR #20's review, finding 6).
         //
@@ -300,8 +302,8 @@ namespace Sonoma.Tests
             };
             using var macro = MacroMaps.Build(cube, SurfaceMath.BuildRoots(cube), MacroParams.Create(cube, banded, config));
             var biomes = MatchesTheMeshBeforeTheOcean(cube, banded, new NodeId(4, 3, 6, 1), macro, "cube sphere with biomes");
-            Assert.IsTrue(Array.Exists(biomes.Verts, v => v.Splat != biomes.Verts[0].Splat),
-                "the biomes put the same splat on every vertex, so the splats are not being compared");
+            Assert.IsTrue(Array.Exists(biomes.Verts, v => v.Climate != biomes.Verts[0].Climate),
+                "the biomes put the same climate on every vertex, so the climates are not being compared");
 
             var s     = cube;
             var roots = SurfaceMath.BuildRoots(s);
@@ -358,7 +360,7 @@ namespace Sonoma.Tests
         static bool SameBits(TerrainVertex a, TerrainVertex b) =>
             math.all(math.asuint(a.Position) == math.asuint(b.Position)) &&
             math.all(math.asuint(a.Normal)   == math.asuint(b.Normal)) &&
-            a.Splat == b.Splat && a.MorphSplat == b.MorphSplat &&
+            a.Climate == b.Climate && a.MorphClimate == b.MorphClimate && a.Cover == b.Cover &&
             math.all(math.asuint(a.TopoElevation)        == math.asuint(b.TopoElevation)) &&
             math.all(math.asuint(a.MorphPosition)        == math.asuint(b.MorphPosition)) &&
             math.all(math.asuint(a.MorphNormalElevation) == math.asuint(b.MorphNormalElevation));

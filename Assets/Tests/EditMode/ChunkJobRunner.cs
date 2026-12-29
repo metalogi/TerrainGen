@@ -52,8 +52,10 @@ namespace Sonoma.Tests
             var coarsePoints  = new NativeArray<double3>(coarse,  Allocator.TempJob);
             var coarseNormals = new NativeArray<float3>(coarse,   Allocator.TempJob);
             var coarseHeights = new NativeArray<float>(coarse,    Allocator.TempJob);
-            var splats        = new NativeArray<uint>(samples,    Allocator.TempJob);
-            var coarseSplats  = new NativeArray<uint>(coarse,     Allocator.TempJob);
+            var climates        = new NativeArray<uint>(samples,    Allocator.TempJob);
+            var coarseClimates  = new NativeArray<uint>(coarse,     Allocator.TempJob);
+            var covers        = new NativeArray<ushort>(samples,  Allocator.TempJob);
+            var coarseCovers  = new NativeArray<ushort>(coarse,   Allocator.TempJob);
             var heightBounds  = new NativeArray<float>(ChunkMeshJob.HeightBoundsCount, Allocator.TempJob);
             var vertexBounds  = new NativeArray<float3>(2,        Allocator.TempJob);
             var attributes    = new NativeArray<VertexAttributeDescriptor>(
@@ -72,7 +74,7 @@ namespace Sonoma.Tests
                 Surface = surface, Root = root, Node = node, Params = hp,
                 MaxOctave = hp.MaxOctave(node.Depth), Resolution = R,
                 Macro = macro.Params, MacroTexels = macro.Texels, MacroDrainage = macro.Drainage,
-                BasePoints = basePoints, BaseNormals = baseNormals, Heights = heights, Splats = splats,
+                BasePoints = basePoints, BaseNormals = baseNormals, Heights = heights, Climates = climates, Covers = covers,
             }.Schedule(samples, 64).Complete();
 
             new CoarseHeightSampleJob
@@ -81,7 +83,7 @@ namespace Sonoma.Tests
                 MaxOctave = hp.MaxOctave(node.Depth - 1), Resolution = R,
                 Macro = macro.Params, MacroTexels = macro.Texels, MacroDrainage = macro.Drainage,
                 BasePoints = coarsePoints, BaseNormals = coarseNormals, Heights = coarseHeights,
-                Splats = coarseSplats,
+                Climates = coarseClimates, Covers = coarseCovers,
             }.Schedule(coarse, 64).Complete();
 
             if (beforeOcean)
@@ -95,9 +97,9 @@ namespace Sonoma.Tests
                 {
                     Resolution = R, Anchor = anchor, Depth = node.Depth,
                     SkirtDepth = skirtDepth, SkirtFraction = skirtFraction, ChordSag = chordSag,
-                    BasePoints = basePoints, BaseNormals = baseNormals, Heights = heights, Splats = splats,
+                    BasePoints = basePoints, BaseNormals = baseNormals, Heights = heights, Climates = climates, Covers = covers,
                     CoarseBasePoints = coarsePoints, CoarseBaseNormals = coarseNormals,
-                    CoarseHeights = coarseHeights, CoarseSplats = coarseSplats,
+                    CoarseHeights = coarseHeights, CoarseClimates = coarseClimates, CoarseCovers = coarseCovers,
                     Mesh = data, HeightBounds = heightBounds, VertexBounds = vertexBounds,
                 }.Schedule().Complete();
                 data.GetIndexData<ushort>().CopyFrom(FrozenLayout.BuildIndices(R, flip));
@@ -111,9 +113,9 @@ namespace Sonoma.Tests
                     Resolution = R, Anchor = anchor, Depth = node.Depth,
                     SkirtDepth = skirtDepth, SkirtFraction = skirtFraction, ChordSag = chordSag,
                     Ocean = ocean, WaterSkirtDrop = waterSkirtDrop,
-                    BasePoints = basePoints, BaseNormals = baseNormals, Heights = heights, Splats = splats,
+                    BasePoints = basePoints, BaseNormals = baseNormals, Heights = heights, Climates = climates, Covers = covers,
                     CoarseBasePoints = coarsePoints, CoarseBaseNormals = coarseNormals,
-                    CoarseHeights = coarseHeights, CoarseSplats = coarseSplats,
+                    CoarseHeights = coarseHeights, CoarseClimates = coarseClimates, CoarseCovers = coarseCovers,
                     VertexAttributes = attributes, Indices = indices, DoubledIndices = doubled,
                     Mesh = data, HeightBounds = heightBounds, VertexBounds = vertexBounds,
                 }.Schedule().Complete();
@@ -136,7 +138,7 @@ namespace Sonoma.Tests
             meshData.Dispose();
             basePoints.Dispose(); baseNormals.Dispose(); heights.Dispose();
             coarsePoints.Dispose(); coarseNormals.Dispose(); coarseHeights.Dispose();
-            splats.Dispose(); coarseSplats.Dispose();
+            climates.Dispose(); coarseClimates.Dispose(); covers.Dispose(); coarseCovers.Dispose();
             heightBounds.Dispose(); vertexBounds.Dispose(); attributes.Dispose();
             return built;
         }

@@ -7,7 +7,7 @@ using Sonoma.Core.Surface;
 namespace Sonoma.Tests
 {
     // Biomes from climate (C4), the per-band amplitude they and ruggedness set (C7), and the
-    // weights' packing into the vertex (C6). UnityEngine-free, so it runs in the harness.
+    // climate's packing into the vertex (M7, C1). UnityEngine-free, so it runs in the harness.
     public class BiomeTests
     {
         static MacroParams Table(int sharpness = 2, float ruggedMin = 0f, float ruggedMax = 0f,
@@ -23,7 +23,7 @@ namespace Sonoma.Tests
             });
         }
 
-        // The shipped four, in MacroTests.Biomes; here only their climates matter.
+        // The shipped table, in MacroTests.BiomeTable; here only its climates matter.
         static MacroParams Shipped(int sharpness = 2) => Table(sharpness, 0f, 0f, MacroTests.BiomeConfigs);
 
         static MacroSample Climate(float t, float m, float rugged = 0.5f)
@@ -45,14 +45,13 @@ namespace Sonoma.Tests
                 for (float t = -80f; t <= 80f; t += 0.97f)
                 for (float m = -0.5f; m <= 1.5f; m += 0.031f)
                 {
-                    float4 w = Biomes.Classify(Climate(t, m), p);
-                    Assert.IsTrue(math.all(w >= 0f), $"sharpness {sharpness} at ({t}, {m}): a negative weight {w}");
-                    worstSum = math.max(worstSum, math.abs(math.csum(w) - 1.0));
+                    var w = Biomes.Classify(Climate(t, m), p);
+                    Assert.IsTrue(math.all(w.Low >= 0f) && math.all(w.High >= 0f),
+                        $"sharpness {sharpness} at ({t}, {m}): a negative weight {w.Low}, {w.High}");
+                    worstSum = math.max(worstSum, math.abs(w.Sum - 1.0));
 
-                    float4 wt = Biomes.Classify(Climate(t + StepT, m), p);
-                    float4 wm = Biomes.Classify(Climate(t, m + StepM), p);
-                    worstStep = math.max(worstStep, math.cmax(math.abs(wt - w)));
-                    worstStep = math.max(worstStep, math.cmax(math.abs(wm - w)));
+                    worstStep = math.max(worstStep, Largest(Biomes.Classify(Climate(t + StepT, m), p), w));
+                    worstStep = math.max(worstStep, Largest(Biomes.Classify(Climate(t, m + StepM), p), w));
                 }
 
                 Assert.Less(worstSum, 1e-5, $"sharpness {sharpness}: the weights do not sum to one");
@@ -68,34 +67,87 @@ namespace Sonoma.Tests
             for (int b = 0; b < MacroTests.BiomeConfigs.Length; b++)
             {
                 var c = MacroTests.BiomeConfigs[b];
-                float4 w = Biomes.Classify(Climate(c.Temperature, c.Moisture), shipped);
-                Assert.Greater(w[b], 0.99f, $"biome {b} on its own centre");
+                Assert.Greater(Biomes.Classify(Climate(c.Temperature, c.Moisture), shipped)[b], 0.99f,
+                    $"biome {b} on its own centre");
             }
         }
 
-        // The shipped table at its shipped scales puts climates where they belong: cold is tundra
-        // however wet, hot and dry is desert, hot and wet is rainforest, temperate is grassland.
+        static float Largest(in BiomeWeights a, in BiomeWeights b)
+            => math.max(math.cmax(math.abs(a.Low - b.Low)), math.cmax(math.abs(a.High - b.High)));
+
+        // M7b: a table of four or fewer classifies to the bits it did when four was the most there
+        // were, so going to eight slots moved no height by itself. Against a frozen copy of M5b's
+        // classifier. Nothing shipped has four any more, so the four are M5b's own.
+        [Test]
+        public void FourBiomesKeepTheirBits()
+        {
+            var all = new[]
+            {
+                new BiomeConfig { Temperature = 15f, Moisture = 0.55f }, new BiomeConfig { Temperature = 27f, Moisture = 0.15f },
+                new BiomeConfig { Temperature = -8f, Moisture = 0.40f }, new BiomeConfig { Temperature = 24f, Moisture = 0.85f },
+            };
+            var rng = new Unity.Mathematics.Random(77u);
+            for (int count = 1; count <= 4; count++)
+            foreach (int sharpness in new[] { 1, 2, 5 })
+            {
+                var some = new BiomeConfig[count];
+                Array.Copy(all, some, count);
+                var p = Table(sharpness, 0f, 0f, some);
+                for (int k = 0; k < 2000; k++)
+                {
+                    float  t = rng.NextFloat(-60f, 60f), m = rng.NextFloat(-0.5f, 1.5f);
+                    float4 was = FrozenClassify(t, m, p);
+                    var    now = Biomes.Classify(t, m, p);
+                    Assert.IsTrue(math.all(math.asuint(was) == math.asuint(now.Low)),
+                        $"{count} biomes, sharpness {sharpness}, at ({t}, {m}): {now.Low}, was {was}");
+                    Assert.IsTrue(math.all(now.High == 0f), $"{count} biomes: weight {now.High} in an empty slot");
+                }
+            }
+        }
+
+        // M5b's Biomes.Classify, as it stood. Do not tidy.
+        static float4 FrozenClassify(float temperature, float moisture, in MacroParams p)
+        {
+            double4 dt = (temperature - (double4)p.BiomeTemperature.c0) * p.InverseTemperatureScale;
+            double4 dm = (moisture    - (double4)p.BiomeMoisture.c0)    * p.InverseMoistureScale;
+            double4 d2 = dt * dt + dm * dm + 1e-4f;
+
+            bool4  used    = new int4(0, 1, 2, 3) < p.BiomeCount;
+            double nearest = math.cmin(math.select(double.MaxValue, d2, used));
+            double4 ratio  = math.select(0.0, nearest / d2, used);
+
+            double4 w = ratio;
+            for (int k = 1; k < p.BiomeSharpness; k++) w *= ratio;
+            return (float4)(w / math.csum(w));
+        }
+
+        // The shipped table at its shipped scales puts climates where they belong: deep cold is ice and
+        // cold is ice or tundra however wet, hot and dry is desert, hot and wet is rainforest, and
+        // between them wetness makes forest of what is grass where it is dry.
         //
-        // The cold half is the one that went wrong. At a moisture scale of 0.25 the whole 0..1
-        // moisture range was four units of climate distance, as much as 60 degrees, so cold, wet
-        // ground at -10 C and moisture 1 sat as near rainforest (24 C, 0.85) as tundra (-8 C, 0.4),
-        // and a planet whose south polar region came out wet drew it as rainforest while the dry
-        // north was tundra. At 0.5, moisture spans two units and temperature dominates the extremes.
+        // The cold half is the one that went wrong. In M5b's table of four, at a moisture scale of
+        // 0.25 the whole 0..1 moisture range was four units of climate distance, as much as 60
+        // degrees, so cold, wet ground at -10 C and moisture 1 sat as near rainforest (24 C, 0.85) as
+        // tundra (-8 C, 0.4), and a planet whose south polar region came out wet drew it as rainforest
+        // while the dry north was tundra. At 0.5, moisture spans two units and temperature dominates
+        // the extremes; and the two cold biomes sit at the middle of the moisture range.
         [Test]
         public void ShippedBiomesFollowClimate()
         {
             var p = Shipped();
-            const int Grassland = 0, Desert = 1, Tundra = 2, Rainforest = 3;
+            int Ice = Slot("Ice"), Tundra = Slot("Tundra"), Desert = Slot("Desert"), Rainforest = Slot("Rainforest");
 
-            void Expect(int biome, float t, float m, string why)
+            void Expect(int biome, float t, float m, string why, int or = -1)
             {
-                float4 w = Biomes.Classify(Climate(t, m), p);
-                Assert.Greater(w[biome], 0.6f, $"{why}: at {t} C, moisture {m}, weights {w}");
+                var w = Biomes.Classify(Climate(t, m), p);
+                Assert.Greater(w[biome] + (or >= 0 ? w[or] : 0f), 0.6f, $"{why}: at {t} C, moisture {m}, weights {w.Low}, {w.High}");
             }
 
             for (float m = 0f; m <= 1.001f; m += 0.1f)
-            for (float t = -40f; t <= -5f; t += 5f)
-                Expect(Tundra, t, m, "cold is tundra at any moisture");
+            {
+                for (float t = -60f; t <= -25f; t += 5f) Assert.AreEqual(Ice, Biomes.Classify(Climate(t, m), p).Largest, $"{t} C, {m}");
+                for (float t = -60f; t <= -12f; t += 4f) Expect(Ice, t, m, "cold is ice or tundra at any moisture", Tundra);
+            }
 
             for (float m = 0f; m <= 0.2001f; m += 0.1f)
             for (float t = 28f; t <= 40f; t += 4f)
@@ -105,7 +157,17 @@ namespace Sonoma.Tests
             for (float t = 22f; t <= 40f; t += 6f)
                 Expect(Rainforest, t, m, "hot and wet is rainforest");
 
-            Expect(Grassland, 15f, 0.5f, "temperate is grassland");
+            Expect(Slot("Grassland"),       14f, 0.30f, "temperate and dry is grassland");
+            Expect(Slot("TemperateForest"), 14f, 0.75f, "temperate and wet is forest");
+            Expect(Slot("Boreal"),           3f, 0.65f, "cool and wet is boreal forest");
+            Expect(Slot("Savanna"),         25f, 0.50f, "hot and between is savanna");
+        }
+
+        static int Slot(string name)
+        {
+            int slot = Array.FindIndex(MacroTests.BiomeTable, b => b.Asset.EndsWith("/" + name + ".asset"));
+            Assert.GreaterOrEqual(slot, 0, $"no biome asset named {name} in the shipped table");
+            return slot;
         }
 
         // No biomes: no weights, and every band gain exactly zero -- the M5a height to the bit.
@@ -114,16 +176,16 @@ namespace Sonoma.Tests
         public void BandGainIsTheIdentityByDefault()
         {
             var none = Table();
-            Assert.AreEqual(float4.zero, Biomes.Classify(Climate(20f, 0.5f), none));
-            var m = Biomes.Modulate(Climate(20f, 0.5f, 0.9f), none, out _);
+            Assert.AreEqual(0f, Biomes.Classify(Climate(20f, 0.5f), none).Sum);
+            var m = Biomes.Modulate(Climate(20f, 0.5f, 0.9f), none);
             Assert.IsTrue(math.all(m.BandGain == 0f), $"no biomes: gain {m.BandGain}");
 
             var flat = Table(2, 0f, 0f, new BiomeConfig { Temperature = 0f, Moisture = 0f },
                                         new BiomeConfig { Temperature = 30f, Moisture = 1f });
             for (float t = -20f; t <= 40f; t += 7f)
             {
-                var g = Biomes.Modulate(Climate(t, 0.4f, 0.7f), flat, out float4 w).BandGain;
-                Assert.IsTrue(math.all(g == 0f), $"unit amplitudes at {t} degrees: gain {g} from weights {w}");
+                var g = Biomes.Modulate(Climate(t, 0.4f, 0.7f), flat).BandGain;
+                Assert.IsTrue(math.all(g == 0f), $"unit amplitudes at {t} degrees: gain {g}");
             }
 
             Assert.IsTrue(math.all(MacroSample.Zero.BandGain == 0f));
@@ -140,7 +202,7 @@ namespace Sonoma.Tests
             var b = new BiomeConfig { Temperature = 30f, Moisture = 1f, Gain = new float3(0.5f, -0.5f, 0f) };
             var p = Table(2, -0.5f, 1f, a, b);
 
-            float3 G(float4 w, float rugged) => Biomes.BandGain(w, rugged, p);
+            float3 G(float4 w, float rugged) => Biomes.BandGain(new BiomeWeights(w), rugged, p);
             float3 only = new float3(0.5f, 1.5f, 2f);                  // a's amplitudes
             Assert.AreEqual(only.x - 1f, G(new float4(1, 0, 0, 0), 0.5f).x, 1e-6, "low band ignores ruggedness");
             Assert.AreEqual(only.y * 0.5f - 1f, G(new float4(1, 0, 0, 0), 0f).y, 1e-6, "mid at no ruggedness");
@@ -158,24 +220,54 @@ namespace Sonoma.Tests
             Assert.AreEqual(3f, p.MaxAmplitude, 1e-6);
         }
 
-        // The weights as the vertex carries them: four bytes, biome 0 lowest, each within half a
-        // step of its weight, and summing to within two steps of 255.
+        // C1: the climate as the vertex carries it. Each half is within half a 16-bit step, the high
+        // byte comes first, what is off the range is clamped to it, and the weights the packed climate
+        // gives are the climate's own to well under a colour byte.
         [Test]
-        public void SplatPacksIntoFourBytes()
+        public void ClimatePacksIntoFourBytes()
         {
             var p   = Shipped();
             var rng = new Unity.Mathematics.Random(31u);
-            for (int k = 0; k < 2000; k++)
+            const float StepT = Biomes.TemperatureSpan / 65535f, StepM = 1f / 65535f;
+            float worst = 0f;
+            for (int k = 0; k < 5000; k++)
             {
-                float4 w = Biomes.Classify(Climate(rng.NextFloat(-40f, 40f), rng.NextFloat(0f, 1f)), p);
-                uint packed = Biomes.Pack(w);
-                float4 back = Biomes.Unpack(packed);
-                Assert.Less(math.cmax(math.abs(back - w)), 0.5f / 255f + 1e-6f, $"{w} packed as {packed:X8}");
-                uint sum = (packed & 0xFF) + ((packed >> 8) & 0xFF) + ((packed >> 16) & 0xFF) + (packed >> 24);
-                Assert.That(sum, Is.InRange(253u, 257u), $"{w} packed to bytes summing to {sum}");
+                float  t = rng.NextFloat(-90f, 60f), m = rng.NextFloat(0f, 1f);
+                float2 back = Biomes.UnpackClimate(Biomes.PackClimate(t, m));
+                Assert.AreEqual(t, back.x, 0.5f * StepT + 2e-5f, $"temperature of ({t}, {m})");
+                Assert.AreEqual(m, back.y, 0.5f * StepM + 1e-7f, $"moisture of ({t}, {m})");
+                worst = math.max(worst, Largest(Biomes.Classify(t, m, p), Biomes.Classify(back.x, back.y, p)));
             }
-            Assert.AreEqual(0x000000FFu, Biomes.Pack(new float4(1, 0, 0, 0)), "biome 0 is the lowest byte");
-            Assert.AreEqual(0xFF000000u, Biomes.Pack(new float4(0, 0, 0, 1)));
+            Assert.Less(worst, 0.5f / 255f, "packing moves a biome weight by a visible step");
+
+            Assert.AreEqual(0x00000000u, Biomes.PackClimate(Biomes.TemperatureMin, 0f));
+            Assert.AreEqual(0x0000FFFFu, Biomes.PackClimate(Biomes.TemperatureMin + Biomes.TemperatureSpan, 0f));
+            Assert.AreEqual(0xFFFF0000u, Biomes.PackClimate(Biomes.TemperatureMin, 1f));
+            Assert.AreEqual(0x00000001u, Biomes.PackClimate(Biomes.TemperatureMin + 256f * StepT, 0f), "the high byte is first");
+            Assert.AreEqual(0x0000FFFFu, Biomes.PackClimate(500f, -1f), "off the range is clamped");
+            Assert.AreEqual(0xFFFF0000u, Biomes.PackClimate(-500f, 2f), "off the range is clamped");
+        }
+
+        // C2: with no erosion and no detail the temperature at the ground is the macro layer's to the
+        // bit; a mountain the detail raises is colder by the lapse rate; ground under zero is not
+        // warmer for its depth; and erosion's cut warms what it lowered, because the generator cooled
+        // by the height before it.
+        [Test]
+        public void LocalTemperatureFollowsTheGroundDrawn()
+        {
+            var p = Shipped();
+            p.LapseRate = 6.5f / 1000f;
+            var m = new MacroSample { Temperature = 11.3f, BaseHeight = 1234.5 };
+
+            Assert.AreEqual(m.Temperature, Biomes.LocalTemperature(m, 1234.5f, p), "the base height itself");
+            Assert.AreEqual(m.Temperature - 6.5f, Biomes.LocalTemperature(m, 2234.5f, p), 1e-4f, "a kilometre up");
+
+            float shore = Biomes.LocalTemperature(m, 0f, p);
+            Assert.AreEqual(m.Temperature + 6.5f * 1.2345f, shore, 1e-4f, "a valley down to zero");
+            Assert.AreEqual(shore, Biomes.LocalTemperature(m, -3000f, p), "the sea floor is no warmer than the shore");
+
+            m.Correction = -500f;   // 500 m cut out of a base height of 1,734.5
+            Assert.AreEqual(m.Temperature + 6.5f * 0.5f, Biomes.LocalTemperature(m, 1234.5f, p), 1e-4f, "an eroded valley");
         }
 
         // C5: the band-gain sum with zero gains is the original sum to the bit, and with gains it
@@ -241,13 +333,17 @@ namespace Sonoma.Tests
         public void BiomeTablesAreValidated()
         {
             var one = new BiomeConfig { Temperature = 10f, Moisture = 0.5f };
-            Assert.Throws<ArgumentOutOfRangeException>(() => Table(2, 0f, 0f, one, one, one, one, one), "five biomes");
+            var nine = new BiomeConfig[Biomes.MaxBiomes + 1];
+            Array.Fill(nine, one);
+            Assert.Throws<ArgumentOutOfRangeException>(() => Table(2, 0f, 0f, nine), "nine biomes");
             Assert.Throws<ArgumentOutOfRangeException>(() => Table(0, 0f, 0f, one), "sharpness 0");
             Assert.Throws<ArgumentOutOfRangeException>(() => Table(2, 0.5f, -0.5f, one), "ruggedness range reversed");
             Assert.Throws<ArgumentOutOfRangeException>(() => Table(2, -2f, 0f, one), "negative ruggedness amplitude");
             var flatten = new BiomeConfig { Temperature = 10f, Gain = new float3(-1.5f, 0f, 0f) };
             Assert.Throws<ArgumentOutOfRangeException>(() => Table(2, 0f, 0f, flatten), "negative band amplitude");
-            Assert.DoesNotThrow(() => Table(2, 0f, 0f, one, one, one, one));
+            var eight = new BiomeConfig[Biomes.MaxBiomes];
+            Array.Fill(eight, one);
+            Assert.DoesNotThrow(() => Table(2, 0f, 0f, eight));
         }
     }
 }

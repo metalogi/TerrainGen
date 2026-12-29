@@ -171,18 +171,17 @@ namespace Sonoma.Tests
             var roots  = SurfaceMath.BuildRoots(m.Surface);
             var texels = new StressSceneTests.TexelReader(new StressSceneTests.LazyTexels(m.Surface, roots, mp, channel));
             var rng    = new Unity.Mathematics.Random(0xC11u);
-            int top    = mp.Layout.LevelCount - 1;
             var h      = new double[Points];
             var t      = new double[Points];
-            var w      = new float4[Points];
+            var w      = new BiomeWeights[Points];
             for (int k = 0; k < Points; k++)
             {
                 double3 p = ContinentMap.AreaUniformPoint(m.Surface, roots, ref rng);
-                h[k] = TerrainHeightFunction.HeightAtPoint(m.Surface, p, m.MaxDepth, hp, mp, texels);
-                SurfaceMath.Locate(m.Surface, p, out int q, out double u, out double v);
-                var sample = MacroSampler.Read(texels, mp, q, top, u, v);
-                t[k] = sample.Temperature;
-                w[k] = Biomes.Classify(sample, mp);
+                // The climate at the ground, which the terrain is coloured by (M7b).
+                var site = SurfaceSite.AtPoint(m.Surface, p, m.MaxDepth, hp, mp, texels);
+                h[k] = site.Height;
+                t[k] = site.Temperature;
+                w[k] = site.Weights;
             }
             double sea = 0.0;
             if (seaShare >= 0.0)
@@ -191,13 +190,13 @@ namespace Sonoma.Tests
                 Array.Sort(sorted);
                 sea = sorted[(int)(seaShare * (Points - 1))];
             }
-            double temperature = 0.0; float4 share = 0f; int land = 0;
+            double temperature = 0.0; var share = new BiomeWeights(); int land = 0;
             for (int k = 0; k < Points; k++)
             {
                 if (h[k] <= sea) continue;
-                land++; temperature += t[k]; share += w[k];
+                land++; temperature += t[k]; share.Low += w[k].Low; share.High += w[k].High;
             }
-            share /= math.max(1, land);
+            share.Low /= math.max(1, land); share.High /= math.max(1, land);
             string biomes = "";
             for (int b = 0; b < mp.BiomeCount; b++)
                 biomes += $"{System.IO.Path.GetFileNameWithoutExtension(MacroTests.BiomeTable[b].Asset)} {share[b]:P0}  ";

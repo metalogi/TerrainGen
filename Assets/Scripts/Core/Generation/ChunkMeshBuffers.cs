@@ -15,23 +15,31 @@ namespace Sonoma.Core.Generation
     {
         public float3 Position;      // chunk-local, relative to the node's Anchor
         public float3 Normal;
-        // Biome weights, UNorm8 x 4, biome 0 in the lowest byte (Biomes.Pack). They took the
-        // eight bytes of a float2 uv nothing read, so the vertex is still 80 bytes.
-        public uint   Splat;
-        // The geomorph target's weights: the coarse job's, at the even vertex and the parent's
-        // macro level. Splat weights morph for the reason elevation does -- fully morphed, three
-        // of every four child cells collapse and the survivor is drawn at the even vertices, so
-        // the vertex's own weights would shade the parent's triangles with values a fine vertex
-        // away, a colour pop at every swap.
-        public uint   MorphSplat;
+        // The local climate, UNorm8 x 4: temperature then moisture, 16 bits each (Biomes.
+        // PackClimate). The shader classifies the biomes from it per fragment, so how many biomes
+        // there are does not touch the vertex (M7, C1). M5b carried four biome weights here. The
+        // water's vertices carry the floor's depth in the same bytes (ChunkMeshLayout.EncodeFloor).
+        public uint   Climate;
+        // The geomorph target's climate: the coarse job's, at the even vertex, the parent's macro
+        // level and the parent's height. It morphs for the reason elevation does -- fully morphed,
+        // three of every four child cells collapse and the survivor is drawn at the even vertices,
+        // so the vertex's own would shade the parent's triangles with values a fine vertex away, a
+        // colour pop at every swap.
+        public uint   MorphClimate;
         public float4 TopoElevation; // xyz = base surface normal, w = height above it
         public float4 MorphPosition; // xyz = geomorph target, w = node depth
         // xyz = geomorph target normal, w = geomorph target elevation. The elevation rides
         // along in the spare component because the shader shades by elevation as well as
         // drawing by position: without it a fully morphed chunk is shaded with its fine
         // elevation while drawn with its coarse geometry, and the band blend shifts at the
-        // swap. 80 bytes a vertex rather than 76, which is the price of that.
+        // swap. 4 bytes a vertex is the price of that.
         public float4 MorphNormalElevation;
+        // UNorm8 x 4: forest density and wetness, then the geomorph target's (CoverFields.Pack; M7,
+        // C3). 0 in the water. The last 4 of the vertex's 84 bytes, in TEXCOORD4 because the enum's
+        // order puts it here.
+        public uint   Cover;
+
+        public const int SizeInBytes = 84;
     }
 
     // The Unity-side half of the mesh layout: the vertex descriptor set and the index format.
@@ -54,6 +62,7 @@ namespace Sonoma.Core.Generation
             new VertexAttributeDescriptor(VertexAttribute.TexCoord1, VertexAttributeFormat.Float32, 4),
             new VertexAttributeDescriptor(VertexAttribute.TexCoord2, VertexAttributeFormat.Float32, 4),
             new VertexAttributeDescriptor(VertexAttribute.TexCoord3, VertexAttributeFormat.Float32, 4),
+            new VertexAttributeDescriptor(VertexAttribute.TexCoord4, VertexAttributeFormat.UNorm8,  4),
         };
 
         // There is no shared index cache: GenerationScheduler builds and owns its index buffers,

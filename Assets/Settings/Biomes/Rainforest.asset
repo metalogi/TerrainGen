@@ -13,8 +13,11 @@ MonoBehaviour:
   m_Name: Rainforest
   m_EditorClassIdentifier: Sonoma.Core::Sonoma.Systems.Configuration.BiomeDefinition
   Color: {r: 0.12, g: 0.33, b: 0.13, a: 1}
-  Temperature: 24
-  Moisture: 0.85
+  Temperature: 26
+  Moisture: 0.9
   LowAmplitude: 0.8
   MidAmplitude: 0.8
   HighAmplitude: 0.6
+  Forest: 0.98
+  Grass: 0.3
+  Rock: 0.05

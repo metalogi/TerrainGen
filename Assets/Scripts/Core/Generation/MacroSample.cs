@@ -40,10 +40,16 @@ namespace Sonoma.Core.Generation
         public float3 BandGain;
 
         // How much water passes here, 0..1 (M5c, E4): 0 a ridge, 1 a river draining a root quad's
-        // area. Set from MacroSampler.ReadWetness by whatever uses it -- M5c-2's gully term -- and
-        // left 0 by MacroSampler.Read, so the sample jobs pay nothing for it until then. Its default
-        // 0 means "no erosion data" and must leave everything it drives at its identity (C5).
+        // area. Set from MacroSampler.ReadDrainage by whatever uses it -- M5c-2's gully term and
+        // M7b's cover -- and left 0 by MacroSampler.Read, so the sample jobs pay nothing for it until
+        // then. Its default 0 means "no erosion data" and must leave everything it drives at its
+        // identity (C5).
         public float Wetness;
+
+        // Erosion's correction D, in metres: what it added to the base height, below zero where it
+        // cut. Read with the wetness. BaseHeight less this is the height the generator took the
+        // temperature at (Biomes.LocalTemperature), and 0 leaves it BaseHeight.
+        public float Correction;
 
         public static MacroSample Zero => default;
     }

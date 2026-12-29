@@ -4,9 +4,11 @@ using Sonoma.Core.Generation;
 
 namespace Sonoma.Systems.Configuration
 {
-    // One biome: where it sits in climate, how it scales the detail noise, and its colour.
-    // A MacroLayerSettings lists up to four. Biomes are classified per vertex from the macro
-    // layer's temperature and moisture (Biomes.Classify), never stored in the maps.
+    // One biome: where it sits in climate, how it scales the detail noise, its colour, and what
+    // grows on it. A MacroLayerSettings lists up to eight. Biomes are classified from temperature
+    // and moisture (Biomes.Classify), never stored in the maps: the macro layer's for the terrain's
+    // shape, and the temperature at the ground for its colour and cover, so a warm biome's
+    // mountains are shaped by it and capped with snow (M7b).
     [CreateAssetMenu(fileName = "Biome", menuName = "Sonoma/Biome Definition")]
     public class BiomeDefinition : ScriptableObject
     {
@@ -35,6 +37,18 @@ namespace Sonoma.Systems.Configuration
         [Min(0f)]
         public float HighAmplitude = 1f;
 
+        [Header("Cover, before slope, treeline and shore (CoverSettings)")]
+        [Tooltip("How much of the ground is forest here, 0..1.")]
+        [Range(0f, 1f)]
+        public float Forest = 0f;
+        [Tooltip("How much of the open ground grows grass, 0..1.")]
+        [Range(0f, 1f)]
+        public float Grass = 0f;
+        [Tooltip("How much of the flat ground is bare rock and stones, 0..1. Steep ground is rock in " +
+                 "every biome.")]
+        [Range(0f, 1f)]
+        public float Rock = 0f;
+
         // Amplitudes are what an inspector should show; the runtime stores gains relative to one,
         // so that a default is the identity (C5).
         public BiomeConfig ToConfig() => new BiomeConfig
@@ -42,6 +56,7 @@ namespace Sonoma.Systems.Configuration
             Temperature = Temperature,
             Moisture    = Moisture,
             Gain        = new float3(LowAmplitude - 1f, MidAmplitude - 1f, HighAmplitude - 1f),
+            Cover       = new float3(Forest, Rock, Grass),
         };
     }
 }

@@ -419,7 +419,7 @@ namespace Sonoma.Tests
 
             // The tree converges on the whole tile at this height, so the peak is this tally.
             int    grids = LodSelector.GridCount(counts[0], counts[1], counts[2]);
-            double mb    = grids * (double)ChunkMeshLayout.VertexCount(Resolution) * 80.0 / 1048576.0;
+            double mb    = grids * (double)ChunkMeshLayout.VertexCount(Resolution) * TerrainVertex.SizeInBytes / 1048576.0;
             LogAssert.Expect(LogType.Log, new Regex(Regex.Escape(
                 $"Land {counts[0]}, Coast {counts[1]}, Ocean {counts[2]}. Their {grids} grids hold {mb:F1} MB")));
             _selector.Dispose();

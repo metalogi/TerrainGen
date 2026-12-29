@@ -45,7 +45,8 @@ namespace Sonoma.Core.Generation
             return p;
         }
 
-        int BandEnd(double edge) => math.clamp(FloorLog2(OctaveWavelength0 / edge) + 1, 0, OctaveCount);
+        // Public for CoverParams, which counts the octaves its slope takes the same way.
+        public int BandEnd(double edge) => math.clamp(FloorLog2(OctaveWavelength0 / edge) + 1, 0, OctaveCount);
 
         // Close-up roughness (C10): octaves 0 .. CrossoverOctave-1 fall off by Persistence and
         // the finer ones by FinePersistence. Create sets FinePersistence to Persistence, which
@@ -245,7 +246,8 @@ namespace Sonoma.Core.Generation
         // The number of octaves strictly longer than the wavelength: BandEnd counts those at least
         // as long, so where the ratio is an exact power of two the octave at the edge is dropped.
         // Read off the exponent and mantissa, never a log, for K0's reason.
-        int LongerThan(double edge)
+        // Public for CoverParams, whose clearings start at the first octave no longer than theirs.
+        public int LongerThan(double edge)
         {
             double ratio = OctaveWavelength0 / edge;
             if (!(ratio > 1.0)) return 0;

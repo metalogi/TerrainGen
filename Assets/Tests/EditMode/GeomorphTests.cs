@@ -47,6 +47,16 @@ namespace Sonoma.Tests
         [TearDown]
         public void TearDown() => ChunkJobRunner.DisposeIndices();
 
+        // The shipped shaping over this test's small world: a slope wavelength and clearings among its
+        // octaves, 4,096 m to 2 m, and ground at sea level or under wooded too.
+        static CoverConfig Cover()
+        {
+            var c = MacroTests.CoverConfig;
+            c.SlopeWavelength = 300.0; c.ClearingWavelength = 600.0; c.SeaLevel = -2000.0;
+            c.ForestSlopeStart = 0.5f; c.ForestSlopeEnd = 3f;
+            return c;
+        }
+
         // The milestone's headline test.
         //
         // Two claims, and both matter. The first is that each child vertex's morph target is
@@ -60,7 +70,7 @@ namespace Sonoma.Tests
         // the invariant also needs the coarse job to read the *parent's* macro level -- the
         // child's own level carries one more macro octave, and every swap up to the top level
         // would pop by it. The child here is at depth 3, the top of a four-level pyramid, where
-        // the two levels differ. With biomes, the band gains and the splat weights come from that
+        // the two levels differ. With biomes, the band gains and the climate come from that
         // level too: the morph target's weights are the parent's, byte for byte (C6), and its
         // height carries the parent's band gains.
         [Test]
@@ -79,11 +89,12 @@ namespace Sonoma.Tests
                 MoistureNoise = 1.5f, RuggednessNoise = 1.5f, Seed = 7u,
                 Biomes = new[]
                 {
-                    new BiomeConfig { Temperature = 10f, Moisture = 0.3f, Gain = new float3(-0.2f, -0.5f, 0.2f) },
-                    new BiomeConfig { Temperature = 20f, Moisture = 0.3f, Gain = new float3(0.3f, 0.0f, -0.4f) },
-                    new BiomeConfig { Temperature = 10f, Moisture = 0.7f, Gain = new float3(0.0f, 0.4f, 0.0f) },
-                    new BiomeConfig { Temperature = 20f, Moisture = 0.7f, Gain = new float3(-0.5f, 0.2f, 0.5f) },
+                    new BiomeConfig { Temperature = 10f, Moisture = 0.3f, Gain = new float3(-0.2f, -0.5f, 0.2f), Cover = new float3(0.3f, 0.2f, 0.5f) },
+                    new BiomeConfig { Temperature = 20f, Moisture = 0.3f, Gain = new float3(0.3f, 0.0f, -0.4f), Cover = new float3(0.9f, 0.2f, 0.5f) },
+                    new BiomeConfig { Temperature = 10f, Moisture = 0.7f, Gain = new float3(0.0f, 0.4f, 0.0f), Cover = new float3(0.6f, 0.2f, 0.5f) },
+                    new BiomeConfig { Temperature = 20f, Moisture = 0.7f, Gain = new float3(-0.5f, 0.2f, 0.5f), Cover = new float3(0.7f, 0.2f, 0.5f) },
                 },
+                Cover = Cover(),
                 BiomeSharpness = 2, TemperatureScale = 5f, MoistureScale = 0.25f,
                 RuggednessGainMin = -0.5f, RuggednessGainMax = 0.5f,
             };
@@ -97,14 +108,19 @@ namespace Sonoma.Tests
             var flat  = Build(new NodeId(0, Depth, 1, 2), none);
             var hilly = Build(new NodeId(0, Depth, 1, 2), macro);
             int moved = 0;
-            var splats = new System.Collections.Generic.HashSet<uint>();
+            var climates = new System.Collections.Generic.HashSet<uint>();
             for (int k = 0; k < Resolution * Resolution; k++)
             {
                 if (math.abs(hilly.Verts[k].TopoElevation.w - flat.Verts[k].TopoElevation.w) > 1f) moved++;
-                splats.Add(hilly.Verts[k].Splat);
+                climates.Add(hilly.Verts[k].Climate);
             }
             Assert.Greater(moved, Resolution * Resolution / 2, "the macro layer barely changes the heights");
-            Assert.Greater(splats.Count, Resolution, "the biome weights barely vary across the chunk");
+            Assert.Greater(climates.Count, Resolution, "the climate barely varies across the chunk");
+            var covers = new System.Collections.Generic.HashSet<uint>();
+            for (int k = 0; k < Resolution * Resolution; k++) covers.Add(hilly.Verts[k].Cover & 0xFFFFu);
+            Assert.Greater(covers.Count, 10, "the cover barely varies across the chunk");
+            Assert.IsTrue(System.Array.TrueForAll(flat.Verts, v => v.Cover == 0u && v.Climate == 0u && v.MorphClimate == 0u),
+                "a world with no macro layer carries climate or cover");
 
             CheckChildAtFullMorphEqualsParent(macro, "a four-level macro layer with biomes");
 
@@ -289,9 +305,13 @@ namespace Sonoma.Tests
                     // And the biome weights the shader blends towards are the parent's own, byte
                     // for byte, for the same reason: without them the colour pops at the swap
                     // where the geometry does not.
-                    Assert.AreEqual(pv.Splat, cv.MorphSplat,
-                        $"{label}, quadrant {q} vertex ({i},{j}): morph splat {cv.MorphSplat:X8} is not " +
-                        $"the parent's {pv.Splat:X8}");
+                    Assert.AreEqual(pv.Climate, cv.MorphClimate,
+                        $"{label}, quadrant {q} vertex ({i},{j}): morph climate {cv.MorphClimate:X8} is not " +
+                        $"the parent's {pv.Climate:X8}");
+                    // The cover's morph half too (M7, C3).
+                    Assert.AreEqual(pv.Cover & 0xFFFFu, cv.Cover >> 16,
+                        $"{label}, quadrant {q} vertex ({i},{j}): morph cover {cv.Cover >> 16:X4} is not " +
+                        $"the parent's {pv.Cover & 0xFFFFu:X4}");
                 }
 
                 // Claim 2: the fully morphed child triangulates exactly as the parent does.
@@ -366,9 +386,9 @@ namespace Sonoma.Tests
                 Assert.AreEqual(sea, cv.TopoElevation.w, $"{label}, water vertex ({i},{j}): elevation");
                 // ocean-b, B5: the floor morphs too, so the child's morph-target floor is the parent's
                 // own floor at that vertex, byte for byte.
-                Assert.AreEqual(pv.Splat, cv.MorphSplat,
+                Assert.AreEqual(pv.Climate, cv.MorphClimate,
                     $"{label}, water vertex ({i},{j}): the morph target's floor is not the parent's floor");
-                if (cv.Splat != 0u) floors++;
+                if (cv.Climate != 0u) floors++;
             }
             Assert.Greater(floors, R, $"{label}: almost every water vertex is on dry ground, so the floor is barely tested");
 
@@ -504,14 +524,15 @@ namespace Sonoma.Tests
                 "the ocean does not include the waves");
         }
 
-        // C6 and C9, from the shader source: ForwardLit reads the biome weights and their morph
+        // C6 and C9, and M7's C1, from the shader source: ForwardLit reads the climate and its morph
         // target only under _SONOMA_BIOMES, a local shader_feature, and blends them on the same
-        // k as the geometry. Colour is read only there, so the other passes stay as they were.
-        // A source check, like the one above, because every way this goes wrong is silent: an
-        // unmorphed splat pops colour at the swap, a global keyword leaks between scenes in the
-        // Editor, and a multi_compile builds the variant for SampleScene's material too.
+        // k as the geometry, unpacked first, since the bytes of a 16-bit value do not blend. Colour is
+        // read only there, so the other passes stay as they were. A source check, like the one
+        // above, because every way this goes wrong is silent: an unmorphed climate pops colour at
+        // the swap, a global keyword leaks between scenes in the Editor, and a multi_compile builds
+        // the variant for SampleScene's material too.
         [Test]
-        public void ShaderMorphsTheSplat()
+        public void ShaderMorphsTheClimate()
         {
             string source = ShaderSource.Load("SonomaTerrainTriplanar.shader");
 
@@ -524,18 +545,19 @@ namespace Sonoma.Tests
                 "the biome path must be a local shader_feature, not a global or a multi_compile");
             // Both declarations inside one #if block -- [^#] keeps the match from running past its
             // #endif, and lets the declarations carry trailing comments.
-            StringAssert.IsMatch(@"#if defined\(_SONOMA_BIOMES\)[^#]*float4 splat\s*:\s*COLOR;[^#]*float4 morphSplat\s*:\s*TEXCOORD0;[^#]*#endif",
+            StringAssert.IsMatch(@"#if defined\(_SONOMA_BIOMES\)[^#]*float4 climate\s*:\s*COLOR;[^#]*float4 morphClimate\s*:\s*TEXCOORD0;[^#]*#endif",
                 lit, "ForwardLit does not read COLOR and TEXCOORD0 under the keyword");
-            StringAssert.IsMatch(@"o\.splat\s*=\s*lerp\(input\.splat,\s*input\.morphSplat,\s*k\)", lit,
-                "the splat is not blended towards its morph target on the morph's k");
-            StringAssert.Contains("_SonomaBiomeColors", lit, "the ground colour does not read the biome colours");
+            StringAssert.IsMatch(@"o\.climate\s*=\s*lerp\(SonomaUnpackClimate\(input\.climate\),\s*SonomaUnpackClimate\(input\.morphClimate\),\s*k\)", lit,
+                "the climate is not blended towards its morph target on the morph's k");
+            StringAssert.Contains("SonomaBiomeColor(input.climate)", lit, "the ground colour does not read the biome colours");
 
             // The colours are a global, outside the per-material constant buffer.
             int cbStart = source.IndexOf("CBUFFER_START(UnityPerMaterial)", System.StringComparison.Ordinal);
             int cbEnd   = source.IndexOf("CBUFFER_END", cbStart, System.StringComparison.Ordinal);
             StringAssert.DoesNotContain("_SonomaBiomeColors", source.Substring(cbStart, cbEnd - cbStart),
                 "_SonomaBiomeColors is in UnityPerMaterial; it is a global TerrainRoot pushes");
-            StringAssert.Contains("float4 _SonomaBiomeColors[4];", source);
+            StringAssert.Contains($"#define SONOMA_MAX_BIOMES {Biomes.MaxBiomes} ", source, "the shader's table is another size");
+            StringAssert.Contains("float4 _SonomaBiomeColors[SONOMA_MAX_BIOMES];", source);
 
             foreach (string pass in new[] { "ShadowCaster", "DepthOnly", "DepthNormals" })
             {

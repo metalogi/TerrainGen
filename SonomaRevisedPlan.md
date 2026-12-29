@@ -309,6 +309,7 @@ Each milestone ends with something runnable and a test that would catch regressi
   Measure each step with Tools → Sonoma → Export Profiler Capture (`Assets/Editor/ProfilerCaptureExport.cs`).
 
 ### M7 — Content (original Phase 5, unchanged in scope)
+- **Plan: `Docs/M7_Content_Plan.md`** (2026-12-28), which splits this into M7a to M7g, starting with a forest spike.
 - Vegetation and rock scattering from the same deterministic per-node RNG, driven by biome density curves and slope.
 - Shader parameter generation, biome library.
 - **Forests from the Forest Tile Generator's tiles (added 2026-11-16).** Forests are drawn from pre-generated pine forest tiles rather than scattered tree by tree; scattering stays for the rest of the vegetation and for rocks. The generator is a Blender pipeline in `G:\GSD\gsd-sandbox` that turns a 64-bit key into a 32 m tile with LOD0–LOD4. The assessment and outline are in `Docs/Forest_Outline.md`. In short:

@@ -38,12 +38,14 @@ namespace Sonoma.Core.Generation
         [ReadOnly] public NativeArray<double3> BasePoints;
         [ReadOnly] public NativeArray<float3>  BaseNormals;
         [ReadOnly] public NativeArray<float>   Heights;
-        [ReadOnly] public NativeArray<uint>    Splats;
+        [ReadOnly] public NativeArray<uint>    Climates;
+        [ReadOnly] public NativeArray<ushort>  Covers;
 
         [ReadOnly] public NativeArray<double3> CoarseBasePoints;
         [ReadOnly] public NativeArray<float3>  CoarseBaseNormals;
         [ReadOnly] public NativeArray<float>   CoarseHeights;
-        [ReadOnly] public NativeArray<uint>    CoarseSplats;
+        [ReadOnly] public NativeArray<uint>    CoarseClimates;
+        [ReadOnly] public NativeArray<ushort>  CoarseCovers;
 
         // ChunkMeshBuffers.VertexAttributes, and the shared index buffers for this resolution and
         // winding: the single one, and the doubled one a Coast chunk draws (A7). Without an ocean
@@ -200,10 +202,11 @@ namespace Sonoma.Core.Generation
                 {
                     Position      = pos,
                     Normal        = n,
-                    Splat         = Splats[s],
-                    // The even vertex's weights from the coarse job, as the position and the
+                    Climate       = Climates[s],
+                    // The even vertex's climate from the coarse job, as the position and the
                     // elevation are: what the parent draws there.
-                    MorphSplat    = CoarseSplats[cs],
+                    MorphClimate  = CoarseClimates[cs],
+                    Cover         = Covers[s] | ((uint)CoarseCovers[cs] << 16),
                     TopoElevation = new float4(baseN, h),
                     MorphPosition = new float4(CoarseLocal(cs), Depth),
                     // The coarse height, not the fine one: this is what the shader blends
@@ -237,8 +240,8 @@ namespace Sonoma.Core.Generation
                 {
                     Position      = (float3)(BasePoints[s] + (double3)(baseN * sea) - Anchor),
                     Normal        = baseN,
-                    Splat         = ChunkMeshLayout.EncodeFloor(sea, Heights[s]),
-                    MorphSplat    = ChunkMeshLayout.EncodeFloor(sea, CoarseHeights[cs]),
+                    Climate       = ChunkMeshLayout.EncodeFloor(sea, Heights[s]),
+                    MorphClimate  = ChunkMeshLayout.EncodeFloor(sea, CoarseHeights[cs]),
                     TopoElevation = new float4(baseN, sea),
                     MorphPosition = new float4(
                         (float3)(CoarseBasePoints[cs] + (double3)(CoarseBaseNormals[cs] * sea) - Anchor), Depth),
@@ -250,7 +253,7 @@ namespace Sonoma.Core.Generation
         // Skirts: one duplicated row per edge of the grid at vertex b, pushed along the inward
         // base normal by drop. The terrain's drop is sized from its own relief, the water's from
         // the curve and the waves. The water's bottom row carries the skirt flag in COLOR, which the
-        // ocean shader leaves undisplaced by the waves; the terrain passes 0 and its splat is untouched.
+        // ocean shader leaves undisplaced by the waves; the terrain passes 0 and its climate is untouched.
         void WriteSkirts(NativeArray<TerrainVertex> verts, int b, float drop, uint bottomFlag = 0u)
         {
             int R = Resolution;
@@ -258,7 +261,7 @@ namespace Sonoma.Core.Generation
             for (int k = 0; k < R; k++)
             {
                 var v = verts[b + ChunkMeshLayout.SkirtTopIndex(R, edge, k)];
-                v.Splat    |= bottomFlag;
+                v.Climate  |= bottomFlag;
                 v.Position -= v.TopoElevation.xyz * drop;
                 // The morph target moves with it, so a morphing skirt stays attached to a
                 // morphing edge instead of tearing away from it.

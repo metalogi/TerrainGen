@@ -234,7 +234,7 @@ namespace Sonoma.Tests
                 SurfaceMath.Locate(s, point, out int quad, out double u, out double v);
 
                 // By hand, from the primitives: the sample, its wetness at the same level, the height.
-                var   sample  = Biomes.Modulate(MacroSampler.Read(maps, mp, quad, level, u, v), mp, out _);
+                var   sample  = Biomes.Modulate(MacroSampler.Read(maps, mp, quad, level, u, v), mp);
                 float wetness = MacroSampler.ReadWetness(maps, mp, quad, level, u, v);
                 sample.Wetness = wetness;
                 float expected = TerrainHeightFunction.Height(point, oct, sample, wet);
@@ -252,12 +252,12 @@ namespace Sonoma.Tests
                 }
 
                 // The helper both jobs call: wetness at the level it is given, none short of the start.
-                var atLevel = TerrainHeightFunction.Macro(maps, mp, wet, quad, level - 1, u, v, oct, out _);
+                var atLevel = TerrainHeightFunction.Macro(maps, mp, wet, quad, level - 1, u, v, oct);
                 Assert.AreEqual(MacroSampler.ReadWetness(maps, mp, quad, level - 1, u, v), atLevel.Wetness, "wetness at the given level");
                 if (atLevel.Wetness != wetness) levelsDiffer++;
-                Assert.AreEqual(0f, TerrainHeightFunction.Macro(maps, mp, wet, quad, level, u, v, wet.GullyStartOctave - 1, out _).Wetness,
+                Assert.AreEqual(0f, TerrainHeightFunction.Macro(maps, mp, wet, quad, level, u, v, wet.GullyStartOctave - 1).Wetness,
                     "wetness read for a band limit short of the damped octaves");
-                Assert.AreEqual(0f, TerrainHeightFunction.Macro(maps, mp, dry, quad, level, u, v, oct, out _).Wetness,
+                Assert.AreEqual(0f, TerrainHeightFunction.Macro(maps, mp, dry, quad, level, u, v, oct).Wetness,
                     "wetness read with the wet-floor damping off");
             }
             TestContext.WriteLine($"{wetPoints} of 2000 points wetter than 0.2, {moved} of them moved; levels differ at {levelsDiffer}");

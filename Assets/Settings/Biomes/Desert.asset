@@ -13,8 +13,11 @@ MonoBehaviour:
   m_Name: Desert
   m_EditorClassIdentifier: Sonoma.Core::Sonoma.Systems.Configuration.BiomeDefinition
   Color: {r: 0.82, g: 0.7, b: 0.45, a: 1}
-  Temperature: 27
-  Moisture: 0.15
+  Temperature: 28
+  Moisture: 0.1
   LowAmplitude: 0.6
   MidAmplitude: 0.4
   HighAmplitude: 0.8
+  Forest: 0
+  Grass: 0.05
+  Rock: 0.45

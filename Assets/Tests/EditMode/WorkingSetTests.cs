@@ -39,7 +39,8 @@ namespace Sonoma.Tests
         NativeArray<double3>[] _points;
         NativeArray<float3>[]  _normals;
         NativeArray<float>[]   _heights;
-        NativeArray<uint>[]    _splats;
+        NativeArray<uint>[]    _climates;
+        NativeArray<ushort>[]  _covers;
         MacroMaps              _macro;   // SampleScene has no macro layer; the jobs need an array anyway
         readonly JobHandle[]   _handles = new JobHandle[Batch];
 
@@ -65,13 +66,15 @@ namespace Sonoma.Tests
             _points  = new NativeArray<double3>[Batch];
             _normals = new NativeArray<float3>[Batch];
             _heights = new NativeArray<float>[Batch];
-            _splats  = new NativeArray<uint>[Batch];
+            _climates  = new NativeArray<uint>[Batch];
+            _covers  = new NativeArray<ushort>[Batch];
             for (int k = 0; k < Batch; k++)
             {
                 _points[k]  = new NativeArray<double3>(samples, Allocator.Persistent);
                 _normals[k] = new NativeArray<float3>(samples, Allocator.Persistent);
                 _heights[k] = new NativeArray<float>(samples, Allocator.Persistent);
-                _splats[k]  = new NativeArray<uint>(samples, Allocator.Persistent);
+                _climates[k]  = new NativeArray<uint>(samples, Allocator.Persistent);
+                _covers[k]  = new NativeArray<ushort>(samples, Allocator.Persistent);
             }
         }
 
@@ -83,7 +86,8 @@ namespace Sonoma.Tests
                 if (_points[k].IsCreated)  _points[k].Dispose();
                 if (_normals[k].IsCreated) _normals[k].Dispose();
                 if (_heights[k].IsCreated) _heights[k].Dispose();
-                if (_splats[k].IsCreated)  _splats[k].Dispose();
+                if (_climates[k].IsCreated)  _climates[k].Dispose();
+                if (_covers[k].IsCreated)  _covers[k].Dispose();
             }
             _macro?.Dispose();
         }
@@ -215,7 +219,8 @@ namespace Sonoma.Tests
                         BasePoints  = _points[k],
                         BaseNormals = _normals[k],
                         Heights     = _heights[k],
-                        Splats      = _splats[k],
+                        Climates      = _climates[k],
+                        Covers      = _covers[k],
                     }.Schedule(g * g, 64);
                 }
                 JobHandle.ScheduleBatchedJobs();
