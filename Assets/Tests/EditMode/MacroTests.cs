@@ -69,17 +69,31 @@ namespace Sonoma.Tests
 
         internal static readonly (string Asset, float3 Color, BiomeConfig Config)[] BiomeTable =
         {
-            ("Assets/Settings/Biomes/Grassland.asset",  new float3(0.36f, 0.52f, 0.22f), Biome(15f,  0.55f, 0.7f, 0.6f, 0.7f)),
-            ("Assets/Settings/Biomes/Desert.asset",     new float3(0.82f, 0.70f, 0.45f), Biome(27f,  0.15f, 0.6f, 0.4f, 0.8f)),
-            ("Assets/Settings/Biomes/Tundra.asset",     new float3(0.70f, 0.72f, 0.70f), Biome(-8f,  0.40f, 1.0f, 0.9f, 0.9f)),
-            ("Assets/Settings/Biomes/Rainforest.asset", new float3(0.12f, 0.33f, 0.13f), Biome(24f,  0.85f, 0.8f, 0.8f, 0.6f)),
+            ("Assets/Settings/Biomes/Ice.asset",             new float3(0.90f, 0.93f, 0.96f), Biome(-22f, 0.50f, 1.0f, 0.9f, 0.6f, 0f,    0.2f,  0f)),
+            ("Assets/Settings/Biomes/Tundra.asset",          new float3(0.50f, 0.48f, 0.36f), Biome(-7f,  0.50f, 1.0f, 0.9f, 0.9f, 0f,    0.4f,  0.4f)),
+            ("Assets/Settings/Biomes/Boreal.asset",          new float3(0.22f, 0.33f, 0.20f), Biome(4f,   0.65f, 0.9f, 0.8f, 0.8f, 0.85f, 0.2f,  0.3f)),
+            ("Assets/Settings/Biomes/TemperateForest.asset", new float3(0.24f, 0.42f, 0.17f), Biome(13f,  0.70f, 0.8f, 0.7f, 0.7f, 0.8f,  0.1f,  0.5f)),
+            ("Assets/Settings/Biomes/Grassland.asset",       new float3(0.36f, 0.52f, 0.22f), Biome(13f,  0.30f, 0.7f, 0.6f, 0.7f, 0.08f, 0.08f, 0.95f)),
+            ("Assets/Settings/Biomes/Savanna.asset",         new float3(0.62f, 0.56f, 0.28f), Biome(25f,  0.45f, 0.7f, 0.5f, 0.7f, 0.18f, 0.15f, 0.8f)),
+            ("Assets/Settings/Biomes/Desert.asset",          new float3(0.82f, 0.70f, 0.45f), Biome(28f,  0.10f, 0.6f, 0.4f, 0.8f, 0f,    0.45f, 0.05f)),
+            ("Assets/Settings/Biomes/Rainforest.asset",      new float3(0.12f, 0.33f, 0.13f), Biome(26f,  0.90f, 0.8f, 0.8f, 0.6f, 0.98f, 0.05f, 0.3f)),
+        };
+
+        // Assets/Settings/Cover.asset, which every scene with biomes shares, at a sea level of 0. A
+        // hand copy too; no pinned figure reads it, since cover changes no height.
+        internal const string CoverAsset = "Assets/Settings/Cover.asset";
+        internal static readonly CoverConfig CoverConfig = new CoverConfig
+        {
+            SlopeWavelength = 150.0, ForestSlopeStart = 0.45f, ForestSlopeEnd = 0.8f, RockSlopeStart = 0.35f, RockSlopeEnd = 0.75f,
+            TreelineCold = -4f, TreelineWarm = 0f, ShoreClear = 2f, ShoreFull = 12f, WetForest = 0.5f,
+            ClearingWavelength = 2500.0, ClearingOctaves = 3, ClearingStrength = 1.5f, ForestShade = 0.7f, Seed = 4242u,
         };
 
         internal static BiomeConfig[] BiomeConfigs => Array.ConvertAll(BiomeTable, b => b.Config);
 
         // From amplitudes, as the assets hold them, to gains relative to one, as the runtime does.
-        static BiomeConfig Biome(float t, float m, float low, float mid, float high)
-            => new BiomeConfig { Temperature = t, Moisture = m, Gain = new float3(low, mid, high) - 1f };
+        static BiomeConfig Biome(float t, float m, float low, float mid, float high, float forest, float rock, float grass)
+            => new BiomeConfig { Temperature = t, Moisture = m, Gain = new float3(low, mid, high) - 1f, Cover = new float3(forest, rock, grass) };
 
         internal sealed class SceneMacro
         {
@@ -163,6 +177,12 @@ namespace Sonoma.Tests
             // Demand returns it, flattened, for an eroded scene in place of the sum of C and C_m.
             public double         ErodedCombinedRelief;
 
+            // The shared cover at this scene's sea level, which erosion's base level is (ocean-a, A3).
+            CoverConfig SceneCover
+            {
+                get { var c = CoverConfig; c.SeaLevel = Erosion?.BaseLevel ?? 0f; return c; }
+            }
+
             public MacroConfig ErodedConfig
             {
                 get { var c = Config; c.Erosion = Erosion; return c; }
@@ -178,7 +198,7 @@ namespace Sonoma.Tests
                 PoleTemperature = PoleTemperature, LapseRate = SceneLapseRate, TemperatureNoise = TemperatureNoise,
                 MoistureNoise = MoistureNoise, RuggednessNoise = RuggednessNoise,
                 RuggednessShift = RuggednessCentre - 0.5f, Seed = MacroSeed,
-                Biomes = BiomeConfigs, BiomeSharpness = BiomeSharpness,
+                Biomes = BiomeConfigs, BiomeSharpness = BiomeSharpness, Cover = SceneCover,
                 TemperatureScale = TemperatureScale, MoistureScale = MoistureScale,
                 RuggednessGainMin = RuggednessMin - 1f, RuggednessGainMax = RuggednessMax - 1f,
                 Continents = Continents,
@@ -221,7 +241,8 @@ namespace Sonoma.Tests
                              LowBandEdge = 150000.0, MidBandEdge = 5000.0, RuggednessMin = 0.3f, RuggednessMax = 3.3f,
                              // Eroded (E5, 2026-10-25): C_m 63.7 at its roughest (depth 12), the channels
                              // steepening the base height, so 96 from 81 (ReliefMeasurements.ErodedMacroReliefFactor).
-                             RuggednessCentre = 0.2f, ReliefFactor = 96.0,
+                             // With M7b's eight biomes (2026-12-28) 71.5 (depth 12), so 107.
+                             RuggednessCentre = 0.2f, ReliefFactor = 107.0,
                              ContinentAsset = "Assets/Settings/EarthContinents.asset",
                              // Erosion (2026-10-25, amendment 8): the ring's 21 texels of incision on 28.7 km
                              // texels, 600 km. Breaching at 2,000 m left basins it filled by up to 533 m;
@@ -229,8 +250,9 @@ namespace Sonoma.Tests
                              // cut 89 m at the median and 547 at the 99th percentile, rivers 8.1x the
                              // median, 2,270 m at most, and land 30.6% -> 30.2%.
                              ErosionAsset = "Assets/Settings/EarthErosion.asset", ErodedMaxAbsBaseHeight = 7042.6650390625,
-                             // E5: 0.7495 of the node at its roughest (depth 19), 20,000 nodes a depth.
-                             ErodedCombinedRelief = 1.1243,
+                             // E5: 0.7495 of the node at its roughest (depth 19), 20,000 nodes a depth. With M5c-2's
+                             // gullies and M7b's biomes (2026-12-28) 0.5817 (depth 14).
+                             ErodedCombinedRelief = 0.8725,
                              Erosion = new ErosionConfig { Iterations = 30, IncisionDepth = 600000f, AreaExponent = 0.45f,
                                                            Diffusion = 0.002f, BaseLevel = 0f, MinOutletArea = 0f,
                                                            BreachDepth = 4000f } },
@@ -244,8 +266,9 @@ namespace Sonoma.Tests
                              Asset = "Assets/Settings/SmallPlanetMacro.asset", Surface = StressSceneTests.SmallPlanet.Surface, MaxDepth = StressSceneTests.SmallPlanet.MaxDepth,
                              Levels = 4, BaseHeightScale = 600f, EquatorTemperature = 30f,
                              LowBandEdge = 150000.0, MidBandEdge = 5000.0, RuggednessMin = 0.3f, RuggednessMax = 3.3f,
-                             // Eroded (E5): C_m 72.8 at its roughest (depth 16), so 109 from 77.
-                             RuggednessCentre = 0.2f, ReliefFactor = 109.0,
+                             // Eroded (E5): C_m 72.8 at its roughest (depth 16), so 109 from 77. With M7b's
+                             // biomes 71.2 (depth 13), so 107.
+                             RuggednessCentre = 0.2f, ReliefFactor = 107.0,
                              ContinentAsset = "Assets/Settings/SmallPlanetContinents.asset",
                              // Erosion (2026-10-25, amendment 8): the ring's 21 texels of incision on 7.2 km
                              // texels, 150 km; breaching at 4,000 m changed nothing over 2,000. On the managed
@@ -253,8 +276,8 @@ namespace Sonoma.Tests
                              // median and 266 at the 99th percentile, rivers 5.7x the median, 1,484 m at
                              // most, and land 30.2% -> 29.7%.
                              ErosionAsset = "Assets/Settings/SmallPlanetErosion.asset", ErodedMaxAbsBaseHeight = 3695.10986328125,
-                             // E5: 0.6695 of the node at its roughest (depth 14).
-                             ErodedCombinedRelief = 1.0042,
+                             // E5: 0.6695 of the node at its roughest (depth 14). Now, as Earth's: 0.6435 (depth 15).
+                             ErodedCombinedRelief = 0.9653,
                              Erosion = new ErosionConfig { Iterations = 30, IncisionDepth = 150000f, AreaExponent = 0.45f,
                                                            Diffusion = 0.002f, BaseLevel = 0f, MinOutletArea = 0f,
                                                            BreachDepth = 2000f } },
@@ -269,8 +292,9 @@ namespace Sonoma.Tests
                              Asset = "Assets/Settings/RingworldMacro.asset", Surface = StressSceneTests.Ringworld.Surface, MaxDepth = StressSceneTests.Ringworld.MaxDepth,
                              Levels = 4, BaseHeightScale = 450f, EquatorTemperature = 18f,
                              LowBandEdge = 150000.0, MidBandEdge = 5000.0, RuggednessMin = 0.3f, RuggednessMax = 3.3f,
-                             // Eroded (E5): C_m 52.4 at its roughest (depth 10), so 79 from 73.
-                             RuggednessCentre = 0.2f, ReliefFactor = 79.0,
+                             // Eroded (E5): C_m 52.4 at its roughest (depth 10), so 79 from 73. With M7b's
+                             // biomes 57.2 (depth 16), so 86.
+                             RuggednessCentre = 0.2f, ReliefFactor = 86.0,
                              ContinentAsset = "Assets/Settings/RingworldContinents.asset",
                              // M5c-1's second erosion, to tune with the export. Outlets at sea level, 0,
                              // the continents' coast. The texels are 4.8 km, so incision needs tens of
@@ -282,9 +306,9 @@ namespace Sonoma.Tests
                              // floor, the land was cut 60 m at the median, 159 at the 90th percentile and
                              // 294 at the 99th. As built now the deepest cut is 1,761 m and the envelope
                              // falls from 32,150 to 31,198 m (ReliefMeasurements.ErodedMaps).
-                             ErosionAsset = "Assets/Settings/RingworldErosion.asset", ErodedMaxAbsBaseHeight = 4783.34912109375,
-                             // E5: 0.4131 of the node at its roughest (depth 16).
-                             ErodedCombinedRelief = 0.6197,
+                             ErosionAsset = "Assets/Settings/RingworldErosion.asset", ErodedMaxAbsBaseHeight = 4776.25732421875,
+                             // E5: 0.4131 of the node at its roughest (depth 16). Now, as Earth's: 0.4681 (depth 12).
+                             ErodedCombinedRelief = 0.7022,
                              // BreachDepth 2,000 m with every water body a sea (2026-10-25, amendment 7): a
                              // fifth of the ring's land lay in closed basins walled by its mountain band,
                              // lakes its rivers crossed uncut. Breached, under a lake 5.5% -> 0.8%, rivers cut
@@ -308,8 +332,9 @@ namespace Sonoma.Tests
                              Asset = "Assets/Settings/NarrowRingMacro.asset", Surface = StressSceneTests.NarrowRing.Surface, MaxDepth = StressSceneTests.NarrowRing.MaxDepth,
                              Levels = 3, BaseHeightScale = 450f, EquatorTemperature = 18f,
                              LowBandEdge = 150000.0, MidBandEdge = 5000.0, RuggednessMin = 0.3f, RuggednessMax = 3.3f,
-                             // Eroded (E5): C_m 54.9 at its roughest (depth 11), so 82 from 37.
-                             RuggednessCentre = 0.2f, ReliefFactor = 82.0,
+                             // Eroded (E5): C_m 54.9 at its roughest (depth 11), so 82 from 37. With M7b's
+                             // biomes 53.5 (depth 14), so 80.
+                             RuggednessCentre = 0.2f, ReliefFactor = 80.0,
                              ContinentAsset = "Assets/Settings/NarrowRingContinents.asset",
                              // Erosion (2026-10-26, amendment 10): the other scenes' 21 texels of incision on
                              // 1.5 km texels, 30 km, with diffusion 0.002 and a 2,000 m breach. Without
@@ -321,8 +346,10 @@ namespace Sonoma.Tests
                              // breach carves gorges up to 1.9 km into a base relief of 600 m land and 1,800
                              // m ocean: the envelope grows, 27.9 -> 28.7 km, the only scene where it does.
                              // Combined relief 0.536 of the node at its roughest (depth 14).
-                             ErosionAsset = "Assets/Settings/NarrowRingErosion.asset", ErodedMaxAbsBaseHeight = 3250.10205078125,
-                             ErodedCombinedRelief = 0.8046,
+                             // With M7b's biomes (2026-12-28) the largest is 3,094 m, still over the bound, and the
+                             // combined relief 0.508 (depth 12).
+                             ErosionAsset = "Assets/Settings/NarrowRingErosion.asset", ErodedMaxAbsBaseHeight = 3094.465087890625,
+                             ErodedCombinedRelief = 0.7618,
                              Erosion = new ErosionConfig { Iterations = 30, IncisionDepth = 30000f, AreaExponent = 0.45f,
                                                            Diffusion = 0.002f, BaseLevel = 0f, MinOutletArea = 0f,
                                                            BreachDepth = 2000f } },
@@ -331,8 +358,9 @@ namespace Sonoma.Tests
                              Levels = 3, BaseHeightScale = 200f, EquatorTemperature = 18f,
                              // Eroded (E5): the base height now carries the erosion correction, channels
                              // up to 258 m deep across 59 m texels, against the 200 m fBm C_m is priced
-                             // in. C_m 69.2 at its roughest (depth 9), so 104 from MacroReliefFactor's 7.
-                             ReliefFactor = 104.0,
+                             // in. C_m 69.2 at its roughest (depth 9), so 104 from MacroReliefFactor's 7. With
+                             // M7b's biomes 45.8 (depth 9), so 69.
+                             ReliefFactor = 69.0,
                              LowBandEdge = 2000.0, MidBandEdge = 50.0, RuggednessMin = 0.5f, RuggednessMax = 1f,
                              RuggednessCentre = 0.5f,
                              // M5c-1's first erosion, a starting point to tune with the export. Outlets
@@ -346,7 +374,9 @@ namespace Sonoma.Tests
                              // allowance clears by 1.27x against the 1.25 asked, so deeper erosion here needs room first.
                              // With M5c-2's gullies (2026-10-28): 1.0277 at its roughest (depth 9), the one scene whose
                              // roughest node rose rather than fell, so 1.5416, flattened 0.3083, clearing by 1.26x.
-                             ErodedCombinedRelief = 1.5416,
+                             // With M7b's biomes (2026-12-28) 1.0342 (depth 9), flattened 0.3102: clearing by 1.25x, so
+                             // there is no room left here at all.
+                             ErodedCombinedRelief = 1.5512,
                              // BreachDepth 50 m (amendment 7): under 1% of the land lay in basins, and at 50 m
                              // none does, with 3 m of fill at most and the cut unchanged.
                              Erosion = new ErosionConfig { Iterations = 30, IncisionDepth = 4000f, AreaExponent = 0.45f,
@@ -634,7 +664,7 @@ namespace Sonoma.Tests
                 Assert.AreEqual(3, p.K0, $"{m.Scene}: macro octave 0 at S0 gives octaves 0-3 at level 0");
                 Assert.AreEqual(m.Surface.Type == SurfaceType.CubeSphere, p.HasLatitude, $"{m.Scene}: latitude term");
                 Assert.AreEqual(0, p.UnreadLevels(m.MaxDepth), $"{m.Scene}: builds levels no depth reads");
-                Assert.AreEqual(Biomes.MaxBiomes, p.BiomeCount, $"{m.Scene}: the shared biome table");
+                Assert.AreEqual(BiomeTable.Length, p.BiomeCount, $"{m.Scene}: the shared biome table");
                 // C7: the largest effective amplitude stays at or under 3.
                 Assert.LessOrEqual(p.MaxAmplitude, 3f, $"{m.Scene}: largest band amplitude");
 
@@ -763,13 +793,13 @@ namespace Sonoma.Tests
                     // What the sample job computes for this vertex: the read, modulated by the
                     // biomes and ruggedness there.
                     var   raw   = MacroSampler.Read(maps, p, q, top, u, v);
-                    float chunk = TerrainHeightFunction.Height(point, oct, Biomes.Modulate(raw, p, out _), hp);
+                    float chunk = TerrainHeightFunction.Height(point, oct, Biomes.Modulate(raw, p), hp);
                     float tool  = TerrainHeightFunction.HeightAtPoint(s, point, MaxDepth, hp, p, maps);
                     double tolerance = 2.0 * (math.asfloat(math.asuint(math.abs(chunk)) + 1u) - math.abs(chunk));
                     Assert.AreEqual(chunk, tool, tolerance, $"{s.Type} {node} vertex ({i}, {j})");
 
                     float atLevelZero = TerrainHeightFunction.Height(point, oct,
-                                            Biomes.Modulate(MacroSampler.Read(maps, p, q, 0, u, v), p, out _), hp);
+                                            Biomes.Modulate(MacroSampler.Read(maps, p, q, 0, u, v), p), hp);
                     float noMacro     = TerrainHeightFunction.Height(point, oct, MacroSample.Zero, hp);
                     float unmodulated = TerrainHeightFunction.Height(point, oct, raw, hp);
                     if (math.abs(atLevelZero - chunk) > tolerance) levelZeroCaught++;

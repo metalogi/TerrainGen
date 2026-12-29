@@ -83,12 +83,19 @@ namespace Sonoma.Core.Quadtree
         static readonly int     LodVerticalId   = Shader.PropertyToID("_SonomaLodVertical");
         readonly        Vector4[] _morphRanges  = new Vector4[MorphRangeCount];
 
-        // The biome colours the _SONOMA_BIOMES shader path blends by the vertex's weights, one
-        // per biome slot. A global, like _SonomaMorphRanges, for the same SRP-batcher reason;
+        // The biome colours the _SONOMA_BIOMES shader path blends by the weights it classifies from
+        // the vertex's climate, one per biome slot, and the table it classifies by
+        // (SonomaBiomes.hlsl). Globals, like _SonomaMorphRanges, for the same SRP-batcher reason;
         // and written into a material instead they would, in the Editor, permanently edit the
         // .mat asset from play mode. Linear, as the shader works.
         static readonly int     BiomeColorsId   = Shader.PropertyToID("_SonomaBiomeColors");
-        readonly        Vector4[] _biomeColors  = new Vector4[Biomes.MaxBiomes];
+        static readonly int     BiomeTemperatureId = Shader.PropertyToID("_SonomaBiomeTemperature");
+        static readonly int     BiomeMoistureId    = Shader.PropertyToID("_SonomaBiomeMoisture");
+        static readonly int     BiomeParamsId      = Shader.PropertyToID("_SonomaBiomeParams");
+        readonly        Vector4[] _biomeColors      = new Vector4[Biomes.MaxBiomes];
+        readonly        Vector4[] _biomeTemperature = new Vector4[Biomes.MaxBiomes / 4];
+        readonly        Vector4[] _biomeMoisture    = new Vector4[Biomes.MaxBiomes / 4];
+        Vector4                 _biomeParams;
 
         // The surface the sky's shell is found on: its type, radius and a cylinder's length. A global,
         // with the atmosphere's (AtmosphereLuts.PushModel), because the material is shared by scenes
@@ -178,17 +185,17 @@ namespace Sonoma.Core.Quadtree
         // cylinder: the frame a NavMesh has to be built in, since world Y is up only at a pole.
         public double3 SurfaceUp(double3 absolutePoint) => SurfaceCoordinates.Up(Surface, absolutePoint);
 
-        // Biome weights at a base-surface point, as the deepest chunks classify it; zero without a
-        // macro layer or biomes. For tools (the fly camera's readout).
-        public float4 BiomeWeightsAt(double3 surfacePoint)
-        {
-            if (_selector == null || _macro == null || !_macro.Params.Enabled) return 0f;
-            SurfaceMath.Locate(Surface, surfacePoint, out int quad, out double u, out double v);
-            Biomes.Modulate(MacroSampler.Read(_macro.Reader, _macro.Params, quad,
-                                              _macro.Params.Layout.MacroLevel(Settings.MaxDepth), u, v),
-                            _macro.Params, out float4 weights);
-            return weights;
-        }
+        // Everything at a base-surface point as the deepest chunks have it: HeightAt's height, and the
+        // slope, the climate at the ground, the biome weights and the cover (M7b). Zero until the
+        // terrain has started, and nothing but the height without biomes. For tools (the fly camera's
+        // readout).
+        public SurfaceSite SiteAt(double3 surfacePoint) =>
+            _selector == null || _macro == null ? default
+            : SurfaceSite.AtPoint(Surface, surfacePoint, Settings.MaxDepth, _params, _macro.Params, _macro.Reader);
+
+        // Whether the scene has biomes to name, and cover to report.
+        public bool HasBiomes => _macro != null && _macro.Params.Enabled && _macro.Params.BiomeCount > 0;
+        public bool HasCover  => _macro != null && _macro.Params.Cover.Enabled;
 
         // Biome names in weight order, and whether this scene has continents (so that sea level,
         // 0, divides ocean from land).
@@ -387,6 +394,7 @@ namespace Sonoma.Core.Quadtree
                 _macroSurface    = Surface;
                 _macroResolution = Settings.ChunkResolution;
             }
+            PushedBiomeTable(_macro.Params, _biomeTemperature, _biomeMoisture, out _biomeParams);
 
             // The flattened world the LOD measures in, which needs a bound on the terrain's height,
             // and so the macro layer's. Before the selector, which copies the LodMath.
@@ -468,6 +476,9 @@ namespace Sonoma.Core.Quadtree
             Shader.SetGlobalVector(ViewPositionId, viewPosition);
             Shader.SetGlobalVector(LodVerticalId, _lod.Vertical.ShaderParams);
             Shader.SetGlobalVectorArray(BiomeColorsId, _biomeColors);
+            Shader.SetGlobalVectorArray(BiomeTemperatureId, _biomeTemperature);
+            Shader.SetGlobalVectorArray(BiomeMoistureId, _biomeMoisture);
+            Shader.SetGlobalVector(BiomeParamsId, _biomeParams);
             PushSky();
             _waveGlobals.Push(WaveTimeOverride ?? Time.timeAsDouble);
             Shader.SetGlobalFloat(OceanOverlapId, _ocean.Enabled ? _ocean.TerrainOverlap : 0f);
@@ -642,6 +653,22 @@ namespace Sonoma.Core.Quadtree
             }
         }
 
+        // The classifier's table as SonomaBiomes.hlsl reads it: each biome's climate centre, four slots
+        // to a vector, and (count, sharpness, 1 / the temperature scale, 1 / the moisture scale). An
+        // unused slot is put a million degrees away rather than tested for in every fragment. Public for
+        // the test that holds the shader to Biomes.Classify.
+        public static void PushedBiomeTable(in MacroParams p, Vector4[] temperature, Vector4[] moisture, out Vector4 table)
+        {
+            for (int b = 0; b < Biomes.MaxBiomes; b++)
+            {
+                bool used = p.Enabled && b < p.BiomeCount;
+                temperature[b >> 2][b & 3] = used ? p.BiomeTemperature[b >> 2][b & 3] : 1e6f;
+                moisture[b >> 2][b & 3]    = used ? p.BiomeMoisture[b >> 2][b & 3]    : 0f;
+            }
+            table = p.Enabled ? new Vector4(p.BiomeCount, p.BiomeSharpness, p.InverseTemperatureScale, p.InverseMoistureScale)
+                              : Vector4.zero;
+        }
+
         // No MacroLayerSettings means no macro layer: a disabled one-texel map, and the height
         // function returns M4's bits exactly. With one, the build time is reported once; it is
         // a startup hitch, and its size should be known.
@@ -649,7 +676,7 @@ namespace Sonoma.Core.Quadtree
         {
             if (Settings.Macro == null) return MacroMaps.Disabled();
 
-            MacroConfig config = Settings.Macro.ToConfig();
+            MacroConfig config = Settings.Macro.ToConfig(Settings.SeaLevel);
             var p  = MacroParams.Create(Surface, _params, config);
             var cp = ContinentParams.Create(Surface, p, config);
             var ep = ErosionParams.Create(Surface, _params, p, config);

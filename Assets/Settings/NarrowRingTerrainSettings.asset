@@ -25,7 +25,7 @@ MonoBehaviour:
   MaxResidentChunks: 4900
   SkirtsEnabled: 1
   SkirtDepth: 1
-  SkirtFraction: 1.4
+  SkirtFraction: 1.5
   OctaveWavelength0: 0
   OctaveCount: 19
   Persistence: 0.7

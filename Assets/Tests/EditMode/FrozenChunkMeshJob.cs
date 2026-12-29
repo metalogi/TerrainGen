@@ -35,12 +35,14 @@ namespace Sonoma.Tests
         [ReadOnly] public NativeArray<double3> BasePoints;
         [ReadOnly] public NativeArray<float3>  BaseNormals;
         [ReadOnly] public NativeArray<float>   Heights;
-        [ReadOnly] public NativeArray<uint>    Splats;
+        [ReadOnly] public NativeArray<uint>    Climates;
+        [ReadOnly] public NativeArray<ushort>  Covers;
 
         [ReadOnly] public NativeArray<double3> CoarseBasePoints;
         [ReadOnly] public NativeArray<float3>  CoarseBaseNormals;
         [ReadOnly] public NativeArray<float>   CoarseHeights;
-        [ReadOnly] public NativeArray<uint>    CoarseSplats;
+        [ReadOnly] public NativeArray<uint>    CoarseClimates;
+        [ReadOnly] public NativeArray<ushort>  CoarseCovers;
 
         public Mesh.MeshData Mesh;
         [WriteOnly] public NativeArray<float>  HeightBounds;   // [0] = min, [1] = max, [2] = skirt drop
@@ -82,8 +84,9 @@ namespace Sonoma.Tests
                 {
                     Position      = pos,
                     Normal        = n,
-                    Splat         = Splats[s],
-                    MorphSplat    = CoarseSplats[cs],
+                    Climate         = Climates[s],
+                    MorphClimate  = CoarseClimates[cs],
+                    Cover         = Covers[s] | ((uint)CoarseCovers[cs] << 16),
                     TopoElevation = new float4(baseN, h),
                     MorphPosition = new float4(CoarseLocal(cs), Depth),
                     MorphNormalElevation = new float4(CoarseNormal(ci, cj, cg), CoarseHeights[cs]),

@@ -141,9 +141,9 @@ namespace Sonoma.Tests
                     int quad = rng.NextInt(0, c.Roots.Length);
                     double u = rng.NextDouble(), v = rng.NextDouble();
                     double3 point = SurfaceMath.SurfacePoint(c.Surface, c.Roots[quad], u, v);
-                    var   own = TerrainHeightFunction.Macro(maps, mp, hp, quad, mp.Layout.MacroLevel(depth), u, v, oct, out _);
+                    var   own = TerrainHeightFunction.Macro(maps, mp, hp, quad, mp.Layout.MacroLevel(depth), u, v, oct);
                     float h   = TerrainHeightFunction.Height(point, oct, own, hp);
-                    var   ref_ = TerrainHeightFunction.Macro(maps, mp, hp, quad, mp.Layout.MacroLevel(rd), u, v, hp.MaxOctave(rd), out _);
+                    var   ref_ = TerrainHeightFunction.Macro(maps, mp, hp, quad, mp.Layout.MacroLevel(rd), u, v, hp.MaxOctave(rd));
                     float r   = TerrainHeightFunction.Height(point, hp.MaxOctave(rd), ref_, hp);
                     double gap = math.max(1.0, math.abs((double)r - h));
                     foreach (double offset in new[] { -0.5, 0.3, 1.5, -4.0, 20.0, -300.0 })

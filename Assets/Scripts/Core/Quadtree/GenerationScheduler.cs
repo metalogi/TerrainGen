@@ -43,7 +43,8 @@ namespace Sonoma.Core.Quadtree
             public NativeArray<double3> BasePoints,  CoarsePoints;
             public NativeArray<float3>  BaseNormals, CoarseNormals;
             public NativeArray<float>   Heights,     CoarseHeights;
-            public NativeArray<uint>    Splats,      CoarseSplats;
+            public NativeArray<uint>    Climates,    CoarseClimates;
+            public NativeArray<ushort>  Covers,      CoarseCovers;
             public NativeArray<float>   HeightBounds;
             public NativeArray<float3>  VertexBounds;
 
@@ -69,8 +70,10 @@ namespace Sonoma.Core.Quadtree
                 if (CoarsePoints.IsCreated)  CoarsePoints.Dispose();
                 if (CoarseNormals.IsCreated) CoarseNormals.Dispose();
                 if (CoarseHeights.IsCreated) CoarseHeights.Dispose();
-                if (Splats.IsCreated)        Splats.Dispose();
-                if (CoarseSplats.IsCreated)  CoarseSplats.Dispose();
+                if (Climates.IsCreated)       Climates.Dispose();
+                if (CoarseClimates.IsCreated) CoarseClimates.Dispose();
+                if (Covers.IsCreated)         Covers.Dispose();
+                if (CoarseCovers.IsCreated)   CoarseCovers.Dispose();
                 if (HeightBounds.IsCreated)  HeightBounds.Dispose();
                 if (VertexBounds.IsCreated)  VertexBounds.Dispose();
             }
@@ -317,8 +320,10 @@ namespace Sonoma.Core.Quadtree
                 CoarsePoints  = new NativeArray<double3>(coarse,  Allocator.Persistent, NativeArrayOptions.UninitializedMemory),
                 CoarseNormals = new NativeArray<float3>(coarse,   Allocator.Persistent, NativeArrayOptions.UninitializedMemory),
                 CoarseHeights = new NativeArray<float>(coarse,    Allocator.Persistent, NativeArrayOptions.UninitializedMemory),
-                Splats        = new NativeArray<uint>(samples,    Allocator.Persistent, NativeArrayOptions.UninitializedMemory),
-                CoarseSplats  = new NativeArray<uint>(coarse,     Allocator.Persistent, NativeArrayOptions.UninitializedMemory),
+                Climates       = new NativeArray<uint>(samples,   Allocator.Persistent, NativeArrayOptions.UninitializedMemory),
+                CoarseClimates = new NativeArray<uint>(coarse,    Allocator.Persistent, NativeArrayOptions.UninitializedMemory),
+                Covers         = new NativeArray<ushort>(samples, Allocator.Persistent, NativeArrayOptions.UninitializedMemory),
+                CoarseCovers   = new NativeArray<ushort>(coarse,  Allocator.Persistent, NativeArrayOptions.UninitializedMemory),
                 HeightBounds  = new NativeArray<float>(ChunkMeshJob.HeightBoundsCount, Allocator.Persistent),
                 VertexBounds  = new NativeArray<float3>(2,        Allocator.Persistent),
                 MeshData      = Mesh.AllocateWritableMeshData(1),
@@ -337,7 +342,7 @@ namespace Sonoma.Core.Quadtree
                 MaxOctave = oct, Resolution = R,
                 Macro = _macro.Params, MacroTexels = _macro.Texels, MacroDrainage = _macro.Drainage,
                 BasePoints = p.BasePoints, BaseNormals = p.BaseNormals, Heights = p.Heights,
-                Splats = p.Splats,
+                Climates = p.Climates, Covers = p.Covers,
             }.Schedule(samples, 64);
 
             var coarseJob = new CoarseHeightSampleJob
@@ -346,7 +351,7 @@ namespace Sonoma.Core.Quadtree
                 MaxOctave = coarseOct, Resolution = R,
                 Macro = _macro.Params, MacroTexels = _macro.Texels, MacroDrainage = _macro.Drainage,
                 BasePoints = p.CoarsePoints, BaseNormals = p.CoarseNormals, Heights = p.CoarseHeights,
-                Splats = p.CoarseSplats,
+                Climates = p.CoarseClimates, Covers = p.CoarseCovers,
             }.Schedule(coarse, 64);
 
             double nominal  = LodMath.NominalSize(_params.S0, node.Depth);
@@ -359,9 +364,9 @@ namespace Sonoma.Core.Quadtree
                 Ocean = _ocean, WaterSkirtDrop = ChunkMeshLayout.WaterSkirtDrop(_skirtDepth, _skirtFraction, waterSag,
                                                      _skirts ? _ocean.WaveAmplitude : 0f),
                 BasePoints = p.BasePoints, BaseNormals = p.BaseNormals, Heights = p.Heights,
-                Splats = p.Splats,
+                Climates = p.Climates, Covers = p.Covers,
                 CoarseBasePoints = p.CoarsePoints, CoarseBaseNormals = p.CoarseNormals,
-                CoarseHeights = p.CoarseHeights, CoarseSplats = p.CoarseSplats,
+                CoarseHeights = p.CoarseHeights, CoarseClimates = p.CoarseClimates, CoarseCovers = p.CoarseCovers,
                 VertexAttributes = _attributes, Indices = _indices, DoubledIndices = _doubledIndices,
                 Mesh = data, HeightBounds = p.HeightBounds, VertexBounds = p.VertexBounds,
             }.Schedule(JobHandle.CombineDependencies(fine, coarseJob));

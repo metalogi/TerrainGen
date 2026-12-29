@@ -46,8 +46,10 @@ namespace Sonoma.Core.Generation
         [WriteOnly] public NativeArray<double3> BasePoints;
         [WriteOnly] public NativeArray<float3>  BaseNormals;
         [WriteOnly] public NativeArray<float>   Heights;
-        // Biome weights, packed as the vertex carries them (Biomes.Pack).
-        [WriteOnly] public NativeArray<uint>    Splats;
+        // The local climate, and the forest density and wetness, packed as the vertex carries them
+        // (Biomes.PackClimate, CoverFields.Pack; M7, C1 and C3). Zero without biomes or cover.
+        [WriteOnly] public NativeArray<uint>    Climates;
+        [WriteOnly] public NativeArray<ushort>  Covers;
 
         public void Execute(int index)
         {
@@ -62,17 +64,13 @@ namespace Sonoma.Core.Generation
             BaseNormals[index] = n;
             // At the vertex's own (quad, u, v), not its point: the maps are addressed by the
             // parameterisation, which is what makes the read exact on texels and bit-identical
-            // across a shared edge (MacroSampler).
-            int level = Macro.Layout.MacroLevel(Node.Depth);
-            // Wetness included, at this job's level, so the coarse job's morph target is still the
-            // parent's (M5c, E6).
-            var reader = new MacroMapReader(MacroTexels, MacroDrainage);
-            var macro  = TerrainHeightFunction.Macro(reader, Macro, Params, Node.Quad, level, u, v, MaxOctave,
-                                                     out float4 weights);
-            // The side of the sea from a finer depth, with the shore rule on (ShoreHeight).
-            Heights[index] = TerrainHeightFunction.ShoreHeight(reader, Macro, Params, Node.Quad, u, v, p, Node.Depth,
-                                                               MaxOctave, TerrainHeightFunction.Height(p, MaxOctave, macro, Params));
-            Splats[index]  = Biomes.Pack(weights);
+            // across a shared edge (MacroSampler). The level is this depth's, and so is the shore
+            // rule, which takes the side of the sea from a finer depth (ShoreHeight).
+            var site = SurfaceSite.At(new MacroMapReader(MacroTexels, MacroDrainage), Macro, Params, Node.Quad, u, v, p,
+                                      Node.Depth, MaxOctave, true);
+            Heights[index]  = site.Height;
+            Climates[index] = SurfaceSite.PackClimate(site, Macro);
+            Covers[index]   = site.PackedCover;
         }
     }
 
@@ -109,8 +107,10 @@ namespace Sonoma.Core.Generation
         [WriteOnly] public NativeArray<double3> BasePoints;
         [WriteOnly] public NativeArray<float3>  BaseNormals;
         [WriteOnly] public NativeArray<float>   Heights;
-        // Biome weights, packed as the vertex carries them (Biomes.Pack).
-        [WriteOnly] public NativeArray<uint>    Splats;
+        // The local climate, and the forest density and wetness, packed as the vertex carries them
+        // (Biomes.PackClimate, CoverFields.Pack; M7, C1 and C3). Zero without biomes or cover.
+        [WriteOnly] public NativeArray<uint>    Climates;
+        [WriteOnly] public NativeArray<ushort>  Covers;
 
         public void Execute(int index)
         {
@@ -123,16 +123,14 @@ namespace Sonoma.Core.Generation
 
             BasePoints[index]  = p;
             BaseNormals[index] = n;
-            int level = Macro.Layout.MacroLevel(Node.Depth - 1);
-            // Wetness included, at this job's level, so the coarse job's morph target is still the
-            // parent's (M5c, E6).
-            var reader = new MacroMapReader(MacroTexels, MacroDrainage);
-            var macro  = TerrainHeightFunction.Macro(reader, Macro, Params, Node.Quad, level, u, v, MaxOctave,
-                                                     out float4 weights);
-            // The parent's shore rule, depth - 1's, so the morph target is the parent's vertex.
-            Heights[index] = TerrainHeightFunction.ShoreHeight(reader, Macro, Params, Node.Quad, u, v, p, Node.Depth - 1,
-                                                               MaxOctave, TerrainHeightFunction.Height(p, MaxOctave, macro, Params));
-            Splats[index]  = Biomes.Pack(weights);
+            // Everything at the parent's depth -- its macro level, wetness included (M5c, E6), its
+            // shore rule, its height for the local temperature, its band limit for the cover -- so the
+            // morph target is the parent's vertex in all of it.
+            var site = SurfaceSite.At(new MacroMapReader(MacroTexels, MacroDrainage), Macro, Params, Node.Quad, u, v, p,
+                                      Node.Depth - 1, MaxOctave, true);
+            Heights[index]  = site.Height;
+            Climates[index] = SurfaceSite.PackClimate(site, Macro);
+            Covers[index]   = site.PackedCover;
         }
     }
 }

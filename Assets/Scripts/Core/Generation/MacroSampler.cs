@@ -89,9 +89,17 @@ namespace Sonoma.Core.Generation
         // bicubic read overshoots between texels and wetness means nothing outside 0..1.
         public static float ReadWetness<T>(T texels, in MacroParams p, int quad, int level, double u, double v)
             where T : struct, IMacroTexels
-            => p.Enabled && p.HasErosion
-                ? math.saturate((float)SampleDrainage(texels, p.Layout, quad, level, u, v).x)
-                : 0f;
+            => ReadDrainage(texels, p, quad, level, u, v).x;
+
+        // The same read with erosion's correction D beside the wetness, in metres: (wetness, D), and
+        // zero without erosion.
+        public static float2 ReadDrainage<T>(T texels, in MacroParams p, int quad, int level, double u, double v)
+            where T : struct, IMacroTexels
+        {
+            if (!p.Enabled || !p.HasErosion) return 0f;
+            double2 d = SampleDrainage(texels, p.Layout, quad, level, u, v);
+            return new float2(math.saturate((float)d.x), (float)d.y);
+        }
 
         // Where a read at (u, v) on this quad and level falls: the flat index of its stencil's first
         // texel, the level's row width, and the weights on each axis. The one placement both arrays'

@@ -167,7 +167,7 @@ namespace Sonoma.Core.Generation
         // The shader leaves the skirt's bottom undisplaced by the waves, so each skirt slants from its
         // displaced edge back to the undisplaced line both sides of an edge share, and covers the
         // sideways gap Gerstner waves open between two edges a transient state apart (ocean-b,
-        // amendment 4). The terrain's COLOR is its splat and never carries it.
+        // amendment 4). The terrain's COLOR is its climate and never carries it.
         public const uint WaterSkirtFlag = 0xFFu << 16;
 
         // The sag the water's skirt adds: the whole ChordSag whenever skirts are on, whatever the

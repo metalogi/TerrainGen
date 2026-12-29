@@ -2,6 +2,7 @@ using Unity.Mathematics;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using Sonoma.Core.CoordinateSpace;
+using Sonoma.Core.Generation;
 using Sonoma.Core.Quadtree;
 using Sonoma.Core.Surface;
 
@@ -87,7 +88,7 @@ public class TopologyFlyCamera : MonoBehaviour
     const float ReadoutInterval = 0.1f;
     double   _aboveBase, _groundHeight, _seaLevel;
     bool     _hasOcean;
-    float4   _biomeWeights;
+    SurfaceSite _site;   // the ground below: its climate, biomes and cover (M7b)
     string   _readout = "";
     float    _readoutHeight = 66f;
     float    _readoutAt = float.NegativeInfinity;
@@ -235,13 +236,25 @@ public class TopologyFlyCamera : MonoBehaviour
                 _readout += "\nAbove sea           " + FormatLength(_aboveBase - _seaLevel);
                 lines++;
             }
-            if (math.csum(_biomeWeights) > 0f)
-                for (int b = 0; b < 4; b++)
+            if (Terrain != null && Terrain.HasBiomes)
+            {
+                _readout += "\nGround climate      " + _site.Temperature.ToString("F1") + " C, " + _site.Moisture.ToString("F2");
+                lines++;
+                // Only the biomes that show: with eight, most weigh next to nothing at any one place.
+                for (int b = 0; b < Biomes.MaxBiomes; b++)
                 {
-                    if (b > 0 && _biomeWeights[b] == 0f && Terrain.BiomeName(b).StartsWith("Biome ")) continue;
-                    _readout += "\n" + Terrain.BiomeName(b).PadRight(20) + _biomeWeights[b].ToString("F3");
+                    if (_site.Weights[b] < 0.05f) continue;
+                    _readout += "\n" + Terrain.BiomeName(b).PadRight(20) + _site.Weights[b].ToString("F2");
                     lines++;
                 }
+                if (Terrain.HasCover)
+                {
+                    _readout += "\nForest rock grass   " + _site.Cover.x.ToString("F2") + " " + _site.Cover.y.ToString("F2") + " " +
+                                _site.Cover.z.ToString("F2");
+                    _readout += "\nSlope, wetness      " + _site.Slope.ToString("F2") + " " + _site.Wetness.ToString("F2");
+                    lines += 2;
+                }
+            }
             _readoutHeight = 6f + lines * 20f;
         }
         GUI.Box(new Rect(10f, 10f, 300f, _readoutHeight), _readout, _readoutStyle);
@@ -378,13 +391,13 @@ public class TopologyFlyCamera : MonoBehaviour
         {
             _aboveBase    = renderPos.y;
             _groundHeight = 0.0;
-            _biomeWeights = 0f;
+            _site         = default;
             return renderPos.y;
         }
         _aboveBase    = AboveBase(RenderToAbsoluteWorld(renderPos), Terrain.Topology, Terrain.Radius,
                                   out double3 basePoint);
-        _groundHeight = Terrain.HeightAt(basePoint);
-        _biomeWeights = Terrain.BiomeWeightsAt(basePoint);
+        _site         = Terrain.SiteAt(basePoint);
+        _groundHeight = _site.Height;
         _hasOcean     = Terrain.HasOcean;
         _seaLevel     = Terrain.SeaLevel;
         return (float)(_aboveBase - Ground(_groundHeight, _hasOcean, _seaLevel));

@@ -12,6 +12,7 @@ namespace Sonoma.Core.Generation
         public float  Temperature;   // degrees C
         public float  Moisture;      // 0..1
         public float3 Gain;          // low, mid, high band
+        public float3 Cover;         // forest, rock and grass density, 0..1 (CoverFields)
     }
 
     // The macro layer's generator settings as configured: what MacroLayerSettings holds, as a
@@ -50,6 +51,10 @@ namespace Sonoma.Core.Generation
         // Stream-power erosion of the top level (M5c-1). Null, the default, is none, and the maps
         // are as the generator builds them, to the bit.
         public ErosionConfig? Erosion;
+
+        // What shapes the biomes' cover densities (M7b). Null, the default, is no cover: the vertex's
+        // cover bytes are zero. It changes no height either way.
+        public CoverConfig? Cover;
     }
 
     // Everything the macro generator and the read need, resolved once at setup and copied into
@@ -73,13 +78,13 @@ namespace Sonoma.Core.Generation
         public float       RuggednessCentre;     // 0.5 + MacroConfig.RuggednessShift
         public uint        Seed;
 
-        // The biome table, flattened to a fixed four so it is blittable: component b of each
-        // float4 is biome b, and only the first BiomeCount mean anything (Biomes.Classify).
+        // The biome table, flattened to a fixed eight so it is blittable: component b & 3 of column
+        // b >> 2 is biome b, and only the first BiomeCount mean anything (Biomes.Classify).
         public int         BiomeCount;
         public int         BiomeSharpness;
         public float       InverseTemperatureScale, InverseMoistureScale;
-        public float4      BiomeTemperature, BiomeMoisture;
-        public float4      BiomeLowGain, BiomeMidGain, BiomeHighGain;
+        public float4x2    BiomeTemperature, BiomeMoisture;
+        public float4x2    BiomeLowGain, BiomeMidGain, BiomeHighGain;
         public float       RuggednessGainMin, RuggednessGainMax;
 
         // Continents: the base height channel carries a continent height besides the fBm
@@ -92,6 +97,10 @@ namespace Sonoma.Core.Generation
         // wetness from it. The generator itself does not read the flag, so the texels it builds
         // are the same with it or without.
         public bool        HasErosion;
+
+        // The cover fields (M7b), resolved: the biomes' densities and what shapes them. Not enabled
+        // without a CoverConfig or without biomes.
+        public CoverParams Cover;
 
         public static MacroParams Disabled => default;
 
@@ -110,8 +119,9 @@ namespace Sonoma.Core.Generation
                 if (BiomeCount == 0) return new float3(1f, rugged, 1f);
                 float3 max = float.MinValue;
                 for (int b = 0; b < BiomeCount; b++)
-                    max = math.max(max, new float3(1f + BiomeLowGain[b], (1f + BiomeMidGain[b]) * rugged,
-                                                   1f + BiomeHighGain[b]));
+                    max = math.max(max, new float3(1f + BiomeLowGain[b >> 2][b & 3],
+                                                   (1f + BiomeMidGain[b >> 2][b & 3]) * rugged,
+                                                   1f + BiomeHighGain[b >> 2][b & 3]));
                 return max;
             }
         }
@@ -174,14 +184,14 @@ namespace Sonoma.Core.Generation
             int biomes = c.Biomes?.Length ?? 0;
             if (biomes > Biomes.MaxBiomes)
                 throw new ArgumentOutOfRangeException(nameof(c),
-                    "MacroParams: at most four biomes; the vertex carries their weights in four bytes.");
+                    "MacroParams: at most eight biomes, the size of the table the jobs and the shader hold.");
             if (!IsFinite(c.RuggednessGainMin) || !IsFinite(c.RuggednessGainMax) ||
                 c.RuggednessGainMin > c.RuggednessGainMax || 1f + c.RuggednessGainMin < 0f)
                 throw new ArgumentOutOfRangeException(nameof(c),
                     "MacroParams: the ruggedness range must be finite, ordered, and leave a " +
                     "non-negative amplitude.");
 
-            float4 temperature = 0f, moisture = 0f, low = 0f, mid = 0f, high = 0f;
+            float4x2 temperature = 0f, moisture = 0f, low = 0f, mid = 0f, high = 0f;
             if (biomes > 0)
             {
                 if (c.BiomeSharpness < 1)
@@ -200,11 +210,12 @@ namespace Sonoma.Core.Generation
                         throw new ArgumentOutOfRangeException(nameof(c),
                             "MacroParams: a biome's climate must be finite and its band amplitudes " +
                             "non-negative.");
-                    temperature[b] = bc.Temperature;
-                    moisture[b]    = bc.Moisture;
-                    low[b]         = bc.Gain.x;
-                    mid[b]         = bc.Gain.y;
-                    high[b]        = bc.Gain.z;
+                    int column = b >> 2, row = b & 3;
+                    temperature[column][row] = bc.Temperature;
+                    moisture[column][row]    = bc.Moisture;
+                    low[column][row]         = bc.Gain.x;
+                    mid[column][row]         = bc.Gain.y;
+                    high[column][row]        = bc.Gain.z;
                 }
             }
 
@@ -216,6 +227,7 @@ namespace Sonoma.Core.Generation
             return new MacroParams
             {
                 HasErosion              = c.Erosion.HasValue,
+                Cover                   = CoverParams.Create(hp, c),
 
                 HasContinents           = c.Continents.HasValue,
                 ContinentBound          = c.Continents.HasValue ? c.Continents.Value.Bound : 0.0,

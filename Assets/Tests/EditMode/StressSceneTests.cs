@@ -240,13 +240,13 @@ namespace Sonoma.Tests
         // of its relief, at a gap of three. With continents, on 400 (ReliefMeasurements.SkirtShares,
         // 2026-10-24), it was 0.788 (0.340 and 0.538 at one and two), so SkirtFraction was 1.2.
         // Retuned to 48% land in seven continents (2026-11-08), the eroded terrain's worst is
-        // 0.910 (0.337 and 0.521; ReliefMeasurements.ErodedSkirtShares), so it is 1.4, half again
-        // over that, rounded up.
+        // 0.910 (0.337 and 0.521; ReliefMeasurements.ErodedSkirtShares), so it was 1.4, half again
+        // over that, rounded up. With M7b's biomes (2026-12-28) the worst is 0.989, so it is 1.5.
         internal static readonly Scene NarrowRing = new Scene
         {
             Name = "NarrowRingStress", Asset = "Assets/Settings/NarrowRingTerrainSettings.asset",
             Surface = SurfaceDef.Cylinder(1194562.5, 187500.0, 40, 1),
-            MaxDepth = 14, OctaveCount = 19, Budget = 4900, HeightScale = 4000f, SkirtFraction = 1.4f,
+            MaxDepth = 14, OctaveCount = 19, Budget = 4900, HeightScale = 4000f, SkirtFraction = 1.5f,
             MorphStart = 0.13f, Persistence = 0.7f,
             RoughnessCrossover = 5000.0, FinePersistence = 0.5f, TenMetreFeature = 0.657, TenMetreOnOneSlope = 0.1221,
             GullyDamping = 8f, GullyStartWavelength = 3000.0, WetFloorDamping = 2f, BeltSlope = 0.33,
@@ -572,7 +572,7 @@ namespace Sonoma.Tests
                 // Through the helper the jobs call, wetness included.
                 int oct   = _hp.MaxOctave(band);
                 var macro = TerrainHeightFunction.Macro(new TexelReader(_texels), _mp, _hp, n.Quad,
-                                                        _mp.Layout.MacroLevel(band), u, v, oct, out _);
+                                                        _mp.Layout.MacroLevel(band), u, v, oct);
                 height = TerrainHeightFunction.Height(p, oct, macro, _hp);
                 if (_sea != 0f) height = _sea;
                 return p + (double3)(normal * height);

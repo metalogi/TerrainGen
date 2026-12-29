@@ -401,7 +401,7 @@ namespace Sonoma.Tests
             const int count = 1 << 16;
             var rng = new Unity.Mathematics.Random(0x5EED5u);
             var climate = new NativeArray<float3>(count, Allocator.TempJob);
-            var weights = new NativeArray<float4>(count, Allocator.TempJob);
+            var weights = new NativeArray<BiomeWeights>(count, Allocator.TempJob);
             var gains   = new NativeArray<float3>(count, Allocator.TempJob);
             var burst   = new NativeArray<int>(1, Allocator.TempJob);
             try
@@ -431,13 +431,15 @@ namespace Sonoma.Tests
                         for (int i = 0; i < count; i++)
                         {
                             var s = new MacroSample { Temperature = climate[i].x, Moisture = climate[i].y, Ruggedness = climate[i].z };
-                            float4 w = Biomes.Classify(s, p);
+                            var    w = Biomes.Classify(s, p);
                             float3 g = Biomes.BandGain(w, s.Ruggedness, p);
-                            if (math.all(math.asuint(w) == math.asuint(weights[i])) && math.all(math.asuint(g) == math.asuint(gains[i]))) continue;
+                            if (math.all(math.asuint(w.Low) == math.asuint(weights[i].Low)) &&
+                                math.all(math.asuint(w.High) == math.asuint(weights[i].High)) &&
+                                math.all(math.asuint(g) == math.asuint(gains[i]))) continue;
                             if (first < 0) first = i;
                             differ++;
                         }
-                        string where = first < 0 ? "" : $"; the first at {climate[first]}: managed {Biomes.Classify(new MacroSample { Temperature = climate[first].x, Moisture = climate[first].y }, p)}, Burst {weights[first]}";
+                        string where = first < 0 ? "" : $"; the first at {climate[first]}: managed {Biomes.Classify(new MacroSample { Temperature = climate[first].x, Moisture = climate[first].y }, p).Low}, Burst {weights[first].Low}";
                         Assert.AreEqual(0, differ, $"{m.Scene}, sharpness {p.BiomeSharpness}, {(mode == 0 ? "default" : "strict")} mode: " +
                                                    $"{differ} of {count} climates differ{where}");
                         checkedConfigs++;
@@ -456,7 +458,7 @@ namespace Sonoma.Tests
         {
             public MacroParams Macro;
             [ReadOnly]  public NativeArray<float3> Climate;
-            [WriteOnly] public NativeArray<float4> Weights;
+            [WriteOnly] public NativeArray<BiomeWeights> Weights;
             [WriteOnly] public NativeArray<float3> Gains;
             [NativeDisableParallelForRestriction] public NativeArray<int> Burst;
 
@@ -468,19 +470,19 @@ namespace Sonoma.Tests
         {
             public MacroParams Macro;
             [ReadOnly]  public NativeArray<float3> Climate;
-            [WriteOnly] public NativeArray<float4> Weights;
+            [WriteOnly] public NativeArray<BiomeWeights> Weights;
             [WriteOnly] public NativeArray<float3> Gains;
             [NativeDisableParallelForRestriction] public NativeArray<int> Burst;
 
             public void Execute(int i) => BiomeKernel(Macro, Climate, Weights, Gains, Burst, i);
         }
 
-        static void BiomeKernel(in MacroParams p, NativeArray<float3> climate, NativeArray<float4> weights,
+        static void BiomeKernel(in MacroParams p, NativeArray<float3> climate, NativeArray<BiomeWeights> weights,
                                 NativeArray<float3> gains, NativeArray<int> burst, int i)
         {
             if (i == 0) ClearIfManaged(burst);
             var s = new MacroSample { Temperature = climate[i].x, Moisture = climate[i].y, Ruggedness = climate[i].z };
-            float4 w = Biomes.Classify(s, p);
+            var w = Biomes.Classify(s, p);
             weights[i] = w;
             gains[i]   = Biomes.BandGain(w, s.Ruggedness, p);
         }
@@ -641,6 +643,7 @@ namespace Sonoma.Tests
                 Assert.AreEqual(m.RuggednessMin,             a.RuggednessMin,    $"{m.Asset}: RuggednessMin");
                 Assert.AreEqual(m.RuggednessMax,             a.RuggednessMax,    $"{m.Asset}: RuggednessMax");
                 Assert.AreEqual(m.RuggednessCentre,          a.RuggednessCentre, $"{m.Asset}: RuggednessCentre");
+                Assert.AreEqual(MacroTests.CoverAsset, AssetDatabase.GetAssetPath(a.Cover), $"{m.Asset}: Cover");
 
                 // The continents (Docs/Continents_Plan.md): the asset the entry names, or none. The
                 // pure tests read it as text (ContinentAssets), so this holds that reading to Unity's
@@ -720,10 +723,18 @@ namespace Sonoma.Tests
                 Assert.AreEqual(config.Gain.x, c.Gain.x, 1e-6, $"{asset}: LowAmplitude");
                 Assert.AreEqual(config.Gain.y, c.Gain.y, 1e-6, $"{asset}: MidAmplitude");
                 Assert.AreEqual(config.Gain.z, c.Gain.z, 1e-6, $"{asset}: HighAmplitude");
+                Assert.AreEqual(config.Cover.x, c.Cover.x, $"{asset}: Forest");
+                Assert.AreEqual(config.Cover.y, c.Cover.y, $"{asset}: Rock");
+                Assert.AreEqual(config.Cover.z, c.Cover.z, $"{asset}: Grass");
                 Assert.AreEqual(colour.x, b.Color.r, 1e-6, $"{asset}: Color.r");
                 Assert.AreEqual(colour.y, b.Color.g, 1e-6, $"{asset}: Color.g");
                 Assert.AreEqual(colour.z, b.Color.b, 1e-6, $"{asset}: Color.b");
             }
+
+            var cover = AssetDatabase.LoadAssetAtPath<CoverSettings>(MacroTests.CoverAsset);
+            Assert.IsNotNull(cover, $"{MacroTests.CoverAsset} is missing or is not a CoverSettings");
+            Assert.AreEqual(MacroTests.CoverConfig, cover.ToConfig(0.0), $"{MacroTests.CoverAsset} is not the tests' copy");
+            Assert.AreEqual(68.0, cover.ToConfig(68.0).SeaLevel, "the scene's sea level does not reach the cover");
         }
     }
 }

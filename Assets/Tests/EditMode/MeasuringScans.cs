@@ -109,7 +109,8 @@ namespace Sonoma.Tests
             var    points  = new NativeArray<double3>[Batch];
             var    normals = new NativeArray<float3>[Batch];
             var    heights = new NativeArray<float>[Batch];
-            var    splats  = new NativeArray<uint>[Batch];
+            var    climates  = new NativeArray<uint>[Batch];
+            var    covers  = new NativeArray<ushort>[Batch];
             var    texels   = new NativeArray<float4>(built.Texels, Allocator.Persistent);
             var    drainage = new NativeArray<float2>(built.Drainage, Allocator.Persistent);
             try
@@ -119,7 +120,8 @@ namespace Sonoma.Tests
                     points[b]  = new NativeArray<double3>(g * g, Allocator.Persistent);
                     normals[b] = new NativeArray<float3>(g * g, Allocator.Persistent);
                     heights[b] = new NativeArray<float>(g * g, Allocator.Persistent);
-                    splats[b]  = new NativeArray<uint>(g * g, Allocator.Persistent);
+                    climates[b]  = new NativeArray<uint>(g * g, Allocator.Persistent);
+                    covers[b]  = new NativeArray<ushort>(g * g, Allocator.Persistent);
                 }
                 int maxOctave = hp.MaxOctave(depth);
                 for (int start = 0; start < count; start += Batch)
@@ -132,7 +134,8 @@ namespace Sonoma.Tests
                         {
                             Surface = m.Surface, Root = roots[node.Quad], Node = node, Params = hp, MaxOctave = maxOctave,
                             Resolution = Resolution, Macro = built.Macro, MacroTexels = texels, MacroDrainage = drainage,
-                            BasePoints = points[b], BaseNormals = normals[b], Heights = heights[b], Splats = splats[b],
+                            BasePoints = points[b], BaseNormals = normals[b], Heights = heights[b], Climates = climates[b],
+                            Covers = covers[b],
                         }.Schedule(g * g, 64);
                     }
                     JobHandle.ScheduleBatchedJobs();
@@ -160,7 +163,8 @@ namespace Sonoma.Tests
                     if (points[b].IsCreated)  points[b].Dispose();
                     if (normals[b].IsCreated) normals[b].Dispose();
                     if (heights[b].IsCreated) heights[b].Dispose();
-                    if (splats[b].IsCreated)  splats[b].Dispose();
+                    if (climates[b].IsCreated)  climates[b].Dispose();
+                    if (covers[b].IsCreated)  covers[b].Dispose();
                 }
                 texels.Dispose();
                 drainage.Dispose();
