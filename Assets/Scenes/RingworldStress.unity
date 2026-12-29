@@ -132,6 +132,7 @@ GameObject:
   - component: {fileID: 330585544}
   - component: {fileID: 330585547}
   - component: {fileID: 330585548}
+  - component: {fileID: 330585549}
   m_Layer: 0
   m_Name: Main Camera
   m_TagString: MainCamera
@@ -282,6 +283,20 @@ MonoBehaviour:
   RequireRightMouseToLook: 1
   AutoClipPlanes: 1
   ShowHeightReadout: 1
+--- !u!114 &330585549
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 330585543}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: b4c1f27d9e6a4d0f8a35c7e2196d4b8e, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Sonoma.Core::Sonoma.Core.Rendering.FarCameraStack
+  Method: 0
+  Terrain: {fileID: 1981064310}
 --- !u!1 &410087039
 GameObject:
   m_ObjectHideFlags: 0

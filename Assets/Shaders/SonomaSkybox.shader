@@ -63,6 +63,9 @@ Shader "Sonoma/Atmosphere Skybox"
                 UNITY_SETUP_INSTANCE_ID(input);
                 UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(output);
                 output.positionCS = TransformObjectToHClip(input.positionOS.xyz);
+                // At the far plane exactly, whatever the planes are. The mesh's own depth is nearer than
+                // terrain is when one camera spans the ground to a ring's far side (FarCameraStack).
+                output.positionCS.z = UNITY_RAW_FAR_CLIP_VALUE * output.positionCS.w;
                 output.dirWS      = mul((float3x3)UNITY_MATRIX_M, input.positionOS.xyz);
                 return output;
             }
