@@ -28,8 +28,9 @@ namespace Sonoma.Core.Navigation
     // back to where it was.
     //
     // The automatic physics step has to be off (Physics.simulationMode Script), as this project has it:
-    // the step waits for the job workers a build occupies, and froze a frame for half a second at every
-    // rebuild (M6d, amendment 5).
+    // the step waits for the job workers a build occupies, and froze a frame for half a second at nearly
+    // every rebuild. Off, an IL2CPP build still had frames of about 0.3 s on a drive with forced rebases,
+    // cause unknown: measure that before relying on this in a game (M6d, amendment 5).
     //
     // ExecuteAlways only so that OnEnable and OnDisable run in edit mode too, where a test drives it
     // through Tick and its teardown has to take the NavMesh away; it builds by itself only in play.

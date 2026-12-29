@@ -990,11 +990,16 @@ section is built round that. It is its own branch, `m6-chunk-cache`, off main at
      | 8 | off | 280 | 97 | 8.9 / 24.8 ms | 9.8 / 7.9 s |
      | 16 | on | 348 | 53 | 17.5 / 45.4 ms | 9.6 / 6.8 s |
 
-     The Editor's 31% became 13% in the flight and in the jumps, for 13% of the frame rate and slower
-     worst frames. A build already runs more frames, and throughput follows them. The ground under the
-     camera was at `MaxDepth` through every flight at 8 as at 16. So every asset is back at 8.
+     With the step off at both caps, as the project now runs, 16 built 20% more chunks a second in the
+     flight than 8 and settled the jumps 13–17% sooner, for 19% of the frame rate and slower worst
+     frames. Cap 8 ran only once that way. Against the old setting, 8 with the step on, which ran
+     twice, it is 13% more for 13%. Either way the Editor's 31% at the same median frame did not carry
+     over: a build already runs more frames, and throughput follows them. The ground under the camera
+     was at `MaxDepth` through every flight at 8 as at 16. So every asset is back at 8.
    - **The step.** At a cap of 8 it makes no difference to the flight or the jumps. It does to a NavMesh.
-     Driving 20 m/s round a 200 m loop with a `TerrainNavMesh` on the camera, in the Editor:
+     Driving 20 m/s round a 200 m loop with a `TerrainNavMesh` on the camera, in the Editor. These runs
+     were at a cap of 16, before the assets went back to 8; the build's drives, below, ran both caps
+     and did not differ by it.
 
      | NavMesh | step | rebuilds | frames over 100 ms | time in them |
      |---|---|---|---|---|
@@ -1002,23 +1007,36 @@ section is built round that. It is its own branch, `m6-chunk-cache`, off main at
      | on | on | 24, 25 | 24, 24 | 12.9, 13.6 s |
      | on | off | 8, 8 | 0, 3 | 0, 0.3 s |
 
-     - **What happens.** With the step on, every rebuild froze one frame for about half a second,
-       though it is built asynchronously. The build showed the same, 0.8–0.9 s at worst. The likely
+     - **What happens.** With the step on, nearly every rebuild froze one frame for about half a second,
+       though it is built asynchronously. The build showed the same, 0.9 s at worst. The likely
        reason is amendment 4's: the step waits for workers the rebuild has. M6c's test builds the
        NavMesh synchronously in edit mode, so it could not see this.
      - **No scene has a `TerrainNavMesh` yet,** so nothing shipped was freezing.
-     - **What is left.** The build also forced a rebase twice a second, and with the step off some
-       frames there still took 0.3 s, 0.55 at worst. Forced rebases in the Editor did not reproduce
-       them. Unexplained, and a real walk rebases far less often.
+     - **What it costs.** A rebuild takes longer without the main thread waiting on it, 1.1 s against
+       0.67, so there are 8 in the drive instead of 24. At 20 m/s the NavMesh is then built round a
+       point about 20 m behind, inside its default `Extent` of 64 m.
+     - **What is left: the build's freezes are reduced, not gone.** On its drives, which also forced a
+       rebase twice a second, switching the step off took the 99th-percentile frame from 763–790 ms to
+       289–306, and the worst from 0.91 s to 0.49–0.55. So about nine frames a drive
+       still take 0.3 s or so, at either cap.
+       - **In the Editor,** 3 frames in one of the two runs passed 100 ms, 2 of them during a rebuild,
+         0.12 s at worst. Forcing rebases there gave one such frame.
+       - **The cause is not known.** Each of the build's drives had 14 rebases, and its rebuilds were not
+         counted; at the Editor's rate there would be about 10. Either could be it. A build's drive
+         with the NavMesh and no forced rebases would tell them apart, and is owed before a scene
+         gets a `TerrainNavMesh`.
    - **What the change is.** `ProjectSettings/DynamicsManager.asset`, `m_AutoSimulation` 0, which Unity
      reads as `SimulationMode.Script`.
      - **Collision still works.** In the build, a ray cast down on each of about 850 frames of the
        drive hit the ground every time, within 6 cm of `HeightAt`, through 14 rebases, and a NavMesh
        was always under the camera. Ray time did not grow over the drive.
      - **`WorldOriginSystem.MoveOrigin`'s `Physics.SyncTransforms` is now the only sync there is.**
-     - **The trap.** A `Rigidbody` hangs in the air with no step and no message.
-       `StressSceneAssetTests.ThePhysicsStepIsOffWhileNothingNeedsIt` fails if a scene gains one. It
-       does not see one added by script or a prefab.
+       A collider that game code moves by its transform has to be synced by hand, or every query finds
+       it where it was. The step used to do that.
+     - **The trap.** With no step a `Rigidbody` or `ArticulationBody` hangs in the air, and trigger and
+       collision messages never arrive, all without an error.
+       `StressSceneAssetTests.ThePhysicsStepIsOffWhileNothingNeedsIt` fails if a scene gains either
+       body. It does not see one added by script or a prefab, nor a trigger.
    - **Tests.** That one is new, 358 in all. `CollidersAndTheNavMeshCoverTheGroundUnderTheCamera` casts
      its first ray with no sync before it, as the project now runs.
 
