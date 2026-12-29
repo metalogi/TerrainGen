@@ -521,6 +521,12 @@ pins are re-measured, the C# and HLSL classifications agree, and the suite is gr
    first.
 10. **The re-measuring took 34 minutes,** 20,000 nodes a depth over five worlds, one after another on four
     cores. Settle the numbers on the images first, as the risk table says, and run it once.
+11. **The greens were too saturated, and the terrarium showed it.** The user saw it close up there. In linear
+   light temperate forest's green was 3 times its red and 6 times its blue. Earth's blue haze hides that; the
+   terrarium's near-grey air and overhead light do not. Tried on the user's own view, temperate forest went to
+   (0.27, 0.36, 0.20), grassland to (0.43, 0.48, 0.28), boreal to (0.21, 0.28, 0.19) and rainforest to
+   (0.16, 0.29, 0.15), in every world, since the biomes are shared. A step further read as olive. Colour alone,
+   so no height or pin moves.
 
 ---
 

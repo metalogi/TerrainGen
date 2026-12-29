@@ -12,7 +12,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: a2c2431084924cbba8406f6898006fbc, type: 3}
   m_Name: TemperateForest
   m_EditorClassIdentifier: Sonoma.Core::Sonoma.Systems.Configuration.BiomeDefinition
-  Color: {r: 0.24, g: 0.42, b: 0.17, a: 1}
+  Color: {r: 0.27, g: 0.36, b: 0.2, a: 1}
   Temperature: 13
   Moisture: 0.7
   LowAmplitude: 0.8
