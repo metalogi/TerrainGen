@@ -28,6 +28,9 @@ namespace Sonoma.Core.Generation
     // stack and the incision are sequential passes, and the pass is the same static function as the
     // managed reference, so the two are equal to the bit (MacroMapsTests).
     //
+    // Run uses it only with MinOutletArea above 0, which no scene has. Without, ErosionLand gives the
+    // same bits over a graph without the sea, in 33 to 42% less time (M6e).
+    //
     // Burst's safety checks are off for this job alone. With them, the Editor bounds-checked every
     // one of the pass's array reads, tens of millions a run, and ran it slower than .NET 8 runs the
     // managed reference: 3.2 s against 2.2 on the terrarium. Every array is the graph's or sized by
@@ -78,6 +81,20 @@ namespace Sonoma.Core.Generation
                 Receivers = new NativeArray<int>(n, allocator, NativeArrayOptions.UninitializedMemory),
                 Stack     = new NativeArray<int>(n, allocator, NativeArrayOptions.UninitializedMemory),
             };
+            if (ErosionLand.Covers(p))
+            {
+                try
+                {
+                    ErosionLand.Run(p, g, heights, routing);
+                }
+                catch
+                {
+                    routing.Dispose();
+                    throw;
+                }
+                return routing;
+            }
+
             var heap     = new NativeArray<int>(n, Allocator.TempJob, NativeArrayOptions.UninitializedMemory);
             var heapKeys = new NativeArray<double>(n, Allocator.TempJob, NativeArrayOptions.UninitializedMemory);
             var state    = new NativeArray<int>(n, Allocator.TempJob, NativeArrayOptions.UninitializedMemory);

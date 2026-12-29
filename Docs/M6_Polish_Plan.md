@@ -1042,3 +1042,194 @@ section is built round that. It is its own branch, `m6-chunk-cache`, off main at
 
 6. **M6d closes.** No cache, and the cap where it was. What would raise throughput is fewer
    milliseconds a chunk: the fine height sample is 3.7 of about 5.
+
+## M6e — The macro build's startup cost
+
+`MacroMaps.Build` runs once, on the main thread's time, before anything generates. §5 found it at
+188–224 ms in M5a and listed two savings. Continents and erosion have come since, and it is now
+2.5–5.5 s. Its own branch, `m6-macro-startup`, off main at 29f1fa1.
+
+### What was measured first
+
+**Where the time goes.** Editor, Burst on, 3 workers, 2026-12-28; each build ran three times and the
+last is shown. The last row is an IL2CPP development build of 2026-11-28, from its `Player.log`.
+
+| scene | build | continents | erosion | of it, the pass | the rest |
+|---|---|---|---|---|---|
+| `EarthStress` | 2,602 ms | 457 | 1,929 | 1,684 | 216 |
+| `RingworldStress` | 3,555 ms | 511 | 2,779 | 2,456 | 265 |
+| `NarrowRingStress` | 5,534 ms | 606 | 4,612 | 4,198 | 317 |
+| `TerrariumStress` | 2,457 ms | – | 2,200 | 1,855 | 257 |
+| Earth, IL2CPP | 2,135 ms | 276 | 1,653 | 1,506 | 206 |
+
+- **The pass is two thirds to three quarters of it,** one sequential job, and most of that is the
+  priority flood, run once an iteration and once more at the end: 31 times.
+- **§5's two savings are both in "the rest",** the noise fill, 222 ms on Earth. Together they might
+  halve it, 4–5% of the build. They were the right list in M5a and are not worth the code now.
+- **It is part of a longer wait.** After the build, Earth's tree takes 10 s or more to fill at the
+  ground. What only the build does is freeze: no frame is drawn until it is over.
+
+**What a faster pass can give,** from a prototype that ran on the four scenes' real heights. Every
+variant's heights, filled surface, drainage and receivers matched the shipped pass's to the bit, on
+every node.
+
+| scene | shipped pass | prototype | saved | of the build |
+|---|---|---|---|---|
+| Earth | 1,680 ms | 1,177 | 30% | 19% |
+| Ring | 2,345 ms | 1,609 | 31% | 21% |
+| Narrow ring | 4,211 ms | 3,319 | 21% | 16% |
+| Terrarium | 1,854 ms | 1,247 | 33% | 25% |
+
+The prototype's figures count one route twice, with the breaching, so they are slightly high.
+
+- **Leaving out the sea's interior is what makes it possible.** 52–70% of the nodes are sea, and all
+  but the coast do nothing but be walked over. Renumbered in the same order without them, Earth's
+  graph falls from 393,218 nodes to 131,251.
+- **The receivers and the diffusion run on every core.** Each node's are its own once the flood is
+  done. Together with the renumbering this is the whole saving.
+- **A four-way queue does not help.** It was 1–4% slower than the binary one.
+- **What is left is the flood,** 80% of the prototype's time, sequential, and at the mercy of the
+  cache. So optimising the pass alone does not bring any scene near a second.
+
+### The choice: cache the maps (D4)
+
+Only not building them removes the wait. D4 (`Docs/M5_MacroLayer_Plan.md`) deferred a disk cache twice,
+the second time by the user's decision, at two to four seconds. Two things have changed:
+
+- **The narrow ring takes 5.5 s,** past the range that was accepted.
+- **The key is easier than D4 feared.** It worried about "a key covering every setting the maps depend
+  on". `MacroMaps.Build` takes the surface, the roots and four resolved parameter structs, and reads
+  nothing else. Its arguments are the key, whatever settings they came from.
+
+What a cache buys is every start after the first with the same settings, which includes every entry
+into play mode. What it does not buy:
+
+- the first start, or the first after a change of settings or code;
+- the same rivers on every machine. That needs maps built once and shipped, which the same file format
+  would allow and which stays out of this.
+
+**Recommendation: the cache first (steps 1–2), then the faster pass (step 3),** which is for the builds
+the cache cannot skip: the first start, a retune, and the continent designer's up to four builds a
+Regenerate. Either stands alone. If the user still accepts the wait, M6e can close here on the
+measurements.
+
+### Ground rules
+
+- **The maps are the same bits,** from the cache, from the faster pass, or from the shipped one. Every
+  pinned relief figure, envelope and working set rests on them.
+- **`ErosionPass` stays as it is,** the managed reference. The faster pass is a second implementation
+  held to it.
+- **A stale map is worse than a slow start.** When in doubt, the cache misses.
+- **A cache that fails costs a build, never a session.** A missing, short, corrupt or unwritable file
+  is a miss and at most one warning.
+- **Tests and tools build.** `MacroMaps.Build` never reads a cache; only `TerrainRoot` does, in play.
+
+### Steps
+
+1. **The file.** `MacroMapsFile`, no `UnityEngine`:
+   - **What it holds.** A magic number and format version, the key, both arrays' lengths, the largest
+     eroded |base height|, a checksum, then the texels and the drainage. 13–22 MB a scene. That height
+     is the only thing besides the arrays that anything at runtime reads after the build:
+     `MaxAbsHeight` takes it. The continent map and the stats are for the log and the tools, and a
+     cached start logs that it was cached instead.
+   - **The key.** A 128-bit hash of every field of `Build`'s arguments, field by field and not as raw
+     memory, whose padding is not defined, plus `Sonoma.Core`'s module version id, so any change to
+     the code misses. That id has to be checked under IL2CPP; if it does not hold there, a player
+     uses `Application.buildGUID`.
+   - **Writing.** To a temporary name, then renamed, so a crash leaves no half file.
+2. **The cache.** `TerrainRoot.MacroCache`, on by default in play mode and in players.
+   - **Where.** `persistentDataPath/MacroCache` in a player, `Library/SonomaMacroCache` in the Editor.
+     It keeps the eight files used last, so tuning cannot fill a disk.
+   - **When.** Read before the build; written after a miss, on a worker thread.
+   - **Rebuild all** in the overlay ignores it and writes it afresh.
+   - **Target.** Under 100 ms for a hit, which is an estimate: a read of 13–22 MB, a checksum and a
+     copy.
+3. **The faster pass.** `ErosionJob.Run` as a chain of jobs over a graph without the sea's interior:
+   the flood, the receivers in parallel, drainage and incision, the diffusion in parallel.
+   - **Why the sea can go.** With `MinOutletArea` 0, as every scene has it, every node at or below the
+     base level is an outlet. Outlets are neither cut nor diffused, and land is held above the base
+     level, so the sea is the same nodes in every iteration. One whose neighbours are all sea has no
+     donors: its drainage is its own area and its height its own.
+   - **Why the bits hold.** Renumbering keeps the nodes' order, so every tie goes the same way.
+   - **Where it does not apply.** With `MinOutletArea` above 0 a hollow may be sea in one iteration
+     and not the next, so those settings keep the shipped job.
+   - **Then, only if a prototype earns it,** the flood itself. After breaching, few nodes should lie in
+     a hollow, and the rest are their own filled height. So one could guess the filled surface, sort
+     for the order, check every node in parallel, and fall back to the queue where the check fails.
+     Nothing about its speed is known yet.
+4. **Measure** in an IL2CPP build of `EarthStress` and `NarrowRingStress`: a first start, a second
+   start, and the pass, against the table above.
+
+### Tests
+
+- **The key** changes with every field of every argument. A test walks the fields by reflection and
+  changes each, so a field added later and left out of the hash fails.
+- **The file** round-trips both arrays and the height bound to the byte. Cut short, with one byte
+  flipped, or with another key or version, it is a miss and does not throw.
+- **`TerrainRoot`** started from a cache draws the tree a fresh build draws, with the same envelope and
+  the same `HeightAt`. Its settings changed, it misses.
+- **The pass:** `ErosionJobMatchesTheManagedPass` now compares two implementations, over surfaces with
+  a sea, with none, and with `MinOutletArea` above 0.
+- **A whole scene's** heights, drainage and receivers match by Tools → Sonoma → Compare Erosion Builds,
+  on all five scenes, before merging.
+
+### Definition of done
+
+- The steps the user chose are in, every test is green, and no pin has moved.
+- Step 4's figures are beside this section's, and CLAUDE.md's Stage 0 says what a start costs.
+- §5's two noise savings are recorded as not taken, with the reason.
+
+## Amendments from implementing M6e
+
+1. **The faster pass only, by the user's choice (2026-12-28).** Steps 1 and 2, the cache, are not built.
+   D4 stays deferred, with this section's case for it if startup matters again.
+
+2. **Step 3 is in, as `ErosionLand`.** `ErosionJob.Run` uses it whenever `MinOutletArea` is 0, which is
+   every scene, and keeps the whole-graph job for the rest. Two things differ from the plan:
+   - **It works with no sea too.** The lowest node then drains the surface, as in the reference, so only
+     `MinOutletArea` decides which one runs.
+   - **`ErosionPass.Condition` became public,** because the breaching runs before there is a sea to leave
+     out, and `ErosionLand` calls the reference's own. Nothing else in `ErosionPass` changed but a
+     comment.
+
+3. **The same bits.** On all five scenes the heights, filled surface, drainage and receivers match the
+   managed reference (Tools → Sonoma → Compare Erosion Builds) and the whole-graph job, the stack
+   included. In the IL2CPP build every texel of `EarthStress` and `NarrowRingStress` matches. No pin
+   moved.
+
+4. **What it saves.** It beat the prototype, which counted the breaching's extra route.
+   - **In the Editor.** The whole graph against the land, the last of three runs, and the build with the
+     land:
+
+     | scene | the pass, whole graph | land | less | the build now |
+     |---|---|---|---|---|
+     | `EarthStress` | 1,673 ms | 1,001 ms | 40% | 1,913 ms |
+     | `SmallPlanetStress` | 1,643 ms | 1,023 ms | 38% | 1,911 ms |
+     | `RingworldStress` | 2,345 ms | 1,433 ms | 39% | 2,437 ms |
+     | `NarrowRingStress` | 4,188 ms | 2,826 ms | 33% | 4,201 ms |
+     | `TerrariumStress` | 1,837 ms | 1,063 ms | 42% | 1,647 ms |
+
+   - **In a release IL2CPP build,** both passes in one player, the median of three:
+
+     | scene | build before | after | less | the pass, before / after |
+     |---|---|---|---|---|
+     | `EarthStress` | 2,395 ms | 1,693 ms | 29% | 1,742 / 1,055 ms |
+     | `NarrowRingStress` | 5,308 ms | 3,952 ms | 26% | 4,262 / 2,956 ms |
+
+     Each scene's own start took 1,736 and 4,130 ms. A first run, straight after a nine-minute compile,
+     was up to a third slower for both passes, and is left out.
+
+5. **Not taken.**
+   - **§5's two noise savings:** 4–5% of the build at most, for code in every texel of the generator.
+   - **The guessed flood** (step 3's last part). The flood is now most of what is left of the pass, but
+     nothing has shown a guess would be faster.
+
+6. **Tests: six more cases, 364 in all, green.** `ErosionJobMatchesTheManagedPass` compares two
+   implementations now, over seven settings: a sea, none, all sea, hollows left as lakes, incision alone,
+   diffusion alone, and an outlet area above 0, which takes the whole-graph job.
+   `MacroMapsOutliveTheJobs` failed once, for an old reason: its first `Update` can take long enough
+   compiling the jobs that all it scheduled finish and are collected in the same call. It now steps again
+   while nothing is in flight.
+
+7. **M6e closes, and M6 with it,** but for what its parts still list as owed. Startup is still a freeze of
+   1.7 s on Earth and 4 s on the narrow ring; only the cache would remove it.
