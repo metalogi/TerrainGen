@@ -14,15 +14,21 @@
 //   TEXCOORD0     = the geomorph target's climate, blended against COLOR's on the morph's k for
 //                   the reason the elevation is: without it the colour pops at the swap where the
 //                   geometry does not
-//   TEXCOORD4     = forest density and wetness, then the geomorph target's, UNorm8 x 4 (C3).
-//                   Nothing here reads it yet: it is for M7's ground materials and forests
+//   TEXCOORD4     = forest density and wetness, then the geomorph target's, UNorm8 x 4 (C3). The
+//                   ground reads the wetness; the density is for M7's forests
 //
 // Biome colours are a feature keyword, _SONOMA_BIOMES, local and shader_feature: a material
 // that enables it is what keeps the variant in a build, and a global keyword would leak
 // between scenes in the Editor. TerrainBiomes.mat enables it for the stress scenes;
 // TerrainTriplaner.mat, SampleScene's, does not, so SampleScene never compiles the path.
-// Under it the ground colour is SonomaBiomeColor's blend of _SonomaBiomeColors and the elevation
-// bands are unused; the cliff overlay stays. Only ForwardLit reads colour, so only it changes.
+// Under it the ground colour is SonomaBiomeColor's blend of _SonomaBiomeColors, with a beach above the
+// sea's edge, and the elevation bands and this material's textures are unused; the cliff overlay
+// stays. Only ForwardLit reads colour, so only it changes.
+//
+// The same path textures the ground close up (M7c, SonomaGround.hlsl): each biome's, the rock's and the
+// beach's albedo, normal, roughness and occlusion, from texture arrays GroundTextures pushes. They
+// vary the flat colour above and average to it, and are gone a few kilometres off, so the view from
+// orbit does not change. A scene with no GroundSettings draws the flat colours.
 //
 // The sky is a second feature keyword of the same kind, _SONOMA_SKY, on in TerrainBiomes.mat
 // and off in SampleScene's material (M5b). Under it ForwardLit is lit by the atmosphere's
@@ -34,21 +40,17 @@
 // fragment fading it to the sky behind it. That is the cue that separates one ridge from the
 // ridge behind it, which a directional light alone shows only near the terminator.
 //
-// Per-frame globals, declared in three includes so that other shaders can share them: the morph's
-// in SonomaCommon.hlsl, the sky's in SonomaSky.hlsl, the biomes' in SonomaBiomes.hlsl.
+// Per-frame globals, declared in four includes so that other shaders can share them: the morph's
+// in SonomaCommon.hlsl, the sky's in SonomaSky.hlsl, the biomes' in SonomaBiomes.hlsl, the ground
+// textures' in SonomaGround.hlsl.
 //   _SonomaWorldOrigin (float3), from WorldOriginSystem.PushOriginToShader — added to
-//   positionWS so triplanar samples on true world coordinates and stays continuous
-//   through floating-origin rebases.
+//   positionWS for the point's absolute position, which the sky and the plain path's triplanar use.
 //
-//   PRECISION LIMIT, deliberately not fixed (Docs/M4_FloatingOrigin_Plan.md C4). The sum is
-//   a float the size of the world, so at Earth radius it is quantised to 0.5 m: every
-//   fragment within half a metre samples the same texel, and the pattern jumps by up to
-//   0.25 m each time the origin rebases. Invisible today only because TerrainTriplaner.mat
-//   has no textures, so every sample is the default white. The fix, when textures are real:
-//   reduce the origin modulo a large power of two, in double, before it is pushed, so the
-//   sum stays small. That tiles seamlessly only if every triplanar period (1 / _*Scale)
-//   divides the modulus, so texture periods must be powers of two metres -- the current
-//   0.05 scales are 20 m periods and would not qualify.
+//   PRECISION LIMIT, for the plain path's four textures only. The sum is a float the size of the
+//   world, so at Earth radius it is quantised to 0.5 m and a texture sampled by it would jump at a
+//   rebase. SampleScene, the one scene that draws the plain path, is 300 m in radius and has no
+//   textures. The ground textures add _SonomaTextureOrigin instead, the origin reduced modulo 1,024 m
+//   in double, whose every period divides it (M4's C4, fixed in M7c).
 //
 //   _SonomaMorphRanges (float4[32]), from TerrainRoot.PushShaderGlobals — (start, end) per
 //   depth. A global array rather than a per-chunk MaterialPropertyBlock, because a
@@ -201,6 +203,7 @@ Shader "Sonoma/TerrainTriplanar"
 
             #include "SonomaSky.hlsl"
             #include "SonomaBiomes.hlsl"
+            #include "SonomaGround.hlsl"
 
             struct Attributes
             {
@@ -209,6 +212,7 @@ Shader "Sonoma/TerrainTriplanar"
                 #if defined(_SONOMA_BIOMES)
                     float4 climate      : COLOR;     // temperature and moisture, two bytes each
                     float4 morphClimate : TEXCOORD0; // the geomorph target's
+                    float4 cover        : TEXCOORD4; // (forest, wetness), then the target's
                 #endif
                 float4 uv2        : TEXCOORD1; // (topoUp.xyz, elevation)
                 float4 morphPos   : TEXCOORD2; // (geomorph target position.xyz, node depth)
@@ -235,6 +239,7 @@ Shader "Sonoma/TerrainTriplanar"
                 #endif
                 #if defined(_SONOMA_BIOMES)
                     float2 climate     : TEXCOORD5; // (temperature, moisture)
+                    float  wetness     : TEXCOORD6;
                 #endif
             };
 
@@ -274,6 +279,7 @@ Shader "Sonoma/TerrainTriplanar"
                     // The climate morphs on the same k, towards the parent's at the even vertex, for
                     // the elevation's reason. Unpacked first: its bytes do not blend.
                     o.climate = lerp(SonomaUnpackClimate(input.climate), SonomaUnpackClimate(input.morphClimate), k);
+                    o.wetness = lerp(input.cover.y, input.cover.w, k);
                 #endif
                 #if defined(REQUIRES_VERTEX_SHADOW_COORD_INTERPOLATOR)
                     o.shadowCoord = GetShadowCoord(vpi);
@@ -284,6 +290,16 @@ Shader "Sonoma/TerrainTriplanar"
             half4 Frag(Varyings input) : SV_Target
             {
                 float3 N     = normalize(input.normalWS);
+
+                #if defined(_SONOMA_BIOMES)
+                    // The biome colours blended by the weights this climate has. A terrain with
+                    // this material and no biomes falls back to the low band's colour rather than
+                    // black.
+                    half3 clf  = _CliffColor.rgb;
+                    half3 band = SonomaHasBiomes() ? (half3)SonomaBiomeColor(input.climate) : _LowColor.rgb;
+                    float beach = SonomaHasGround() ? SonomaBeach(input.elevation, input.climate.x) : 0.0;
+                    band = lerp(band, (half3)_SonomaGroundBeach.rgb, beach);
+                #else
                 float3 absN  = abs(N);
                 // Quantised to 0.5 m at Earth radius; see PRECISION LIMIT in the header.
                 float3 wpTri = input.positionWS + _SonomaWorldOrigin;
@@ -293,25 +309,25 @@ Shader "Sonoma/TerrainTriplanar"
                 half3 hi  = _HighColor.rgb  * SampleTriplanar(_HighTex,  sampler_HighTex,  wpTri, absN, _HighScale);
                 half3 clf = _CliffColor.rgb * SampleTriplanar(_CliffTex, sampler_CliffTex, wpTri, absN, _CliffScale);
 
-                #if defined(_SONOMA_BIOMES)
-                    // The biome colours blended by the weights this climate has. A terrain with
-                    // this material and no biomes falls back to the low band's colour rather than
-                    // black. The low band's texture stays as the triplanar detail, white until
-                    // textures are real (M7c).
-                    half3  band = SonomaHasBiomes()
-                        ? (half3)SonomaBiomeColor(input.climate) * SampleTriplanar(_LowTex, sampler_LowTex, wpTri, absN, _LowScale)
-                        : lo;
-                #else
-                    float halfBlend = _BandBlend * 0.5;
-                    float t1 = smoothstep(_LowToMid  - halfBlend, _LowToMid  + halfBlend, input.elevation);
-                    float t2 = smoothstep(_MidToHigh - halfBlend, _MidToHigh + halfBlend, input.elevation);
-                    half3 band = lerp(lerp(lo, mid, t1), hi, t2);
+                float halfBlend = _BandBlend * 0.5;
+                float t1 = smoothstep(_LowToMid  - halfBlend, _LowToMid  + halfBlend, input.elevation);
+                float t2 = smoothstep(_MidToHigh - halfBlend, _MidToHigh + halfBlend, input.elevation);
+                half3 band = lerp(lerp(lo, mid, t1), hi, t2);
                 #endif
 
                 float3 topoUp = normalize(input.topoUp);
                 float  slope  = saturate(1.0 - dot(N, topoUp));
                 float  cliffB = smoothstep(_SlopeThreshold, _SlopeThreshold + _SlopeBlend, slope);
                 half3  albedo = lerp(band, clf, cliffB);
+
+                #if defined(_SONOMA_BIOMES)
+                    // The slope that makes a cliff is the mesh's, above; the textures' normals only
+                    // light it.
+                    SonomaGround ground = SonomaGroundAt(albedo, clf, cliffB, beach, input.climate, input.wetness,
+                                                         input.positionWS, N);
+                    albedo = ground.albedo;
+                    N      = ground.normal;
+                #endif
 
                 // Shadow coordinate, resolved exactly the way URP's own InitializeInputData
                 // does. The cheap per-vertex path is valid only for a single non-cascaded
@@ -349,10 +365,19 @@ Shader "Sonoma/TerrainTriplanar"
                     // The light's direction is the model's: the sun's, or under an axial light the
                     // local up, straight to the axis.
                     float3 positionAbs = input.positionWS + _SonomaWorldOrigin;
-                    half   NdotLight = saturate(dot(N, SonomaLightDirection(positionAbs, ml.direction)));
+                    float3 toLight = SonomaLightDirection(positionAbs, ml.direction);
+                    half   NdotLight = saturate(dot(N, toLight));
                     half3  sun     = ml.color * (ml.distanceAttenuation * ml.shadowAttenuation);
-                    half3  direct  = albedo * sun * SonomaSunLight(positionAbs, topoUp, ml.direction) * NdotLight;
+                    half3  lit     = albedo;
+                    #if defined(_SONOMA_BIOMES)
+                        [branch] if (ground.near > 0.0)
+                            lit += ground.near * SonomaGroundSpecular(N, toLight, normalize(_WorldSpaceCameraPos - input.positionWS), ground.roughness);
+                    #endif
+                    half3  direct  = lit * sun * SonomaSunLight(positionAbs, topoUp, ml.direction) * NdotLight;
                     half3  ambient = albedo * ml.color * SonomaAmbient(N, topoUp, positionAbs, ml.direction);
+                    #if defined(_SONOMA_BIOMES)
+                        ambient *= ground.occlusion;
+                    #endif
                     half3  color   = SonomaAerialPerspective(direct + ambient, input.positionWS, ml.direction, ml.color);
                 #else
                     // As it always was, operation for operation, so SampleScene keeps its bits.

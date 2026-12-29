@@ -96,6 +96,11 @@ namespace Sonoma.Systems.Configuration
                  "changes no height.")]
         public CoverSettings Cover;
 
+        [Header("Ground")]
+        [Tooltip("How the ground's textures are drawn close up, and the rock and the beach. None means " +
+                 "flat biome colours. It changes no height.")]
+        public GroundSettings Ground;
+
         [Header("Continents")]
         [Tooltip("A Voronoi continent map whose height is added to the base height, and whose detail " +
                  "cutoff drops the coarse detail octaves it replaces. None means no continents.")]

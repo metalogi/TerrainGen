@@ -13,6 +13,7 @@ MonoBehaviour:
   m_Name: Boreal
   m_EditorClassIdentifier: Sonoma.Core::Sonoma.Systems.Configuration.BiomeDefinition
   Color: {r: 0.21, g: 0.28, b: 0.19, a: 1}
+  Ground: {fileID: 11400000, guid: 9a01bc3f0cab07c4cb987c5188e95fff, type: 2}
   Temperature: 4
   Moisture: 0.65
   LowAmplitude: 0.9

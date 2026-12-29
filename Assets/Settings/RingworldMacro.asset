@@ -41,5 +41,6 @@ MonoBehaviour:
   RuggednessMin: 0.3
   RuggednessMax: 3.3
   Cover: {fileID: 11400000, guid: a6e30f9b7c5142d08d1b48f7c02ea935, type: 2}
+  Ground: {fileID: 11400000, guid: 476dbfb8c004a3c40934423cb3556906, type: 2}
   Continents: {fileID: 11400000, guid: d4d64109d77c42f2967a00cc75d911dd, type: 2}
   Erosion: {fileID: 11400000, guid: 9b4c7e2d1f6a4b38a5e0c9d3f2b8e617, type: 2}

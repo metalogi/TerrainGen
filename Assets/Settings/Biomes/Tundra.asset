@@ -13,6 +13,7 @@ MonoBehaviour:
   m_Name: Tundra
   m_EditorClassIdentifier: Sonoma.Core::Sonoma.Systems.Configuration.BiomeDefinition
   Color: {r: 0.5, g: 0.48, b: 0.36, a: 1}
+  Ground: {fileID: 11400000, guid: 1594939dfeb87954fa18ded304707a4c, type: 2}
   Temperature: -7
   Moisture: 0.5
   LowAmplitude: 1

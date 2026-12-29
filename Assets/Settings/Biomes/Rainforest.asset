@@ -13,6 +13,7 @@ MonoBehaviour:
   m_Name: Rainforest
   m_EditorClassIdentifier: Sonoma.Core::Sonoma.Systems.Configuration.BiomeDefinition
   Color: {r: 0.16, g: 0.29, b: 0.15, a: 1}
+  Ground: {fileID: 11400000, guid: 9a01bc3f0cab07c4cb987c5188e95fff, type: 2}
   Temperature: 26
   Moisture: 0.9
   LowAmplitude: 0.8

@@ -69,18 +69,24 @@ namespace Sonoma.Core.CoordinateSpace
                  "camera or one of its ancestors: the camera is zeroed separately.")]
         public List<Transform> Tracked = new List<Transform>();
 
-        // Triplanar texturing samples on true world position; mesh vertices are chunk-local
-        // and the transform is render space (world - origin). The shader adds this back so
-        // sample coordinates stay continuous across rebases. All chunks share one origin per
+        // Mesh vertices are chunk-local and the transform is render space (world - origin), so the
+        // shader adds the origin back for a point's absolute position. All chunks share one origin per
         // frame, so seams stay aligned.
         //
-        // The shader's sum is a float the size of the world, so at Earth radius the triplanar
-        // coordinate is quantised to 0.5 m and jumps by up to 0.25 m at each rebase. Invisible
-        // today because the terrain material has no textures; read the shader header and
-        // CLAUDE.md before giving it some.
+        // That sum is a float the size of the world, half a metre coarse at Earth radius, which the sky
+        // does not mind and a texture does. So the ground's textures add this instead (M7c): the origin
+        // reduced modulo TextureModulus, in double, so the sum stays small. A texture is then
+        // continuous through a rebase when its period divides the modulus, which every power of two
+        // metres up to it does; GroundMaterial snaps its Period to one.
         const string ShaderOriginGlobal = "_SonomaWorldOrigin";
+        public const string TextureOriginGlobal = "_SonomaTextureOrigin";
+        public const double TextureModulus = 1024.0;
 
-        static readonly int OriginId       = Shader.PropertyToID(ShaderOriginGlobal);
+        public static double3 TextureOrigin(double3 origin) =>
+            origin - TextureModulus * math.floor(origin / TextureModulus);
+
+        static readonly int OriginId        = Shader.PropertyToID(ShaderOriginGlobal);
+        static readonly int TextureOriginId = Shader.PropertyToID(TextureOriginGlobal);
         static readonly int ViewPositionId = Shader.PropertyToID(ViewPositionGlobal);
 
         // The system in the scene, for ActiveCamera. Not the origin's owner: the origin is
@@ -265,6 +271,8 @@ namespace Sonoma.Core.CoordinateSpace
         {
             Shader.SetGlobalVector(OriginId,
                 new Vector4((float)WorldOrigin.x, (float)WorldOrigin.y, (float)WorldOrigin.z, 0f));
+            double3 t = TextureOrigin(WorldOrigin);
+            Shader.SetGlobalVector(TextureOriginId, new Vector4((float)t.x, (float)t.y, (float)t.z, 0f));
         }
     }
 }

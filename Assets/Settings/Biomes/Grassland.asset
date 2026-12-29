@@ -13,6 +13,7 @@ MonoBehaviour:
   m_Name: Grassland
   m_EditorClassIdentifier: Sonoma.Core::Sonoma.Systems.Configuration.BiomeDefinition
   Color: {r: 0.43, g: 0.48, b: 0.28, a: 1}
+  Ground: {fileID: 11400000, guid: 9a01bc3f0cab07c4cb987c5188e95fff, type: 2}
   Temperature: 13
   Moisture: 0.3
   LowAmplitude: 0.7
