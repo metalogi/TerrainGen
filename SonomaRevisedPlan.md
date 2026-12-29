@@ -300,11 +300,11 @@ Each milestone ends with something runnable and a test that would catch regressi
   3. **Cut the per-node hash traffic.** That is about ten dictionary and set operations per node per frame. Use a frame stamp on the node instead of rebuilding `_wanted`, so `ReleaseUnwanted` stops probing a set for every node. Stop the `TryGetValue`-then-write-back of the struct `NodeState` on every visit.
   4. **Allocation-free uploads.** Build `ChunkMeshBuffers.VertexAttributes()` once instead of per `Schedule`, and name chunk GameObjects only in the Editor; the name's interpolation boxes four ints a chunk. Those two may not be all of it, so attribute what remains with the exporter's allocation-site table. Consider pre-warming `ChunkPool`, whose growth allocates through `AddComponent`.
   5. **Re-measure, on IL2CPP as well as Mono,** before anything structural. If the walk is still over budget, a Burst selection pass over flat `NodeId`-keyed arrays is the next step.
-- **The macro build's startup cost (found in M5a's review).** `MacroMaps.Build` blocks startup for 188–224 ms in the Editor. Two savings are known, neither yet taken:
+- **The macro build's startup cost (found in M5a's review).** `MacroMaps.Build` blocked startup for 188–224 ms in the Editor then. With continents and erosion since, it is 1.7 s on Earth and 4.0 on the narrow ring in an IL2CPP build, after M6e made the erosion pass faster (`Docs/M6_Polish_Plan.md`, M6e). Two savings were known here, and M6e took neither: both are in the noise fill, and together they are worth 4–5% of the build at most.
   - Fuse the four channels' fBm loops, which recompute each octave's cell and fade four times over.
   - Stop regenerating the lower levels from scratch. Level L's interior texel (i, j) sits on level L + 1's (2i, 2j), and its value is a prefix of the same octave sums, so one pass over the top level that keeps per-octave partial sums could write the lower levels where texels coincide; the borders still need their own evaluation. That is about a fifth of the work.
 
-  Measure it in a development build first. It is a one-off pause at startup, not frame time, and a pass that writes the maps non-locally (erosion) would change what is worth sharing.
+  It is a one-off pause at startup, not frame time. Only a disk cache of the maps would remove it, and that is deferred by the user (D4).
 
   Measure each step with Tools → Sonoma → Export Profiler Capture (`Assets/Editor/ProfilerCaptureExport.cs`).
 

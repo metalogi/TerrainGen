@@ -29,7 +29,8 @@ namespace Sonoma.Core.Generation
     // managed reference, so the two are equal to the bit (MacroMapsTests).
     //
     // Run uses it only with MinOutletArea above 0, which no scene has. Without, ErosionLand gives the
-    // same bits over a graph without the sea, in 33 to 42% less time (M6e).
+    // same bits over a graph without the sea, in 33 to 42% less time in the Editor and 31 to 39% in an
+    // IL2CPP build (M6e).
     //
     // Burst's safety checks are off for this job alone. With them, the Editor bounds-checked every
     // one of the pass's array reads, tens of millions a run, and ran it slower than .NET 8 runs the
