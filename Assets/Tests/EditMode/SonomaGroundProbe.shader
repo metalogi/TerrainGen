@@ -15,6 +15,7 @@ Shader "Hidden/Sonoma/Ground Probe"
     float4 _ProbeClimate;     // (temperature, moisture, beach, cliff)
     float4 _ProbeCliffColor;
     float4 _ProbeWet;         // (wetness, 0, 0, 0)
+    float4 _ProbeLight, _ProbeEye;   // directions from the ground, for the shine
 
     struct Varyings
     {
@@ -89,6 +90,21 @@ Shader "Hidden/Sonoma/Ground Probe"
                 SonomaProjection(normalize(i.positionWS), first, second, w);
                 float3 axis = float3(0, 1, 2);
                 return float4(w.x * (axis == first) + w.y * (axis == second), 1.0);
+            }
+            ENDHLSL
+        }
+
+        Pass // 4: what the shine adds under _ProbeLight, the light on the ground, and a fully rough one's shine
+        {
+            HLSLPROGRAM
+            #pragma vertex   Vert
+            #pragma fragment Frag
+            float4 Frag(Varyings i) : SV_Target
+            {
+                SonomaGround g = At(i);
+                float light = saturate(dot(g.normal, _ProbeLight.xyz));
+                return float4(light * SonomaGroundShine(g.normal, _ProbeLight.xyz, _ProbeEye.xyz, g.roughness), light,
+                              SonomaGroundShine(g.normal, _ProbeLight.xyz, _ProbeEye.xyz, 1.0), 1.0);
             }
             ENDHLSL
         }

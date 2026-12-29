@@ -3,7 +3,8 @@
 //
 // The rule it keeps: a texture varies the ground and never colours it. Each packed albedo is the
 // texture over its own mean (GroundMaterial), so what is drawn close up averages to the flat colour
-// the ground has from orbit, and past the fade it is that colour exactly.
+// the ground has from orbit, and past the fade it is that colour exactly. Two things are let off, both
+// gone with distance: wet ground is darker, and smooth or wet ground glints towards the light.
 //
 // Which textures: every ground material is a slice of two arrays. A fragment weighs the slices by its
 // biomes, its beach and its cliff, and samples the two heaviest, less the third's weight, so nothing
@@ -256,14 +257,17 @@ SonomaGround SonomaGroundAt(float3 flatColor, float3 cliffColor, float cliff, fl
 }
 
 // The ground's shine under the main light, per unit of its light on the surface: URP's direct specular
-// for a surface that is no metal.
-float SonomaGroundSpecular(float3 n, float3 toLight, float3 toEye, float roughness)
+// for a surface that is no metal, less what a fully rough one has. That part is an even veil over
+// everything, and past the fade nothing has it; left in, it made a dark forest's ground paler close up
+// than further off. What remains is the glint of smooth or wet ground.
+float SonomaGroundShine(float3 n, float3 toLight, float3 toEye, float roughness)
 {
     float3 h   = SafeNormalize(toLight + toEye);
     float  nh  = saturate(dot(n, h)), lh = saturate(dot(toLight, h));
     float  r   = max(roughness * roughness, 0.05), r2 = r * r;
     float  d   = nh * nh * (r2 - 1.0) + 1.00001;
-    return 0.04 * r2 / (d * d * max(0.1, lh * lh) * (r * 4.0 + 2.0));
+    float  shine = r2 / (d * d * (r * 4.0 + 2.0)) - 1.0 / 6.0;     // the first term is 1/6 at roughness 1
+    return 0.04 * max(shine, 0.0) / max(0.1, lh * lh);
 }
 
 #endif // SONOMA_GROUND_INCLUDED
