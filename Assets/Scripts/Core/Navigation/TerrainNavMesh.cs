@@ -27,6 +27,10 @@ namespace Sonoma.Core.Navigation
     // WorldOriginSystem.Tracked) has to be warped to its new position after the rebase, or it walks
     // back to where it was.
     //
+    // The automatic physics step has to be off (Physics.simulationMode Script), as this project has it:
+    // the step waits for the job workers a build occupies, and froze a frame for half a second at every
+    // rebuild (M6d, amendment 5).
+    //
     // ExecuteAlways only so that OnEnable and OnDisable run in edit mode too, where a test drives it
     // through Tick and its teardown has to take the NavMesh away; it builds by itself only in play.
     [ExecuteAlways]

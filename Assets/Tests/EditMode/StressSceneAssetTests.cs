@@ -172,5 +172,26 @@ namespace Sonoma.Tests
                 Assert.AreEqual(10.0, double.Parse(SceneConfig.Field(origin, "RebasePerClearance", @"(\S+)"), ci), $"{sc.Name}: RebasePerClearance");
             }
         }
+
+        // The automatic physics step is off (Docs/M6_Polish_Plan.md, M6d, amendment 5). It simulated
+        // nothing, and it waits for the job workers: with it on, every rebuild of TerrainNavMesh froze a
+        // frame for half a second, and a busy terrain stalled it too. Queries, colliders and the NavMesh
+        // need no step. A Rigidbody does, and silently hangs in the air without one, so a scene that
+        // gains one fails here: turn the step on again (Project Settings, Physics, Simulation Mode), or
+        // call Physics.Simulate where the game wants it.
+        [Test]
+        public void ThePhysicsStepIsOffWhileNothingNeedsIt()
+        {
+            Assert.AreEqual(UnityEngine.SimulationMode.Script, UnityEngine.Physics.simulationMode,
+                            "the automatic physics step is on");
+            int scenes = 0;
+            foreach (string path in System.IO.Directory.GetFiles("Assets/Scenes", "*.unity"))
+            {
+                scenes++;
+                StringAssert.DoesNotContain("\nRigidbody:", System.IO.File.ReadAllText(path).Replace("\r\n", "\n"),
+                                            $"{path} has a Rigidbody, which needs the physics step");
+            }
+            Assert.Greater(scenes, 5, "the scenes were not found");
+        }
     }
 }
