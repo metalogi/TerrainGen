@@ -723,3 +723,304 @@ the main thread, and an unbaked collider is over a quarter of the frame budget f
      step, and its cost is not worth it at these figures. A sample, not the population, so the pins
      are half again over each scene's worst.
    - **Tests.** Five new cases, 322 in all; the pure count stays 224.
+
+## M6d — A cache for revisited nodes
+
+§5 asks for "a heightmap cache for revisited nodes". The table above says to measure first, and this
+section is built round that. It is its own branch, `m6-chunk-cache`, off main at ad7b3b5.
+
+### What a revisit is in this tree
+
+- **Ancestors are cached already.** A split node keeps its chunk, hidden, until its children are
+  forgotten. So when the camera backs away, the parent is shown again with no generation.
+- **What is regenerated is descendants.** A node the camera left behind is forgotten, and its chunk
+  goes back to the pool. If the camera comes back, the node is built from scratch.
+  - **Worker cost.** About 2.1 ms per chunk at R 33: the fine height sample 1.5 ms, the coarse
+    0.4 ms, the mesh job 0.2 ms (`Docs/Ocean_A_Plan.md`, amendment 6).
+  - **Main-thread cost.** An upload of 0.12 ms, and at a collider depth a bake of 0.86 ms on a
+    worker.
+  - **Latency.** At least a frame, during which the swap draws the parent.
+- **Where it happens.**
+  - Walking or driving back over ground just crossed.
+  - Preloaded children dropped when the camera turns back before the split.
+  - A respawn or jump back to a place just left.
+  - Eviction under the budget.
+- **Where it should not happen.** A descent or a fast flight forwards asks for new nodes almost
+  only. So a cache is not expected to help the one target M6 has left unmet, the fast low flight
+  (CLAUDE.md, Generation Time). That target is chunk throughput, which stays its own item.
+- **The pool is half a cache already.** `ChunkPool` never shrinks, so after the working set peaks,
+  every chunk released since sits in its free stack with its mesh, and at collider depths its
+  collider mesh, intact. After Earth's descent that is about 1,200 chunks: the peak of 6,750
+  against 5,566 settled.
+  - **The order works against it.** The free stack is last in, first out, so the next chunk built
+    overwrites the most recently released, which is the one most likely to be wanted again.
+
+### Ground rules
+
+- **Measure before building.** Step 0 decides whether there is anything to build. If revisits are
+  rare in the flights that matter, M6d closes on the measurement, and that is a result.
+- **A hit is the bits a fresh build makes.**
+  - The height is a pure function of the node and the configuration, so a cached chunk is exact for
+    as long as the configuration is.
+  - The cache lives within one build of the terrain: `Rebuild` and `Shutdown` empty it.
+  - Chunk vertices are local to their anchor, so a rebase changes nothing in them.
+- **Selection is unchanged.** The cache changes when a chunk arrives, never what is wanted.
+  `SelectionMatchesTheReferenceSelector` still passes, since the reference listens to the same
+  scheduler.
+- **A hit arrives as any chunk does.** It comes through `CollectResults` and `ChunkReady`, under
+  the upload budget, after the "still wanted?" check. It arrives hidden, with its collider attached
+  at a collider depth, and placed against the current origin.
+- **A warm frame still allocates nothing,** hits included.
+- **The resident budget is unchanged.** A cached chunk is not resident. Its memory is the pool's,
+  and any extra capacity is a budget of its own.
+- **Off is the old behaviour,** chunk for chunk.
+
+### Steps
+
+0. **Measure revisits.** A temporary Editor driver, nothing in `Sonoma.Core`.
+   - **What it records.** Each node's release, from the wanted set frame to frame, and each upload.
+     A revisit is an upload of a node released earlier in the session.
+   - **Flights.** In `EarthStress` and `RingworldStress`, Editor play mode, scripted:
+     - F1, a descent from orbit;
+     - F2, the 200 m/s flight 50 m over the coast;
+     - F3, a walk at 5 m/s, 2 m up, out and back along 300 m and round a figure of eight, two minutes;
+     - F4, a drive at 30 m/s, 2 m up, twice round a 2 km loop;
+     - F5, a hover turning the view, which should regenerate nothing;
+     - F6, a jump 50 km away and back, as a respawn would.
+   - **What it reports, per flight:**
+     - uploads, and the share that are revisits;
+     - the time from release to the next request, in buckets: under 1 s, 1–10 s, 10–60 s, longer;
+     - the share of revisits whose chunk is still untouched in the pool's free stack, the free cache;
+     - for revisits, the frames from request to shown, and the worker time spent on them.
+   - **The decision, written as an amendment.**
+     - **Build** if revisits are at least a tenth of the uploads in F3 or F4, or if they hold a coarse
+       parent on screen for more frames than a fresh node does.
+     - **Close M6d on the numbers** otherwise.
+     - **Which design** follows from the buckets.
+
+1. **The design, chosen from step 0.**
+   - **A, a chunk cache (expected).** A released chunk keeps its GameObject, mesh and collider, and is
+     remembered by node. A hit is no jobs, no upload and no bake.
+     - **The cheap form.** The pool reuses its free chunks oldest first instead of newest first, and
+       a node finds its own chunk among them, at no memory past what the pool holds anyway.
+     - **The full form.** `TerrainSettings.CachedChunks` adds capacity past that, at about 130 KB a
+       chunk at R 33 (98 KB of vertices, 14 KB of indices, the collider mesh), on top of what PhysX
+       keeps cooked.
+   - **B, a height cache.** It keeps the fine and coarse heights and splats, 12.7 KB a chunk at R 33,
+     in one preallocated native slab.
+     - **What a hit saves.** The height function, 1.9 of the 2.1 ms. It still costs a light sample
+       job for the base points and normals, the mesh job, the upload, the bake and a frame.
+     - **When it is the better choice.** It holds ten times the nodes for the memory, which pays
+       only if revisits come minutes apart.
+   - **Neither** is a disk cache: the terrain is reproducible from its seed, so it is rebuilt rather
+     than stored.
+
+2. **The cache (A).**
+   - **`ChunkCache`.** Node to chunk, least recently released first, preallocated, with no
+     allocation per hit or release.
+   - **Releasing.** The selector's `Forget` hands the scheduler the node, the chunk and its height
+     range, which a hit's `Result` needs, instead of handing the chunk to the pool.
+   - **Taking.** `ChunkPool.Acquire` takes a free uncached chunk first, then the cache's oldest, then
+     creates one.
+   - **A hit.** `Enqueue` finds the node in the cache and moves it to a list that `CollectResults`
+     delivers first, before bakes and uploads. A hit takes no in-flight slot.
+   - **On delivery.** The hit is placed against the current origin. Its collider, disabled while
+     cached and never emptied (M6c, amendment 2), is enabled again. A spike first checks that an
+     unchanged baked mesh enables without cooking.
+   - **Rebases.** Cached chunks stay in `TerrainChunk.AllChunks`, so a rebase moves them at 0.65 µs
+     each. Placing them on delivery instead is the alternative if the cache is large.
+
+3. **Stats.** Hits, misses and cached chunks in `TerrainStats`, the overlay and the frame log.
+
+4. **Tests.**
+   - A hit's mesh, bounds, kind and height range equal a fresh build's, byte for byte.
+   - The cache evicts oldest first and keeps its capacity.
+   - `Rebuild` empties it.
+   - A hit for a node no longer wanted goes back to the cache.
+   - A hit at a collider depth arrives colliding, and a cached chunk collides with nothing.
+   - A cached chunk lands exactly after a thousand rebases.
+   - `FramesDoNotAllocateOnceThePoolIsWarm` passes with hits.
+   - `SelectionMatchesTheReferenceSelector` passes with the cache on.
+   - Off, the scheduler uploads what it did before.
+
+5. **Re-measure** step 0's flights with the cache on: hit rate, frames from request to shown, and
+   worker time saved, against step 0's figures.
+
+### Definition of done
+
+- Step 0's measurement and decision written as an amendment.
+- If it builds:
+  - steps 1–4 in, every test green in the Editor;
+  - step 5's figures beside step 0's;
+  - the walk checked in play for a parent no longer showing where the camera turns back.
+- If it does not build, CLAUDE.md says why, with the figures.
+
+## Amendments from implementing M6d
+
+1. **Step 0, measured 2026-12-28.** `EarthStress` and `RingworldStress` in Editor play mode at
+   2579 × 1535, vsync off, on the 4-core i5-6600K. Two Editors on another project were open. A
+   temporary driver, not committed, flew the routes and read the selector's nodes after every
+   `Update`; reading them cost 0.9–1.7 ms a frame.
+   - **Changes to the flights.** The descent is 45 s, the fast flight 30 s and the hover 5 s. The walk
+     is two flights, 300 m out and back in two minutes and once round a figure of eight of 25 m
+     circles.
+   - **Revisits.** The last three columns are the share of uploads an LRU cache of released chunks
+     would avoid, replayed over the same requests and releases. +0 is the cheap form, +N lets the pool
+     hold N chunks more, and "all" is the most it would ever hold.
+
+     | flight | uploads | revisits | +0 | +500 | +2,000 | all |
+     |---|---|---|---|---|---|---|
+     | Earth, descent | 4,332 | 0 | 0 | 0 | 0 | – |
+     | Earth, 200 m/s over the coast | 9,360 | 0 | 0 | 0 | 0 | – |
+     | Earth, walk out and back | 1,140 | 44.6% | 0.4% | 42.8% | 44.6% | 528 chunks |
+     | Earth, walk, figure of eight | 364 | 41.8% | 0 | 41.8% | 41.8% | 216 |
+     | Earth, drive, two laps | 8,008 | 62.1% | 0 | 0 | 9.1% | 3,032 |
+     | Earth, hover | 0 | – | – | – | – | – |
+     | Earth, jump away and back | 5,672 | 49.2% | 0.3% | 2.3% | 24.9% | 3,684 |
+     | Ring, descent | 3,008 | 0 | 0 | 0 | 0 | – |
+     | Ring, 200 m/s over the coast | 9,646 | 0 | 0 | 0 | 0 | – |
+     | Ring, walk out and back | 1,108 | 43.7% | 0.7% | 43.7% | 43.7% | 516 |
+     | Ring, walk, figure of eight | 356 | 38.2% | 0 | 38.2% | 38.2% | 192 |
+     | Ring, drive, two laps | 7,824 | 62.2% | 0 | 0 | 9.9% | 2,972 |
+     | Ring, hover | 0 | – | – | – | – | – |
+     | Ring, jump away and back | 5,552 | 49.6% | 1.9% | 6.0% | 30.6% | 3,132 |
+
+   - **How long away.** Most revisits come 10 s or more after the release, and none under 1 s. On
+     Earth the walk out and back has 16 under 10 s, 236 at 10–60 s and 256 later.
+   - **How long a split waits on a chunk,** the parent drawn meanwhile, mean:
+
+     | flight | Earth, fresh / revisit | ring, fresh / revisit |
+     |---|---|---|
+     | walk out and back | 16.3 / 17.9 ms | 16.1 / 16.2 ms |
+     | figure of eight | 18.5 / 18.6 ms | 19.6 / 18.9 ms |
+     | drive | 19.1 / 17.9 ms | 20.4 / 19.3 ms |
+     | 200 m/s | 846 ms / – | 745 ms / – |
+     | jump | 3.2 / 4.4 s | 3.8 / 4.1 s |
+
+   - **Worker time.** About 5.0 ms a chunk near the ground: the fine sample 3.7, the coarse 1.1, the
+     mesh 0.2. This section assumed 2.1, measured before the steered gullies. The markers count
+     wall-clock time, so a worker losing its core counts too, and how much of the rise is the gullies
+     has not been separated.
+
+2. **What it says.**
+   - **The bar is cleared, and it was the wrong bar.** It asked for a tenth of the uploads, and the walk
+     and the drive have 38–62%. But a share says nothing about cost, and here the cost is small.
+     - **Nothing to see.** A walking or driving camera waits two frames for a chunk, fresh or revisited.
+       At the split distance a child is fully morphed, so it draws its parent's geometry. Two frames
+       later the camera has moved about 0.5 m at 30 m/s.
+     - **Little to save.** On Earth the walk builds 9.5 chunks a second, 5% of one core, and revisits
+       are under half of that. The drive builds 60 a second, 30% of a core, of which revisits are
+       about three fifths.
+   - **The cheap form does nothing.** This section claimed some 1,200 chunks lie free after Earth's
+     descent. They do not: the working set peaks at the bottom, so the pool had none free there and at
+     most 32 at the start of any flight. With no slack, oldest first reuses a chunk before it is
+     wanted again.
+   - **Where a revisit hurts, the memory is large.** Of the flights with revisits, only the jump holds coarse ground on screen,
+     10.9 s to settle on Earth and 8.6 s on the ring. Avoiding all of it takes 3,100–3,700 cached
+     chunks, 400–480 MB at 130 KB each. 2,000 of them, 260 MB, avoid a quarter to a third of the
+     uploads.
+   - **The height cache would not shorten the jump by itself.** It would hold those nodes in 47 MB. But
+     the jump and the fast flight land 3.6–3.9 chunks a frame in both scenes, which is what 8 jobs in
+     flight, each taking two frames, allow. The workers look about half busy: 312 chunks a second at
+     5.2 ms is 1.6 of 3 cores. So the limit looks like `MaxInFlightJobs`, not the height function. That
+     is inferred from the rates; no run has changed the cap yet.
+
+3. **Recommendation: do not build the cache, and take up chunk throughput instead.** It is the plan's
+   other optional item. The same limit seems to hold back both the jump and the fast flight, which a
+   cache cannot help at all. The first test is one setting: the fast flight and the jump at
+   `MaxInFlightJobs` 8, 16 and 32. The decision is the user's, since the bar as written says build.
+
+4. **The cap, tested 2026-12-28.** The user chose the cap over the cache. A temporary driver, not
+   committed, set the running scheduler's cap and flew the 200 m/s flight and timed jumps, in Editor
+   play mode on the same machine. The asset was not touched, and still says 8.
+   - **The cap does limit throughput, and raising it costs frame rate.** Earth ran 8, 16, 32, 32, 16, 8
+     and the figures are means of each pair; the ring ran each once. A jump's time is from the jump to a
+     settled tree, the mean of three jumps.
+
+     | | cap | flight, chunks/s | a frame | fps in the flight | missing chunks, mean | jump |
+     |---|---|---|---|---|---|---|
+     | Earth | 8 | 265 | 3.8 | 70 | 673 | 10.1 s |
+     | | 16 | 323 | 7.2 | 45 | 462 | 7.9 s |
+     | | 32 | 382 | 14.8 | 26 | 217 | 7.0 s |
+     | Ring | 8 | 272 | 3.7 | 73 | 639 | 8.7 s |
+     | | 16 | 323 | 7.3 | 45 | 466 | 6.4 s |
+     | | 32 | 384 | 14.6 | 26 | 183 | 6.4 s |
+
+   - **The ground under the camera was at `MaxDepth` through every one of those flights,** at 8 too. The
+     missing chunks are further out.
+   - **The lost frame rate is the physics step.** A recorder on every main-thread marker found
+     `Physics.Simulate` at 0.9 ms a frame at a cap of 8 and 19.7 ms of a 41 ms frame at 32, while
+     `TerrainRoot.Update` stays near 5. The project has no `Rigidbody`, so the step simulates nothing.
+     With the automatic step off (`SimulationMode.Script`), Earth, one session:
+
+     | cap | physics step | flight, chunks/s | flight frame, median / p99 | jumps, coast / land |
+     |---|---|---|---|---|
+     | 8 | off | 225 | 14.6 / 28.6 ms | 13.7 / 10.6 s |
+     | 16 | off | 295 | 14.4 / 41.7 ms | 9.2 / 8.2 s |
+     | 32 | off | 301 | 13.7 / 59.8 ms | 8.8 / 8.0 s |
+     | 16 | on | 285 | 23.4 / 49.5 ms | 10.1 / 8.9 s |
+     | 32 | on | 320 | 44.4 / 91.3 ms | 8.8 / 7.9 s |
+
+     Rates here are 15% or so under the first session's, so compare within a table, not across.
+     - **Why.** The likely cause is that PhysX runs its step as jobs on the same workers, behind the
+       terrain's queue, and the main thread waits for them. A slow frame then owes more than one fixed
+       step. Switching the step off shows it is the step; that it is the queue is inferred.
+     - **What it means for a game.** Anything with a `Rigidbody` needs the step, and would meet this
+       stall whenever the terrain is busy.
+   - **With the step off, 16 is the useful cap.** It lands 31% more chunks in the flight and settles a
+     jump about 29% sooner than 8, at the same median frame. Its p99 is worse, 42 ms against 29. 32 adds
+     almost nothing: about 5.7 chunks land a frame at either, so something else limits by then. The
+     1.5 ms upload budget is the first suspect, not tested.
+   - **Recommendation.** Leave the cap at 8 while the step runs. Then:
+     1. switch the automatic physics step off while nothing needs it, checking that raycasts and the
+        NavMesh still see new and rebased colliders;
+     2. raise the four planets' and rings' cap, and the terrarium's, to 16;
+     3. measure both in an IL2CPP build before keeping them, since every figure here is the Editor's.
+
+5. **In a build: the physics step stays off, the cap stays at 8.** Both changes were made, then measured
+   in a release IL2CPP build of `EarthStress` at 1920 × 1080, vsync off. The user's condition was that a
+   build agree. It agreed on the step and not on the cap.
+   - **The cap.** The old setting and the new ran twice, at opposite ends, and are means; the others ran
+     once.
+
+     | cap | step | flight, chunks/s | fps | flight frame, median / p99 | jumps, coast / land |
+     |---|---|---|---|---|---|
+     | 8 | on | 297 | 91 | 9.5 / 25.9 ms | 9.5 / 7.7 s |
+     | 16 | off | 335 | 79 | 10.8 / 37.1 ms | 8.1 / 6.9 s |
+     | 8 | off | 280 | 97 | 8.9 / 24.8 ms | 9.8 / 7.9 s |
+     | 16 | on | 348 | 53 | 17.5 / 45.4 ms | 9.6 / 6.8 s |
+
+     The Editor's 31% became 13% in the flight and in the jumps, for 13% of the frame rate and slower
+     worst frames. A build already runs more frames, and throughput follows them. The ground under the
+     camera was at `MaxDepth` through every flight at 8 as at 16. So every asset is back at 8.
+   - **The step.** At a cap of 8 it makes no difference to the flight or the jumps. It does to a NavMesh.
+     Driving 20 m/s round a 200 m loop with a `TerrainNavMesh` on the camera, in the Editor:
+
+     | NavMesh | step | rebuilds | frames over 100 ms | time in them |
+     |---|---|---|---|---|
+     | off | on | – | 0 | – |
+     | on | on | 24, 25 | 24, 24 | 12.9, 13.6 s |
+     | on | off | 8, 8 | 0, 3 | 0, 0.3 s |
+
+     - **What happens.** With the step on, every rebuild froze one frame for about half a second,
+       though it is built asynchronously. The build showed the same, 0.8–0.9 s at worst. The likely
+       reason is amendment 4's: the step waits for workers the rebuild has. M6c's test builds the
+       NavMesh synchronously in edit mode, so it could not see this.
+     - **No scene has a `TerrainNavMesh` yet,** so nothing shipped was freezing.
+     - **What is left.** The build also forced a rebase twice a second, and with the step off some
+       frames there still took 0.3 s, 0.55 at worst. Forced rebases in the Editor did not reproduce
+       them. Unexplained, and a real walk rebases far less often.
+   - **What the change is.** `ProjectSettings/DynamicsManager.asset`, `m_AutoSimulation` 0, which Unity
+     reads as `SimulationMode.Script`.
+     - **Collision still works.** In the build, a ray cast down on each of about 850 frames of the
+       drive hit the ground every time, within 6 cm of `HeightAt`, through 14 rebases, and a NavMesh
+       was always under the camera. Ray time did not grow over the drive.
+     - **`WorldOriginSystem.MoveOrigin`'s `Physics.SyncTransforms` is now the only sync there is.**
+     - **The trap.** A `Rigidbody` hangs in the air with no step and no message.
+       `StressSceneAssetTests.ThePhysicsStepIsOffWhileNothingNeedsIt` fails if a scene gains one. It
+       does not see one added by script or a prefab.
+   - **Tests.** That one is new, 358 in all. `CollidersAndTheNavMeshCoverTheGroundUnderTheCamera` casts
+     its first ray with no sync before it, as the project now runs.
+
+6. **M6d closes.** No cache, and the cap where it was. What would raise throughput is fewer
+   milliseconds a chunk: the fine height sample is 3.7 of about 5.

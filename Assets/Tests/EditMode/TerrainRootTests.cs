@@ -274,7 +274,8 @@ namespace Sonoma.Tests
             Assert.AreEqual(drawnAtColliderDepths, stats.Colliders, "drawn chunks at the collider depths and colliders differ");
             Assert.AreEqual(0, stats.Baking);
 
-            Physics.SyncTransforms();
+            // No sync and no step first: the project runs neither by itself, so a collider has to be
+            // where its chunk is as soon as the selector shows it.
             var down = -(Vector3)(float3)dir;
             Assert.IsTrue(Physics.Raycast(camera, down, out var hit, 10f), "a ray down from the camera hit no ground");
             double hitR = math.length((double3)(float3)hit.point);
