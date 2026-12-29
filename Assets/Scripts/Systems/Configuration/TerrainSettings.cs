@@ -64,7 +64,7 @@ namespace Sonoma.Systems.Configuration
         [Header("Generation Pipeline")]
         [Tooltip("Maximum chunk generation jobs in flight at once. Jobs are started and collected once " +
                  "a frame, so throughput follows it, and so does the frame's cost: in an IL2CPP build of " +
-                 "EarthStress 16 built 13% more chunks a second than 8 and cost 13% of the frame rate.")]
+                 "EarthStress 16 built about 20% more chunks a second than 8 and cost about 19% of the frame rate.")]
         public int MaxInFlightJobs = 8;
         [Tooltip("Main-thread time budget per frame for mesh uploads, in milliseconds. " +
                  "Time-based rather than a chunk count, because upload cost scales with resolution.")]
