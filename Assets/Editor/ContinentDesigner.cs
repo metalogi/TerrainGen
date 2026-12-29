@@ -65,13 +65,17 @@ static class ContinentDesigner
     // parameters and the macro configuration SceneSetup makes -- the continents, erosion and
     // biomes among it -- the depth the land is sampled at and the sea level. Regenerate stores it
     // and the inspector compares it, so a change to any of them, in this asset or the scene's
-    // other settings, shows the measured land as stale. Null when the settings do not resolve.
+    // other settings, shows the measured land as stale. The cover is left out: it changes no height
+    // (M7b), so tuning it leaves the land as measured. Null when the settings do not resolve.
     internal static string Inputs(TerrainRoot root)
     {
         var t = root.Settings;
         try
         {
             MacroMapExport.SceneSetup(root, t, out SurfaceDef s, out _, out HeightParams hp, out MacroConfig config);
+            // SceneSetup's config is a fresh copy, its biome array included.
+            config.Cover = null;
+            for (int b = 0; b < config.Biomes.Length; b++) config.Biomes[b].Cover = default;
             var sb = new StringBuilder();
             Dump(sb, s, 0);
             Dump(sb, hp, 0);

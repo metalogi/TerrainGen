@@ -81,8 +81,8 @@ namespace Sonoma.Systems.Configuration
                  "leaves about a third over the geometric figure for it. A budget below the " +
                  "working set makes the selector build and evict the same chunks every frame; it " +
                  "warns on the first frame over budget and reports the peak when the terrain " +
-                 "shuts down. At resolution 33 a chunk is about 98 KB of vertex data, so this " +
-                 "caps it at roughly 390 MB.")]
+                 "shuts down. At resolution 33 a chunk is about 103 KB of vertex data, so this " +
+                 "caps it at roughly 410 MB.")]
         public int MaxResidentChunks = 4000;
 
         [Header("Collision")]

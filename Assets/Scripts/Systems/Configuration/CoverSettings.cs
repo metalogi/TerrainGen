@@ -16,7 +16,8 @@ namespace Sonoma.Systems.Configuration
         [Header("Slope, in metres per metre: 0.36 is 20 degrees, 0.58 is 30, 0.84 is 40")]
         [Tooltip("The shortest detail octave the slope counts, in metres. Shorter follows smaller " +
                  "bumps, but every depth too coarse to carry it sees a gentler slope, so cover would " +
-                 "change with the LOD nearer the camera.")]
+                 "change with the LOD nearer the camera. The macro base height is not counted, so the " +
+                 "walls of eroded channels read as gentler than they are.")]
         public double SlopeWavelength = 150.0;
         [Tooltip("Forest starts to thin at this slope.")]
         public float ForestSlopeStart = 0.45f;

@@ -8,7 +8,7 @@ namespace Sonoma.Tests
 {
     // The cover fields (Docs/M7_Content_Plan.md, M7b): forest, rock and grass from the climate at the
     // ground, the slope, the wetness and the shore, and the one route that computes them. UnityEngine-
-    // free, so it runs in the harness; SurfaceSiteJobTests holds the Burst jobs to this.
+    // free, so it runs in the harness; CoverJobTests holds the Burst jobs to this.
     public class CoverTests
     {
         static readonly SurfaceDef Planet = SurfaceDef.CubeSphere(200000.0);
