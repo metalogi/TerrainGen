@@ -269,18 +269,29 @@ namespace Sonoma.Tests
             }
         }
 
-        // The erosion pass (M5c-1, E3): ErosionJob runs the same ErosionPass.Run as the managed
-        // reference, A^m included through ErosionParams.AreaPower's square roots, so the eroded
-        // heights and the routing are equal to the bit, on pitted ground with incision and diffusion.
+        // The erosion pass (M5c-1, E3) in Burst against the managed reference: the eroded heights and
+        // the routing equal to the bit, on pitted ground. With MinOutletArea 0 ErosionJob.Run is
+        // ErosionLand (M6e), a second implementation that leaves the sea's interior out and runs what it
+        // can on every core; above 0 it is ErosionPass.Run itself. The settings take in what could part
+        // them: a sea, none, and nothing but sea; hollows breached and hollows left as lakes; and each
+        // of incision and diffusion without the other.
         [Test]
-        public void ErosionJobMatchesTheManagedPass()
+        public void ErosionJobMatchesTheManagedPass(
+            [Values("both", "lakes", "no sea", "all sea", "incision", "diffusion", "small seas")] string setting)
         {
+            int interior = 0;
             foreach (var c in ErosionGraphTests.Cases())
             {
                 var    h = ErosionPassTests.PittedHeights(c);
                 double u = ErosionPass.DiffusionNumber(1.0, c.Graph.NodeCount, new ErosionGraph.Floats(c.Graph.Lengths));
-                var    p = ErosionPassTests.Params(iterations: 6, kdt: 0.05, kappa: 0.5 / u, mBits: 461);
+                var    p = ErosionPassTests.Params(iterations: 6, mBits: 461,
+                                                   kdt:       setting == "diffusion" ? 0.0 : 0.05,
+                                                   kappa:     setting == "incision"  ? 0.0 : 0.5 / u,
+                                                   baseLevel: setting == "no sea" ? -1e6 : setting == "all sea" ? 1e6 : 0.0);
+                p.BreachDepth   = setting == "lakes" ? 0.0 : 400.0;
+                p.MinOutletArea = setting == "small seas" ? 6.0 * ContinentParams.SurfaceArea(c.Surface) / c.Graph.NodeCount : 0.0;
                 var managed = ErosionPass.Run(p, c.Graph, h);
+                interior += SeaInterior(c.Graph, h, p.BaseLevel);
 
                 using var graph   = ErosionGraphJob.Build(c.Surface, c.Roots, c.Layout, Allocator.TempJob);
                 using var heights = new NativeArray<double>(h, Allocator.TempJob);
@@ -292,6 +303,25 @@ namespace Sonoma.Tests
                 CollectionAssert.AreEqual(managed.Receivers, routing.Receivers.ToArray(), c.Name + ": receivers");
                 CollectionAssert.AreEqual(managed.Stack,     routing.Stack.ToArray(),     c.Name + ": stack");
             }
+            if (setting != "no sea")
+                Assert.Greater(interior, 0, "no sea node has only sea round it, so there was nothing to leave out");
+        }
+
+        // The nodes ErosionLand leaves out: at or below the base level, with no neighbour above it.
+        static int SeaInterior(ErosionGraph g, double[] h, double baseLevel)
+        {
+            int count = 0;
+            for (int i = 0; i < g.NodeCount; i++)
+            {
+                bool inside = h[i] <= baseLevel;
+                for (int k = 0; k < ErosionGraph.MaxNeighbours && inside; k++)
+                {
+                    int m = g.Neighbours[i * ErosionGraph.MaxNeighbours + k];
+                    inside = m < 0 || h[m] <= baseLevel;
+                }
+                if (inside) count++;
+            }
+            return count;
         }
 
         // E5: each eroding scene's pinned largest base height (MacroTests.SceneMacro.ErodedMaxAbsBaseHeight),
@@ -548,7 +578,9 @@ namespace Sonoma.Tests
                 for (int q = 0; q < 6; q++)
                 for (int c = 0; c < 4; c++)
                     sched.Enqueue(new NodeId(q, 0, 0, 0).Child(c), q * 4 + c);
-                sched.Update();
+                // The first Update may compile the jobs, long enough for all sixteen it scheduled to finish
+                // and be collected in the same call. Eight nodes are still queued for the next.
+                for (int i = 0; i < 2 && sched.InFlightCount == 0; i++) sched.Update();
                 Assert.Greater(sched.InFlightCount, 0, "nothing in flight; the teardown is not mid-generation");
 
 #if ENABLE_UNITY_COLLECTIONS_CHECKS

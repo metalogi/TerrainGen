@@ -53,8 +53,9 @@ namespace Sonoma.Core.Generation
     // to the range they started in (E1).
     //
     // Every step is a sequential pass in double with each tie broken by index, so the result is the
-    // same in any build: Run is the one function the managed reference and ErosionJob both call,
-    // and its only non-IEEE-exact operation, A^m, is ErosionParams.AreaPower's square roots.
+    // same in any build: Run is the managed reference, and ErosionJob over the whole graph too.
+    // ErosionLand, which the scenes run, is a second implementation held to it to the bit. In both,
+    // the only non-IEEE-exact operation, A^m, is ErosionParams.AreaPower's square roots.
     public static class ErosionPass
     {
         // The filled surface's slope across a flat or a lake, in metres per metre: a lake 100 km
@@ -154,7 +155,8 @@ namespace Sonoma.Core.Generation
         // up to BreachDepth deep and is filled up to it, a flat plain the rivers cross. The heights it
         // leaves are what the iterations erode, and D includes the carving and the filling. Scratch holds the
         // original heights the limit is measured from; it is free until the first diffusion sweep.
-        static void Condition<TI, TF, TD>(in ErosionParams p, int nodeCount, ref ErosionArrays<TI, TF, TD> a)
+        // Public because ErosionLand breaches with it before it leaves the sea out.
+        public static void Condition<TI, TF, TD>(in ErosionParams p, int nodeCount, ref ErosionArrays<TI, TF, TD> a)
             where TI : struct, IErosionArray<int>
             where TF : struct, IErosionArray<float>
             where TD : struct, IErosionArray<double>
