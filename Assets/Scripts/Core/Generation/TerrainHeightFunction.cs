@@ -94,12 +94,14 @@ namespace Sonoma.Core.Generation
         // metre: what the cover fields read (M7b, CoverParams.SlopeOctaves). The same bits of height
         // as Height, on any path it takes: the damped sum below its first damped octave is the general
         // sum, and with zero gains and one slope of spectrum that is the original.
-        // SurfaceSiteTests.TheSlopeLeavesTheHeightAlone holds that.
+        // CoverTests.TheSlopeLeavesTheHeightAlone holds that.
         //
         // The detail's slope alone. The macro base height's would need a macro derivative, which each
         // quad takes from its own border texels, so it disagrees across a root-quad edge. Its slopes
-        // are small on the planets and rings, a few hundredths at a coast. In the terrarium, whose
-        // channels are 60 m texels wide, it is not, and the cover there does not see their walls.
+        // on land are small on the planets, at most about 0.1, and mostly on the rings, though the
+        // narrow ring's gorges reach 1. In the terrarium, whose channels are 60 m texels wide, they
+        // reach 1.5, and the cover does not see the channel walls (Docs/M7_Content_Plan.md, M7b,
+        // amendment 12).
         public static float Height(in double3 surfacePos, int maxOctave, in MacroSample macro, in HeightParams p,
                                    int slopeOctaves, out float slope)
         {

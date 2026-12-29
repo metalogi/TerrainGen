@@ -527,6 +527,19 @@ pins are re-measured, the C# and HLSL classifications agree, and the suite is gr
    (0.27, 0.36, 0.20), grassland to (0.43, 0.48, 0.28), boreal to (0.21, 0.28, 0.19) and rainforest to
    (0.16, 0.29, 0.15), in every world, since the biomes are shared. A step further read as olive. Colour alone,
    so no height or pin moves.
+12. **The cover does not see the walls of eroded channels** (review, 2026-12-29). Its slope leaves out the
+   macro base height, which carries erosion's cuts. Over 20,000 random points a scene, on land more than 12 m
+   above the sea, against the slope of the same octaves with the base height in, by differences over 30 m:
+
+   | | land at 0.8 or steeper | steepest the cover reads | of that land, forest over 0.25 | the base height's own slope, p99 / max |
+   |---|---|---|---|---|
+   | `EarthStress` | 0 | 0.71 | none | 0.03 / 0.08 |
+   | `SmallPlanetStress` | 0.02% | 0.76 | none | 0.06 / 0.11 |
+   | `RingworldStress` | 0 | 0.69 | none | 0.15 / 0.35 |
+   | `NarrowRingStress` | 0.02%, two points | 0.70 | both | 0.23 / 1.06 |
+   | `TerrariumStress` | 0.86% | 0.50 | 85% | 0.74 / 1.51 |
+
+   Nothing is planted yet, so nothing shows. M7d settles it.
 
 ---
 
@@ -575,6 +588,10 @@ today's, no texture jumps on a rebase, and the GPU cost is recorded against toda
 - **The morph factor has one home.** Split `SonomaMorphFactor` so chunks and instances share it.
   `GeomorphTests.ShaderMorphsInEveryPass` reads that function's body and changes with it.
 - **Latency.** A chunk must be able to appear before its small stones do.
+- **Channel walls.** The cover's slope leaves out the macro base height (M7b, amendment 12), so in the
+  terrarium rocks would miss the channel walls and trees would stand on them. Settle it before planting.
+  Adding the base height's own slope is the obvious way: it disagrees slightly across root quads, which
+  cover, unlike height, can bear, but two chunks would then no longer agree on it exactly there.
 - **Every topology.** The spike ran on a sphere, and this has to hold on the cylinders too, C5 included.
 
 **Done when** rocks lie on all five stress scenes, a test holds placement identical whichever chunk carries
