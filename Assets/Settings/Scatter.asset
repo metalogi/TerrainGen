@@ -14,8 +14,14 @@ MonoBehaviour:
   m_EditorClassIdentifier: Sonoma.Core::Sonoma.Systems.Configuration.ScatterSettings
   Material: {fileID: 2100000, guid: fb6acb9a2a628194e854d16efa6d0e05, type: 2}
   Layers:
-  - {fileID: 11400000, guid: ce8e8d2eee557ab41986559a3ba76896, type: 2}
-  - {fileID: 11400000, guid: 2ce7ee9a5adac3d4da072423aca6f4cf, type: 2}
   - {fileID: 11400000, guid: 320ee362b9f935948a1e24bc76f76a78, type: 2}
+  - {fileID: 11400000, guid: 2ce7ee9a5adac3d4da072423aca6f4cf, type: 2}
+  - {fileID: 11400000, guid: ce8e8d2eee557ab41986559a3ba76896, type: 2}
+  PatchWavelength: 200
+  PatchOctaves: 4
+  PatchShare: 0.3
+  PatchEdge: 0.5
+  ValleyWavelength: 3000
+  ValleyDepth: 40
   Capacity: 262144
   ShadowDistance: 50

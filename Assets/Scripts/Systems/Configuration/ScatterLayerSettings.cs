@@ -26,22 +26,33 @@ namespace Sonoma.Systems.Configuration
         [Header("Where it lies")]
         [Tooltip("The biomes' cover it grows by.")]
         public CoverField Field = CoverField.Rock;
-        [Tooltip("How many to a square metre where that cover is 1.")]
+        [Tooltip("How many to a square metre in the thick of a patch, on level ground where that cover is 1.")]
         [Min(0f)]
         public float Density = 0.01f;
         [Tooltip("Each cell of the world, at most this wide, holds one at most. A smaller cell can be denser, " +
-                 "and costs more to place. Density x (1 + ClusterStrength) x CellSize squared must be at most 1.")]
+                 "and costs more to place. Density x CellSize squared must be at most 1.")]
         [Min(0.1f)]
         public float CellSize = 5f;
         [Tooltip("It thins from this slope, in metres per metre. The slope is the cover's, over 150 m or so.")]
         public float SlopeStart = 0.7f;
         [Tooltip("And there is none past this one.")]
         public float SlopeEnd = 1.4f;
-        [Tooltip("The size of the patches it gathers in, in metres. 0 for none.")]
-        [Min(0f)]
-        public float ClusterWavelength = 60f;
+        [Tooltip("How bare the ground is between the patches (ScatterSettings): 0 even, 1 with nothing there.")]
         [Range(0f, 1f)]
-        public float ClusterStrength = 0.8f;
+        public float PatchStrength = 0.9f;
+        [Tooltip("2 to this times as dense on a deep valley's floor, and as sparse on a hill's top.")]
+        [Range(-4f, 4f)]
+        public float ValleyDensity = 1f;
+
+        [Header("What it gathers round")]
+        [Tooltip("Another layer, before this one in the ScatterSettings: small rocks round large ones. None for none.")]
+        public ScatterLayerSettings Around;
+        [Tooltip("Against one of those it is this many times Density, whatever the cover and patch.")]
+        [Min(0f)]
+        public float GroupDensity = 2f;
+        [Tooltip("And thins to none at most this many of that one's sizes from its middle.")]
+        [Range(0f, 16f)]
+        public float GroupReach = 3f;
 
         [Header("Its size")]
         public float SizeMin = 0.5f;
@@ -49,6 +60,10 @@ namespace Sonoma.Systems.Configuration
         [Tooltip("1 spreads the sizes evenly. More makes small ones commoner.")]
         [Min(0.1f)]
         public float SizeBias = 2f;
+        [Tooltip("How far the sizes lean: larger in valleys and beside what it gathers round, smaller on tops and " +
+                 "slopes. 0 for the same everywhere.")]
+        [Range(0f, 3f)]
+        public float SizeByPlace = 1f;
 
         [Header("How it sits")]
         [Tooltip("0 stands along the local up, 1 square to the ground.")]
@@ -71,7 +86,8 @@ namespace Sonoma.Systems.Configuration
             Field = Field, CellSize = CellSize, Density = Density,
             SizeMin = SizeMin, SizeMax = SizeMax, SizeBias = SizeBias,
             SlopeStart = SlopeStart, SlopeEnd = SlopeEnd,
-            ClusterWavelength = ClusterWavelength, ClusterStrength = ClusterStrength,
+            PatchStrength = PatchStrength, ValleyDensity = ValleyDensity, SizeByPlace = SizeByPlace,
+            GroupDensity = GroupDensity, GroupReach = GroupReach,
             Align = Align, Sink = Sink, DrawDistance = DrawDistance, Seed = Seed,
         };
     }

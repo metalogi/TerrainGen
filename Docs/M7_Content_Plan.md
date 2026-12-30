@@ -679,6 +679,8 @@ Built on branch `m7-scatter`, off main at 38f9208.
   slopes it lies on, how it clusters and how far off it is drawn. Three are shipped, in
   `Assets/Settings/Scatter`, shared by the five scenes and the sandbox through `Scatter.asset`:
 
+  (Amendment 16 has the densities now, and the rules that put them in clumps.)
+
   | layer | size | a square metre, at most | cell | drawn to |
   |---|---|---|---|---|
   | Stones | 0.15–0.6 m | 0.2 | 1.5 m | 150 m |
@@ -790,6 +792,52 @@ Built on branch `m7-scatter`, off main at 38f9208.
 15. **The room for a job's results is made when more jobs wait than ever have,** one allocation each. That is
     the pool warming, but how warm it was hung on the workers' timing: `AWarmFrameAllocatesNothing` counted 6
     in one full run and 0 in others. The test now warms the pool with a walk that lands nothing (review).
+16. **Rocks lie in clumps, on branch `m7-rock-distribution`.** In play they looked too evenly spread, and they
+    were: one noise a layer, each its own, moved the density by only about 0.6 to 1.4 times. And steep ground
+    had the most, because the cover's rock grows with the slope. Four rules replace that, and the table of
+    layers above is the old one:
+    - **Patches.** One noise of four sizes, 200 m and down, is shared by every layer, so stones gather where
+      boulders do. `Scatter.asset` says how much of the ground is patch (0.3) and how soft the edge is, and
+      each layer how bare the ground between is (`PatchStrength`). `Density` now means the thick of a patch.
+    - **Groups.** A layer can gather round one before it in the list: rocks round boulders, stones round rocks
+      (`Around`, `GroupDensity`, `GroupReach`). How near counts by the nearest one and not by a sum, so the
+      order does not matter. Each centre draws how wide its company is, so some stand nearly alone. Nothing
+      stands inside one.
+    - **Valleys.** A site knows how far its ground lies below what a much coarser chunk would draw there
+      (`ValleyWavelength` 3 km, `ValleyDepth` 40 m). A layer is 2^`ValleyDensity` times as dense on a deep
+      valley's floor, and as sparse on a top. Sizes lean large in valleys and beside a centre, and small on
+      tops and slopes (`SizeByPlace`).
+    - **Slopes.** The scatter reads the rock cover of level ground, and the layer's own slopes do the rest:
+      boulders thin out from 0.2 and are gone at 0.6, rocks 0.3 to 0.85, stones 0.4 to 1.1.
+
+    | layer | a square metre, in a patch | cell | bare between | valley | round | density against it |
+    |---|---|---|---|---|---|---|
+    | Boulders | 0.0015 | 20 m | 0.97 | 2.2 | | |
+    | Rocks | 0.024 | 6 m | 0.95 | 1.4 | boulders, 3.5 sizes | 5 times |
+    | Stones | 0.35 | 1.5 m | 0.92 | 1 | rocks, 3.5 sizes | 2.5 times |
+
+    Over a square kilometre of Earth's hills, tops being 27% of the ground and valley floors 17% (15 m above or
+    below the mean 250 m round), 10% of the boulders are on tops and 36% in valleys, and 15% and 29% of the
+    rocks. On a 0.74 slope the square kilometre held 436 boulders before and one with the first tuning, whose
+    slopes these are.
+    The small planet and the wide ring lean the same way. In the terrarium boulders are no commoner in valleys
+    (13% on 22% of the ground), because most of its low ground is the steep side of a channel.
+17. **A chunk works out rocks it does not carry.** A stone may be there because of a rock on the next chunk, and
+    that rock because of a boulder beyond it. So the job finds each layer over the chunk and as far round it as
+    the layers after it reach, largest first. Past a quad's edge the grid goes on by `SurfaceMath.NodeBeyond`.
+    Every answer is the cell's own, so chunks agree without asking one another.
+    `TheSameThingsStandWhicheverChunkCarriesThem` now runs a chain of three layers, three times in four at a
+    root quad's edge or corner.
+    - **`ADistantRockIsTheGroundsColour` failed in one of five whole runs** (0.56 of the rocks' own contrast
+      left, against a limit of 0.5) and passed alone. Why that run differed is not known. Two weaknesses are
+      fixed: the test runner's scene has a sun of its own, which was the main light in place of the test's, and
+      the camera looked along the ground, where a boulder of the ground's colour still stands out against the
+      sky. The test now sets its own sun and looks down.
+    - **`AWarmFrameAllocatesNothing` failed in one of five whole runs,** cause not found. Twelve repeats, half with
+      every core busy, allocated nothing, with about 190 results' room spare. It now names the frame.
+    - **The cost** is worker time, in the Editor: 0.29 ms a chunk on Earth against 0.14, and 0.44 to 0.48 on
+      the narrow ring against 0.22. A chunk takes about 5 ms. It is not measured in a build. Culling is
+      unchanged, over fewer things: at the narrow ring's rockiest point 14,349 are resident against 208,234.
 
 ## M7e — Near forests
 

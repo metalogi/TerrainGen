@@ -542,6 +542,38 @@ namespace Sonoma.Core.Surface
             return Hit(new NodeId(link.Face, n.Depth, nx, ny), link.Edge);
         }
 
+        // The node at (x, y) of a quad's grid carried on past its edges, by up to a quad's width: itself
+        // inside the quad, and past an edge the one that lies there, however many in. False where the
+        // surface ends, and diagonally past a cube's corner, where three faces meet and nothing is.
+        public static bool NodeBeyond(in SurfaceDef s, int quad, int depth, int x, int y, out NodeId node)
+        {
+            node = default;
+            int  N    = 1 << depth;
+            bool outX = (uint)x >= (uint)N, outY = (uint)y >= (uint)N;
+            if (outX && outY && s.Type == SurfaceType.CubeSphere) return false;
+            for (int step = 0; step < 2 && (outX || outY); step++)
+            {
+                Edge e     = outX ? (x < 0 ? Edge.West : Edge.East) : (y < 0 ? Edge.South : Edge.North);
+                int  c     = outX ? x : y, along = outX ? y : x;
+                int  within = c < 0 ? -1 - c : c - N;
+                if (within >= N || !QuadEdgeLink(s, quad, e, out EdgeLink link)) return false;
+                if (link.Reversed) along = N - 1 - along;
+                quad = link.Face;
+                switch (link.Edge)
+                {
+                    case Edge.South: x = along;          y = within;         break;
+                    case Edge.North: x = along;          y = N - 1 - within; break;
+                    case Edge.West:  x = within;         y = along;          break;
+                    default:         x = N - 1 - within; y = along;          break; // East
+                }
+                outX = (uint)x >= (uint)N;
+                outY = (uint)y >= (uint)N;
+            }
+            if (outX || outY) return false;
+            node = new NodeId(quad, depth, x, y);
+            return true;
+        }
+
         static NeighbourResult Hit(NodeId node, Edge arrival)
             => new NeighbourResult { Node = node, ArrivalEdge = arrival, Exists = true };
 

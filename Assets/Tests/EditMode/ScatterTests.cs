@@ -16,8 +16,13 @@ namespace Sonoma.Tests
         internal static ScatterLayerConfig Config(double cell = 40.0, double draw = 3000.0) => new ScatterLayerConfig
         {
             Field = CoverField.Rock, CellSize = cell, Density = (float)(0.55 / (cell * cell)), SizeMin = 1f, SizeMax = 4f, SizeBias = 2f,
-            SlopeStart = 50f, SlopeEnd = 60f, ClusterWavelength = 300.0, ClusterStrength = 0.8f,
+            SlopeStart = 50f, SlopeEnd = 60f, PatchStrength = 0.8f, ValleyDensity = 1f, SizeByPlace = 1f, GroupDensity = 2f, GroupReach = 3f,
             Align = 0.5f, Sink = 0.2f, DrawDistance = draw, Seed = 5u,
+        };
+
+        internal static readonly ScatterGroundConfig Ground = new ScatterGroundConfig
+        {
+            PatchWavelength = 200.0, PatchOctaves = 4, PatchShare = 0.35f, PatchEdge = 0.6f, ValleyWavelength = 3000.0, ValleyDepth = 60.0,
         };
 
         const double S0 = 10000.0;
@@ -47,7 +52,11 @@ namespace Sonoma.Tests
             Refused(c => { c.CellSize = double.NaN; return c; }, "a cell of NaN");
             Refused(c => { c.SizeMax = 0.5f; return c; },        "sizes out of order");
             Refused(c => { c.SlopeEnd = c.SlopeStart; return c; }, "an empty slope range");
-            Refused(c => { c.Density *= 1.02f; return c; },      "more than one to a cell");
+            Refused(c => { c.Density *= 2f; return c; },         "more than one to a cell");
+            Refused(c => { c.PatchStrength = 1.1f; return c; },  "patches barer than bare");
+            Refused(c => { c.GroupDensity = -1f; return c; },    "fewer than none in a group");
+            Refused(c => { c.GroupReach = 40f; return c; },      "a group without an end");
+            Refused(c => { c.ValleyDensity = float.NaN; return c; }, "valleys of NaN");
             Refused(c => { c.Align = 1.5f; return c; },          "align past 1");
             Refused(c => { c.DrawDistance = 0.0; return c; },    "never drawn");
             Assert.Throws<ArgumentOutOfRangeException>(() => ScatterLayer.Create(Config(), S0, 12, Split, 42u, 0), "no meshes");
@@ -65,7 +74,7 @@ namespace Sonoma.Tests
                 int depth = rng.NextInt(0, 23);
                 var cell  = new NodeId(rng.NextInt(0, 6), depth, rng.NextInt(0, 1 << depth), rng.NextInt(0, 1 << depth));
                 var c     = ScatterPlacement.Candidate(cell, layer);
-                Assert.That(c.Size, Is.InRange(layer.SizeMin, layer.SizeMax));
+                Assert.That(c.SizeDraw, Is.InRange(0f, 1f)); Assert.That(c.Company, Is.InRange(0f, 1f));
                 Assert.That(c.Variant, Is.InRange(0, layer.Variants - 1));
                 var holds = new List<NodeId> { cell };
                 for (int down = 0; down < 4; down++)
@@ -101,33 +110,141 @@ namespace Sonoma.Tests
             foreach (double m in rows.Concat(columns)) Assert.AreEqual(0.5, m, 0.12, "a line across the world");
         }
 
-        [Test]
-        public void ChanceFollowsCoverAndSlope()
-        {
-            var c = Config(); c.SlopeStart = 0.5f; c.SlopeEnd = 1f; c.ClusterStrength = 0f;
-            var plain = Layer(c);
-            var site  = new ScatterSite { Cover = new float3(0.9f, 0.5f, 0.7f), Slope = 0.2f };
-            double3 at = new double3(1e6, 2e6, 3e6);
-            Assert.AreEqual(0.5 * plain.Chance, ScatterPlacement.Chance(plain, site, at), 1e-12);
-            Assert.AreEqual(plain.Chance, c.Density * math.pow(S0 / 256.0, 2.0), 1e-9, "the density is not to a square metre");
-            site.Slope = 1f;
-            Assert.AreEqual(0.0, ScatterPlacement.Chance(plain, site, at), "on a cliff");
-            site.Slope = 0f; site.Cover.y = 0f;
-            Assert.AreEqual(0.0, ScatterPlacement.Chance(plain, site, at), "where the cover is none");
+        static HeightParams Params => HeightParams.Create(SurfaceDef.PlaneGrid(S0, 1, 1), 33, S0, 12, 100f, 0.5f, 2f, 42u);
+        static ScatterLattice Lattice(ScatterGroundConfig g) => ScatterLattice.Create(Params, new CoverParams { SlopeOctaves = 5 }, 12, g);
 
-            // Clusters move the chance about and leave its mean.
-            var clustered = Layer(Config());
-            site.Cover.y = 1f;
-            var rng = new Unity.Mathematics.Random(0xC1u);
-            double sum = 0.0, low = 1.0, high = 0.0;
-            for (int k = 0; k < 4000; k++)
+        [Test]
+        public void ChanceFollowsTheGround()
+        {
+            var c = Config(); c.SlopeStart = 0.5f; c.SlopeEnd = 1f; c.PatchStrength = 0f;
+            var plain   = Layer(c);
+            var lattice = Lattice(Ground);
+            var site    = new ScatterSite { Cover = new float3(0.9f, 0.5f, 0.7f), Slope = 0.2f };
+            double3 at  = new double3(1e6, 2e6, 3e6);
+            double Chance() => ScatterPlacement.Chance(plain, lattice, site, at, 0f);
+            Assert.AreEqual(0.5 * plain.Chance, Chance(), 1e-12);
+            Assert.AreEqual(plain.Chance, c.Density * math.pow(S0 / 256.0, 2.0), 1e-9, "the density is not to a square metre");
+            site.Valley = 1f;
+            Assert.AreEqual(plain.Chance, Chance(), 1e-12, "twice as many in a valley");
+            site.Valley = -1f;
+            Assert.AreEqual(0.25 * plain.Chance, Chance(), 1e-12, "and half as many on a top");
+            site.Valley = 0f; site.Slope = 0.75f;
+            Assert.AreEqual(0.25 * plain.Chance, Chance(), 1e-12, "half way up the slopes it lies on");
+            site.Slope = 1f;
+            Assert.AreEqual(0.0, Chance(), "on a cliff");
+            Assert.AreEqual(0.0, ScatterPlacement.Chance(plain, lattice, site, at, 1f), "company on a cliff");
+            site.Slope = 0f; site.Cover.y = 0f;
+            Assert.AreEqual(0.0, Chance(), "where the cover is none");
+            Assert.AreEqual(0.0, ScatterPlacement.Chance(plain, lattice, site, at, 1f), "company where the cover is none");
+        }
+
+        // Patches take the share of the ground they are given, whatever it is, and are the same ones for
+        // every layer. Between them the ground is as bare as the layer says.
+        [Test]
+        public void PatchesTakeTheirShareOfTheGround()
+        {
+            var rng   = new Unity.Mathematics.Random(0xC1u);
+            var layer = Layer(Config());
+            var level = new ScatterSite { Cover = 1f };
+            double spread = 0.0;
+            foreach (float share in new[] { 0.15f, 0.35f, 0.6f })
             {
-                double chance = ScatterPlacement.Chance(clustered, site, rng.NextDouble3(-1e6, 1e6)) / clustered.Chance;
-                Assert.LessOrEqual(chance * clustered.Chance, ScatterPlacement.MostChance(clustered));
-                sum += chance / 4000.0; low = math.min(low, chance); high = math.max(high, chance);
+                var g = Ground; g.PatchShare = share;
+                var lattice = Lattice(g);
+                double sum = 0.0, least = 9.0, most = 0.0;
+                const int N = 20000;
+                for (int k = 0; k < N; k++)
+                {
+                    double3 at = rng.NextDouble3(-1e6, 1e6);
+                    double patch = ScatterPlacement.Patch(lattice, at), chance = ScatterPlacement.Chance(layer, lattice, level, at, 0f) / layer.Chance;
+                    Assert.AreEqual(math.lerp(0.2, 1.0, patch), chance, 1e-6);
+                    sum += patch / N; least = math.min(least, chance); most = math.max(most, chance);
+                    spread += math.pow(ScatterPlacement.PatchNoise(lattice, at), 2.0) / (3 * N);
+                }
+                TestContext.WriteLine($"asked for {share:F2} of the ground, got {sum:F3}");
+                Assert.AreEqual(share, sum, 0.04, "patches over another share of the ground");
+                Assert.AreEqual(0.2, least, 1e-6); Assert.AreEqual(1.0, most, 1e-6);
             }
-            Assert.AreEqual(1.0, sum, 0.03);
-            Assert.Less(low, 0.6); Assert.Greater(high, 1.4);
+            TestContext.WriteLine($"the patch noise spreads by {math.sqrt(spread):F3}");
+            Assert.AreEqual(ScatterLattice.PatchSpread, math.sqrt(spread), 0.02);
+
+            // None at all is even ground.
+            Assert.AreEqual(layer.Chance, ScatterPlacement.Chance(layer, Lattice(default), level, 1e5, 0f));
+            Assert.Throws<ArgumentOutOfRangeException>(() => { var g = Ground; g.PatchShare = 2f; Lattice(g); });
+            Assert.Throws<ArgumentOutOfRangeException>(() => { var g = Ground; g.ValleyWavelength = double.NaN; Lattice(g); });
+        }
+
+        // Round a rock: most against its side, fewer further out, none past its reach and none inside it.
+        // The most a cell can ask for is never less than it gets.
+        [Test]
+        public void SmallRocksGatherRoundLargeOnes()
+        {
+            var layer = ScatterLayer.Create(Config(), S0, 12, Split, 42u, 4, 0);
+            Assert.AreEqual(-1, Layer(Config()).Around);
+            Assert.AreEqual(0f, Layer(Config()).GroupDensity);
+            var rng = new Unity.Mathematics.Random(0x6E0u);
+            var lattice = Lattice(Ground);
+            for (int k = 0; k < 2000; k++)
+            {
+                var rock = new ScatterCentre { Size = rng.NextFloat(1f, 8f), Company = rng.NextFloat() };
+                double reach = ScatterPlacement.Reach(layer, rock.Size, rock.Company);
+                Assert.LessOrEqual(reach, layer.GroupReach * rock.Size * 1.0001);
+                Assert.AreEqual(ScatterPlacement.Buried, ScatterPlacement.Near(layer, rock, 0.3 * rock.Size));
+                Assert.AreEqual(0f, ScatterPlacement.Near(layer, rock, reach));
+                float last = 1f;
+                for (double d = 0.36 * rock.Size; d < reach; d += 0.1 * rock.Size)
+                {
+                    float near = ScatterPlacement.Near(layer, rock, d);
+                    Assert.LessOrEqual(near, last); last = near;
+                }
+
+                var site = new ScatterSite { Cover = rng.NextFloat3(), Slope = 0f, Valley = rng.NextFloat(-1f, 1f) };
+                var c    = new ScatterCandidate { SizeDraw = rng.NextFloat() };
+                float n  = rng.NextFloat();
+                double chance = ScatterPlacement.Chance(layer, lattice, site, rng.NextDouble3(-1e6, 1e6), n);
+                Assert.LessOrEqual(chance, ScatterPlacement.MostChance(layer, n));
+                Assert.GreaterOrEqual(chance, layer.Chance * layer.GroupDensity * n * 0.999);
+                float size = ScatterPlacement.Size(layer, c, site, n);
+                Assert.That(size, Is.InRange(layer.SizeMin, ScatterPlacement.MostSize(layer, c)));
+                Assert.GreaterOrEqual(size, ScatterPlacement.Size(layer, c, site, 0f), "smaller beside a rock");
+                site.Slope = 55f;
+                Assert.LessOrEqual(ScatterPlacement.Size(layer, c, site, n), size, "larger on a slope");
+            }
+        }
+
+        // The grid carried past a quad's edge names the nodes that walking there does, however many out, and
+        // stops where the surface does. A rock across an edge is found by it.
+        [Test]
+        public void TheGridGoesOnPastAQuadsEdge()
+        {
+            const int Depth = 5, N = 1 << Depth;
+            int met = 0, ended = 0;
+            foreach (var s in new[] { SurfaceDef.CubeSphere(1000.0), SurfaceDef.PlaneGrid(100.0, 3, 2), SurfaceDef.Cylinder(500.0, 900.0, 8, 3) })
+                for (int quad = 0; quad < s.QuadCount; quad++)
+                foreach (Edge e in new[] { Edge.South, Edge.East, Edge.North, Edge.West })
+                for (int t = 0; t < N; t += 5)
+                {
+                    int  x = e == Edge.West ? 0 : e == Edge.East ? N - 1 : t, y = e == Edge.South ? 0 : e == Edge.North ? N - 1 : t;
+                    int2 step = e == Edge.West ? new int2(-1, 0) : e == Edge.East ? new int2(1, 0) : e == Edge.South ? new int2(0, -1) : new int2(0, 1);
+                    Assert.IsTrue(SurfaceMath.NodeBeyond(s, quad, Depth, x, y, out var at));
+                    Assert.AreEqual(new NodeId(quad, Depth, x, y), at, "inside the quad");
+                    var way = e;
+                    for (int k = 1; k <= 4; k++)
+                    {
+                        var next = SurfaceMath.Neighbour(s, at, way);
+                        bool found = SurfaceMath.NodeBeyond(s, quad, Depth, x + k * step.x, y + k * step.y, out var node);
+                        Assert.AreEqual(next.Exists, found);
+                        if (!found) { ended++; break; }
+                        Assert.AreEqual(next.Node, node, $"{s.Type}, quad {quad}, {k} past {e} at {t}");
+                        at  = next.Node;
+                        way = SurfaceMath.Opposite(next.ArrivalEdge);
+                        met++;
+                    }
+                }
+            Assert.Greater(met, 1000); Assert.Greater(ended, 10);
+            Assert.IsFalse(SurfaceMath.NodeBeyond(SurfaceDef.CubeSphere(1000.0), 0, Depth, -1, -1, out _), "a cube has nothing diagonally past a corner");
+            Assert.IsTrue(SurfaceMath.NodeBeyond(SurfaceDef.Cylinder(500.0, 900.0, 8, 3), 1, Depth, -1, -2, out var corner));
+            Assert.AreEqual(new NodeId(7 * 3 + 0, Depth, N - 1, N - 2), corner, "round the cylinder and a row down");
         }
 
         [Test]

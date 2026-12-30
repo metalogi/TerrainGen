@@ -1,4 +1,5 @@
 using UnityEngine;
+using Sonoma.Core.Content;
 
 namespace Sonoma.Systems.Configuration
 {
@@ -11,8 +12,30 @@ namespace Sonoma.Systems.Configuration
         [Tooltip("SonomaScatter's.")]
         public Material Material;
 
-        [Tooltip("At most eight.")]
+        [Tooltip("At most eight. One that gathers round another comes after it.")]
         public ScatterLayerSettings[] Layers = new ScatterLayerSettings[0];
+
+        [Header("Patches: where things have gathered, the same for every layer")]
+        [Tooltip("The widest patches, in metres. 0 for none.")]
+        [Min(0f)]
+        public float PatchWavelength = 200f;
+        [Tooltip("How many sizes of patch, each half the last.")]
+        [Range(0, 8)]
+        public int PatchOctaves = 4;
+        [Tooltip("How much of the ground lies in a patch.")]
+        [Range(0f, 1f)]
+        public float PatchShare = 0.35f;
+        [Tooltip("How gently a patch thins out. 0 is a hard edge.")]
+        [Range(0f, 3f)]
+        public float PatchEdge = 0.6f;
+
+        [Header("Valleys: which the layers can favour")]
+        [Tooltip("Hills and valleys narrower than this count, in metres. 0 for none.")]
+        [Min(0f)]
+        public float ValleyWavelength = 3000f;
+        [Tooltip("How far below the ground round it a deep valley's floor lies, in metres. A top is as far above.")]
+        [Min(0f)]
+        public float ValleyDepth = 60f;
 
         [Tooltip("Room for this many things on the resident chunks, about 90 bytes each. Rounded up to a power " +
                  "of two. Past it, chunks come up bare and a warning says so; the peak is logged when the " +
@@ -24,5 +47,20 @@ namespace Sonoma.Systems.Configuration
                  "The render pipeline asset's shadow distance.")]
         [Min(0f)]
         public float ShadowDistance = 50f;
+
+        public ScatterGroundConfig ToConfig() => new ScatterGroundConfig
+        {
+            PatchWavelength = PatchWavelength, PatchOctaves = PatchOctaves, PatchShare = PatchShare, PatchEdge = PatchEdge,
+            ValleyWavelength = ValleyWavelength, ValleyDepth = ValleyDepth,
+        };
+
+        // Which layer this one gathers round: one before it, or -1 for none.
+        public int AroundOf(int layer)
+        {
+            var around = Layers[layer].Around;
+            for (int i = 0; around != null && i < layer; i++)
+                if (Layers[i] == around) return i;
+            return -1;
+        }
     }
 }
