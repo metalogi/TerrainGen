@@ -879,3 +879,38 @@ One finding was wrong: that the ambient probe is never set because every scene's
 it returns the Directional Light. Left as they were: a debounce of the 44–70 ms bake on every inspector
 event, a NaN on an exactly horizontal plane-grid ray in the C# reference, which no bake reaches and no
 scene uses, and the 8% and night-time tolerances of the checks against the model.
+
+### 17. Earth's air and the sea's colours, retuned (2026-12-29)
+
+- **The user's retune, by eye.** It is `EarthAtmosphere.asset`'s, so `EarthStress` and `ContinentSandbox`
+  draw it. The small planet and the other worlds keep their own air.
+
+  | field | amendment 7 | now |
+  |---|---|---|
+  | `RayleighScatter` | (5.8, 13.5, 33.1) | (4, 18, 50) |
+  | `RayleighScaleHeight` | 8,000 m | 6,598 m |
+  | `MieScatter` | 8 | 11.97 |
+  | `OzoneAbsorption` | (0.65, 1.881, 0.085) | (1.18, 1.94, 0.085) |
+  | `SkyIntensity`, `MultiScatter` | 2, 0.5 | 1.37, 0.8 |
+  | `GroundAlbedo` (sRGB) | 0.484 | 0.509 |
+  | `NightSky` (sRGB) | (0.0194, 0.0258, 0.0509) | (0.0097, 0.0129, 0.0258) |
+  | `NightAmbient` (sRGB) | (0.0999, 0.112, 0.1426) | (0.169, 0.174, 0.179) |
+  | `SunAngularRadius` | 1° | 1.62° |
+
+- **What it gives.** The noon zenith is 6.5 times as blue as red, against 4.2. The night sky is half as
+  bright, and the night side's ground brighter and greyer. The sun's glow falls off over six disc radii, so
+  it is wider with the disc.
+- **Why red Rayleigh is 4.** The retune first had it at 1.6, and the sky opposite a low sun went green: by
+  then the air has absorbed the blue, and with little red scattered, green is what is left. With the sun 5°
+  up the sky near the horizon there was (0.13, 0.21, 0.06), against (0.33, 0.29, 0.13) before the retune, and
+  is (0.20, 0.21, 0.06) at 4. Lowering green, or restoring the old ozone or Mie, hardly helped. Some green is
+  left at 10°; 5.8 would nearly remove it, for a noon ratio of 5.4.
+- **Why the night sky is not 0.** The retune first had it black, against the requirement of a night that is
+  dark, not black. Distant ground also hazes to the night sky, and so went black over lit ground nearby.
+- **The sea, in every stress scene,** since they share `Ocean.mat`: `_ShallowColor` (0.05, 0.35, 0.38) →
+  (0.072, 0.497, 0.547) and `_DeepColor` (0.03, 0.16, 0.33) → (0.043, 0.139, 0.26). `_CrestColor` stays at
+  (0.22, 0.58, 0.56): a darker one was tried, and being darker than the new shallows it darkened the crests
+  over water less than about 10 m deep.
+- **How it was measured.** The figures are from a port of `AtmosphereModel`'s sphere outside the Editor,
+  32 steps a ray, 2 m up, linear, per unit of light. The port reproduces amendment 7's 4.2. When this was
+  written the final values had not been rendered or run through the Editor's suite.
