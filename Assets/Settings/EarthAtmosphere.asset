@@ -13,21 +13,23 @@ MonoBehaviour:
   m_Name: EarthAtmosphere
   m_EditorClassIdentifier: Sonoma.Core::Sonoma.Systems.Configuration.AtmosphereSettings
   Height: 80000
-  RayleighScatter: {x: 5.8, y: 13.5, z: 33.1}
-  RayleighScaleHeight: 8000
-  MieScatter: 8
+  RayleighScatter: {x: 4, y: 18, z: 50}
+  RayleighScaleHeight: 6598
+  MieScatter: 11.97
   MieAbsorption: 0.1
   MieScaleHeight: 1200
   MieAnisotropy: 0.76
-  OzoneAbsorption: {x: 0.65, y: 1.881, z: 0.085}
+  OzoneAbsorption: {x: 1.18, y: 1.94, z: 0.085}
   OzoneCentre: 25000
   OzoneWidth: 30000
-  SkyIntensity: 2
-  MultiScatter: 0.5
-  GroundAlbedo: {r: 0.484, g: 0.484, b: 0.484, a: 1}
-  NightSky: {r: 0.0194, g: 0.0258, b: 0.0509, a: 1}
-  NightAmbient: {r: 0.0999, g: 0.112, b: 0.1426, a: 1}
+  SkyIntensity: 1.37
+  MultiScatter: 0.8
+  GroundAlbedo: {r: 0.509, g: 0.509, b: 0.509, a: 1}
+  NightSky: {r: 0.0097, g: 0.0129, b: 0.0258, a: 1}
+  NightAmbient: {r: 0.16879699, g: 0.17389849, b: 0.17899999, a: 1}
   RimStrength: 0
-  SunAngularRadius: 1
+  SunAngularRadius: 1.62
   SunDiscIntensity: 5
   SunGlowStrength: 0.5
+  AxialLight: 0
+  AxialLightRadius: 100
