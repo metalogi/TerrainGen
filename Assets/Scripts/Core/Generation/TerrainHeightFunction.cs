@@ -90,20 +90,15 @@ namespace Sonoma.Core.Generation
             return (float)(p.HeightScale * fbm + macro.BaseHeight);
         }
 
-        // Height, with the tangent slope of its first slopeOctaves octaves beside it, in metres per
+        // Height, with the tangent gradient of its first slopeOctaves octaves beside it, in metres per
         // metre: what the cover fields read (M7b, CoverParams.SlopeOctaves). The same bits of height
         // as Height, on any path it takes: the damped sum below its first damped octave is the general
         // sum, and with zero gains and one slope of spectrum that is the original.
         // CoverTests.TheSlopeLeavesTheHeightAlone holds that.
         //
-        // The detail's slope alone. The macro base height's would need a macro derivative, which each
-        // quad takes from its own border texels, so it disagrees across a root-quad edge. Its slopes
-        // on land are small on the planets, at most about 0.1, and mostly on the rings, though the
-        // narrow ring's gorges reach 1. In the terrarium, whose channels are 60 m texels wide, they
-        // reach 1.5, and the cover does not see the channel walls (Docs/M7_Content_Plan.md, M7b,
-        // amendment 12).
+        // The detail's alone: SurfaceSite adds the macro base height's (M7d).
         public static float Height(in double3 surfacePos, int maxOctave, in MacroSample macro, in HeightParams p,
-                                   int slopeOctaves, out float slope)
+                                   int slopeOctaves, out double3 gradient)
         {
             double3 n       = surfacePos / p.OctaveWavelength0;
             double  scale   = p.HeightScale / p.OctaveWavelength0;
@@ -121,8 +116,7 @@ namespace Sonoma.Core.Generation
                                           stripes ? p.GullyAmplitude / (1.0 + (double)p.WetGullyFade * macro.Wetness) : 0.0,
                                           (double)p.GullySlope * p.GullySlope,
                                           slopeOctaves, out double3 d);
-            double3 t = d - up * (math.dot(d, up) / math.dot(up, up));
-            slope = (float)(math.abs(scale) * math.sqrt(math.dot(t, t)));
+            gradient = (d - up * (math.dot(d, up) / math.dot(up, up))) * scale;
             return (float)(p.HeightScale * fbm + macro.BaseHeight);
         }
 

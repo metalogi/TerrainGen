@@ -24,6 +24,10 @@ namespace Sonoma.Core.Rendering
         // not. WorldOriginTests.RebaseIsExactAfterAThousandShifts holds it to the bit.
         public double3 Anchor;
 
+        // Where the chunk's content is kept (TerrainScatter), or -1 for a chunk with none. The
+        // content's own; nothing else sets it.
+        public int ContentSlot { get; set; } = -1;
+
         MeshFilter   _mf;
         MeshRenderer _mr;
 

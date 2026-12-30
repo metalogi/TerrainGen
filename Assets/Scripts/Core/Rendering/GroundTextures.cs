@@ -32,6 +32,8 @@ namespace Sonoma.Core.Rendering
         static readonly int ShoreId  = Shader.PropertyToID("_SonomaGroundShore");
         static readonly int BeachId  = Shader.PropertyToID("_SonomaGroundBeach");
         static readonly int MixId    = Shader.PropertyToID("_SonomaGroundMix");
+        static readonly int BumpId   = Shader.PropertyToID("_SonomaGroundBump");
+        static readonly int BumpsId  = Shader.PropertyToID("_SonomaGroundBumps");
 
         readonly GroundSettings       _settings;
         readonly List<GroundMaterial> _slices = new List<GroundMaterial>();
@@ -40,10 +42,12 @@ namespace Sonoma.Core.Rendering
         // Which biomes draw slice s: 1 at each of biomes 0..3 and 4..7 that does, 0 at the rest.
         readonly Vector4[]            _low = new Vector4[MaxSlices], _high = new Vector4[MaxSlices];
         Texture2DArray                _albedo, _detail;
+        Texture3D                     _bumps;
 
         // What the shader reads with no ground textures: a sampler must have something bound even
         // where no fragment reaches it. One pair, made once and kept for the process.
         static Texture2DArray s_none;
+        static Texture3D      s_noBumps;
 
         public int SliceCount => _slices.Count;
         public GroundMaterial SliceMaterial(int slice) => _slices[slice];
@@ -71,6 +75,7 @@ namespace Sonoma.Core.Rendering
             Check("Detail", m => m.Detail);
             _albedo = Pack("Albedo", m => m.Albedo);
             _detail = Pack("Detail", m => m.Detail);
+            _bumps  = GroundBumpJob.Bake();
         }
 
         int Slice(GroundMaterial material)
@@ -140,8 +145,16 @@ namespace Sonoma.Core.Rendering
             Shader.SetGlobalVector(ShoreId, new Vector4(seaLevel + g.BeachFull, seaLevel + g.BeachEnd, g.BeachCold, ocean ? 1f : 0f));
             Shader.SetGlobalVector(BeachId, new Vector4(beach.r, beach.g, beach.b, 0f));
             Shader.SetGlobalVector(MixId, new Vector4(g.HeightBlend, g.WideStrength, g.WetDarken, g.WetGloss));
+            Shader.SetGlobalTexture(BumpsId, _bumps);
+            Shader.SetGlobalVector(BumpId, new Vector4(1f / BumpRepeat(g.BumpSize), g.BumpStrength, 0f, 0f));
             Shader.SetGlobalVector(ParamsId, new Vector4(_slices.Count, _rock, _beach, broken));
         }
+
+        // The metres the smallest bumps repeat in, by how wide they are to be. A power of two, as a texture's
+        // period is, so that they stay put through a rebase, and at most a quarter of the origin's modulus,
+        // because the largest are four times as wide.
+        public static float BumpRepeat(float size) =>
+            Mathf.Pow(2f, Mathf.Clamp(Mathf.Round(Mathf.Log(Mathf.Max(size, 1f) * GroundBumpJob.Cells, 2f)), 5f, 8f));
 
         // No ground textures: a count of 0, what an unset global reads as, is flat colours.
         public static void PushNone()
@@ -152,7 +165,11 @@ namespace Sonoma.Core.Rendering
                     { name = "Sonoma no ground", hideFlags = HideFlags.HideAndDontSave };
                 s_none.SetPixels32(new[] { new Color32(128, 128, 128, 128) }, 0);
                 s_none.Apply(false, true);
+                s_noBumps = new Texture3D(1, 1, 1, TextureFormat.RGBA32, false)
+                    { name = "Sonoma no bumps", hideFlags = HideFlags.HideAndDontSave };
+                s_noBumps.Apply(false, true);
             }
+            Shader.SetGlobalTexture(BumpsId, s_noBumps);
             Shader.SetGlobalTexture(AlbedoId, s_none);
             Shader.SetGlobalTexture(DetailId, s_none);
             Shader.SetGlobalVector(ParamsId, Vector4.zero);
@@ -165,13 +182,14 @@ namespace Sonoma.Core.Rendering
             if (Shader.GetGlobalTexture(AlbedoId) == _albedo) PushNone();
             Release(ref _albedo);
             Release(ref _detail);
+            Release(ref _bumps);
         }
 
-        static void Release(ref Texture2DArray array)
+        static void Release<T>(ref T texture) where T : Texture
         {
-            if (array == null) return;
-            if (Application.isPlaying) UnityEngine.Object.Destroy(array); else UnityEngine.Object.DestroyImmediate(array);
-            array = null;
+            if (texture == null) return;
+            if (Application.isPlaying) UnityEngine.Object.Destroy(texture); else UnityEngine.Object.DestroyImmediate(texture);
+            texture = null;
         }
     }
 }

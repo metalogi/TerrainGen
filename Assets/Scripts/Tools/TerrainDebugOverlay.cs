@@ -103,8 +103,16 @@ public class TerrainDebugOverlay : MonoBehaviour
             _text.Append("Colliders off\n");
         _text.AppendFormat(c, "Uploads {0:F0}/s, {1:F3} ms each\n", _uploadsPerSecond, _msPerUpload);
         _text.AppendFormat(c, "Rebases {0}\n", s.Rebases);
-        _text.Append("depth  wanted  resident  visible\n");
         int lines = (s.Coast + s.Ocean > 0 ? 7 : 6);
+        if (s.ScatterCapacity > 0)
+        {
+            _text.AppendFormat(c, "Scatter {0:N0} drawn of {1:N0}, {2:F2} ms, buffer {3:P0}\n",
+                               s.ScatterDrawn, s.Scattered, s.ScatterMs, s.ScatterUsed / (double)s.ScatterCapacity);
+            _text.AppendFormat(c, "Placed {0:N0} chunks, {1:F3} ms each, {2:N0} late\n",
+                               s.ScatterPlaced, s.ScatterPlaced > 0 ? s.ScatterPlaceMs / s.ScatterPlaced : 0.0, s.ScatterLate);
+            lines += 2;
+        }
+        _text.Append("depth  wanted  resident  visible\n");
         for (int d = 0; d <= s.MaxDepth && d < _wanted.Length; d++)
         {
             if (_wanted[d] == 0) continue;

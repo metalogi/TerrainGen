@@ -142,6 +142,47 @@ namespace Sonoma.Core.Surface
             normal = new float3(0f, 1f, 0f);
         }
 
+        // d point / d u and d point / d v at a base-surface point of this quad, in metres per unit of
+        // the parameter: what turns a derivative along the parameters into a slope in the world
+        // (GradientFrom). Of the point rather than of (u, v), which spares the tangent its evaluation.
+        public static void SurfaceTangents(in SurfaceDef s, int quad, in double3 point, out double3 du, out double3 dv)
+        {
+            switch (s.Type)
+            {
+                case SurfaceType.CubeSphere:
+                {
+                    double3 d = point / math.length(point);
+                    double3 r = FaceRight(quad), w = FaceUp(quad);
+                    // point = Radius q / |q|, with q = centre + a right + b up; dot(d, centre) = 1 / |q|.
+                    double inv = math.dot(d, FaceCentre(quad));
+                    double a   = math.dot(d, r) / inv, b = math.dot(d, w) / inv;
+                    double da  = s.TangentAdjust ? 2.0 * QuarterPi * (1.0 + a * a) : 2.0;
+                    double db  = s.TangentAdjust ? 2.0 * QuarterPi * (1.0 + b * b) : 2.0;
+                    du = (r - d * math.dot(d, r)) * (s.Radius * inv * da);
+                    dv = (w - d * math.dot(d, w)) * (s.Radius * inv * db);
+                    return;
+                }
+                case SurfaceType.Cylinder:
+                    du = new double3(-point.y, point.x, 0.0) * (TwoPi / s.Cols);
+                    dv = new double3(0.0, 0.0, s.Length / s.Rows);
+                    return;
+                default:
+                    du = new double3(s.TileSize, 0.0, 0.0);
+                    dv = new double3(0.0, 0.0, s.TileSize);
+                    return;
+            }
+        }
+
+        // The tangent vector g with dot(g, du) = d.x and dot(g, dv) = d.y: the gradient in the world of
+        // something whose derivatives along the two parameters are d. The two need not be square to each
+        // other, and on a cube face they are not.
+        public static double3 GradientFrom(in double3 du, in double3 dv, double2 d)
+        {
+            double e = math.dot(du, du), f = math.dot(du, dv), g = math.dot(dv, dv);
+            double det = e * g - f * f;
+            return du * ((g * d.x - f * d.y) / det) + dv * ((e * d.y - f * d.x) / det);
+        }
+
         // Longer of the two diagonals, in world units. Topology-agnostic and correct
         // under the tangent adjustment, which an analytic per-topology formula is not.
         public static double NodeWorldSize(in SurfaceDef s, in RootQuad q, NodeId n)

@@ -23,6 +23,14 @@ namespace Sonoma.Core.Quadtree
         public long   Uploads;
         public double UploadMs;
 
+        // The scatter (M7d): things on resident chunks and those drawn, the buffer's use and size in
+        // things, 0 for no scatter, the chunks placed since the terrain was built with the workers' time
+        // in them, those shown before theirs had landed, and the main thread's time last frame.
+        public int    Scattered, ScatterDrawn, ScatterUsed, ScatterCapacity;
+        public long   ScatterPlaced, ScatterLate;
+        public double ScatterPlaceMs;
+        public float  ScatterMs;
+
         // Rebases of the world origin this session, from the scene's WorldOriginSystem.
         public int Rebases;
 

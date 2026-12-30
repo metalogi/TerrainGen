@@ -102,6 +102,9 @@ namespace Sonoma.Core.Generation
         // without a CoverConfig or without biomes.
         public CoverParams Cover;
 
+        // The surface the maps lie on, for the cover's slope of the base height (M7d).
+        public SurfaceDef Surface;
+
         public static MacroParams Disabled => default;
 
         // The largest amplitude each band of the detail noise -- low, mid, high -- can take
@@ -228,6 +231,7 @@ namespace Sonoma.Core.Generation
             {
                 HasErosion              = c.Erosion.HasValue,
                 Cover                   = CoverParams.Create(hp, c),
+                Surface                 = s,
 
                 HasContinents           = c.Continents.HasValue,
                 ContinentBound          = c.Continents.HasValue ? c.Continents.Value.Bound : 0.0,

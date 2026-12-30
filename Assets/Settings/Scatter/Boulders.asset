@@ -1,0 +1,53 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 783d6b270e7912e4eaf4a448650559b4, type: 3}
+  m_Name: Boulders
+  m_EditorClassIdentifier: Sonoma.Core::Sonoma.Systems.Configuration.ScatterLayerSettings
+  Variants:
+  - Lods:
+    - {fileID: 4300000, guid: 4e823371199fb614d8f446360bdd722c, type: 2}
+    - {fileID: -4940547519914866017, guid: 4e823371199fb614d8f446360bdd722c, type: 2}
+    - {fileID: -4500892270651552496, guid: 4e823371199fb614d8f446360bdd722c, type: 2}
+    - {fileID: -7050005680194682351, guid: 4e823371199fb614d8f446360bdd722c, type: 2}
+  - Lods:
+    - {fileID: 4300000, guid: d1cedf7fc962e034291de07bde59eee3, type: 2}
+    - {fileID: 336546055323284946, guid: d1cedf7fc962e034291de07bde59eee3, type: 2}
+    - {fileID: -2765870633050407573, guid: d1cedf7fc962e034291de07bde59eee3, type: 2}
+    - {fileID: -4377140934327434750, guid: d1cedf7fc962e034291de07bde59eee3, type: 2}
+  - Lods:
+    - {fileID: 4300000, guid: f90c72484d16a86468ed9cb576379277, type: 2}
+    - {fileID: 4855838096097645285, guid: f90c72484d16a86468ed9cb576379277, type: 2}
+    - {fileID: -5560845334230674250, guid: f90c72484d16a86468ed9cb576379277, type: 2}
+    - {fileID: 8349207182619952068, guid: f90c72484d16a86468ed9cb576379277, type: 2}
+  - Lods:
+    - {fileID: 4300000, guid: 389eab5110688aa42af9552cb29eb43c, type: 2}
+    - {fileID: 8058973033586511256, guid: 389eab5110688aa42af9552cb29eb43c, type: 2}
+    - {fileID: 8494529722048944453, guid: 389eab5110688aa42af9552cb29eb43c, type: 2}
+    - {fileID: 3052260947376204882, guid: 389eab5110688aa42af9552cb29eb43c, type: 2}
+  LodAtSizes:
+  - 12
+  - 40
+  - 100
+  Field: 1
+  Density: 0.0003
+  CellSize: 40
+  SlopeStart: 0.6
+  SlopeEnd: 1.2
+  ClusterWavelength: 500
+  ClusterStrength: 0.9
+  SizeMin: 2
+  SizeMax: 8
+  SizeBias: 2
+  Align: 0.4
+  Sink: 0.26
+  DrawDistance: 2400
+  Seed: 3

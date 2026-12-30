@@ -18,10 +18,14 @@
 #define SONOMA_MAX_GROUND  8        // GroundTextures.MaxSlices
 #define SONOMA_GROUND_WIDE 16.0     // GroundTextures.WideScale
 #define SONOMA_GROUND_MEAN 0.25     // GroundMaterial.PackedMean
+#define SONOMA_BUMP_TEXELS 64.0     // GroundBumpJob.Size
+#define SONOMA_BUMP_RANGE  4.0      // GroundBumpJob.Range
 
 TEXTURE2D_ARRAY(_SonomaGroundAlbedo);   // rgb the albedo over its mean x 0.25, a the height
 TEXTURE2D_ARRAY(_SonomaGroundDetail);   // rg the normal's x and y, b the roughness, a the occlusion x 0.5
 SAMPLER(sampler_SonomaGroundAlbedo);
+TEXTURE3D(_SonomaGroundBumps);          // the bumps' slope over their range, 128 of 255 for none
+SAMPLER(sampler_SonomaGroundBumps);
 
 float4 _SonomaGroundParams;                     // (slices, the rock's, the beach's, a bit for each that breaks its tiling)
 float4 _SonomaGroundSlice[SONOMA_MAX_GROUND];   // (1 / period, albedo, normal and roughness strengths)
@@ -31,6 +35,7 @@ float4 _SonomaGroundFade;                       // near start and end, wide star
 float4 _SonomaGroundShore;                      // all sand below x, none above y; none colder than z; w a sea
 float4 _SonomaGroundBeach;                      // the beach's colour, linear
 float4 _SonomaGroundMix;                        // height blend, wide strength, wet darkening, wet gloss
+float4 _SonomaGroundBump;                       // 1 / the metres the smallest bumps repeat in, their slope
 
 // The world's origin reduced modulo 1,024 m, in double, before it was a float
 // (WorldOriginSystem.TextureOrigin). Adding _SonomaWorldOrigin instead would quantise the coordinate to
@@ -168,6 +173,21 @@ SonomaSurfel SonomaSampleSlice(SonomaPoint at, int slice)
     return s;
 }
 
+// Large soft bumps, for the light alone, where the textures' own have gone and the mesh is too coarse to
+// have any: three sizes, each twice the last and as steep, from the baked cube (GroundBumpJob). `footprint`
+// is the longer side of the pixel on the ground, and the mips flatten a size that is too small for it.
+// What the normal gains, in the world.
+float3 SonomaBumps(float3 p, float footprint)
+{
+    float3 slope     = 0.0;
+    float  frequency = _SonomaGroundBump.x;
+    float  level     = log2(max(footprint * frequency * SONOMA_BUMP_TEXELS, 1e-6));
+    [unroll] for (int k = 0; k < 3; k++, frequency *= 0.5, level -= 1.0)
+        slope += SAMPLE_TEXTURE3D_LOD(_SonomaGroundBumps, sampler_SonomaGroundBumps, p * frequency + 0.31 * k, max(level, 0.0)).xyz;
+    slope = (slope * 255.0 - 3.0 * 128.0) / 127.0;      // three texels' worth of none
+    return slope * -(SONOMA_BUMP_RANGE * _SonomaGroundBump.y);
+}
+
 // The flat colour of a slice here times its weight: its biomes', and the beach's or the cliff's where
 // they draw it.
 float3 SonomaSliceColor(int slice, float4 low, float4 high, float beach, float cliff, float3 cliffColor)
@@ -248,7 +268,10 @@ SonomaGround SonomaGroundAt(float3 flatColor, float3 cliffColor, float cliff, fl
         // and nothing is left of the textures where they have faded.
         float wet   = wetness * at.wide;
         g.albedo    = max(flatColor + drawn - mean, 0.0) * (1.0 - _SonomaGroundMix.z * wet);
-        g.normal    = normalize(normalWS + a.gradient - normalWS * dot(normalWS, a.gradient));
+        float3 lean = a.gradient;
+        [branch] if (_SonomaGroundBump.y > 0.0)
+            lean += SonomaBumps(at.p, sqrt(max(dot(dx, dx), dot(dy, dy)))) * (at.wide * (1.0 - beach));
+        g.normal    = normalize(normalWS + lean - normalWS * dot(normalWS, lean));
         g.roughness = a.roughness * (1.0 - _SonomaGroundMix.w * wet);
         g.occlusion = a.occlusion;
         g.near      = at.near;

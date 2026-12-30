@@ -66,14 +66,22 @@ float4 _SonomaLodVertical;
 // on Earth -- so both ends of the distance sit that far from the render-space origin and
 // carry float rounding of a few millimetres. Across the morph windows that is a k error
 // under 1e-3: sub-millimetre motion, at a shared vertex or anywhere else.
-float SonomaMorphFactor(float3 positionOS, float4 topoElevation, float depth)
+//
+// In render space, for a point on a chunk of this depth: what lies on the ground takes its k here too
+// (SonomaScatter.shader), at the ground point its chunk draws unmorphed.
+float SonomaMorphFactorAt(float3 positionWS, float3 up, float elevation, float depth)
 {
-    float3 up   = TransformObjectToWorldDir(topoElevation.xyz);
-    float3 wp   = TransformObjectToWorld(positionOS)
-                - up * (_SonomaLodVertical.x * (topoElevation.w - _SonomaLodVertical.y));
+    float3 wp   = positionWS - up * (_SonomaLodVertical.x * (elevation - _SonomaLodVertical.y));
     float  dist = distance(wp, _SonomaViewPosition);
     float2 r    = _SonomaMorphRanges[clamp((int)depth, 0, SONOMA_MAX_MORPH_DEPTH)].xy;
     return saturate((dist - r.x) / max(r.y - r.x, 1e-5));
+}
+
+// The same for a chunk's own vertex.
+float SonomaMorphFactor(float3 positionOS, float4 topoElevation, float depth)
+{
+    return SonomaMorphFactorAt(TransformObjectToWorld(positionOS), TransformObjectToWorldDir(topoElevation.xyz),
+                               topoElevation.w, depth);
 }
 
 // Returns the factor it used, so a caller that has more than position and normal to
