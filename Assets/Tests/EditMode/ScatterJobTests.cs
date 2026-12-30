@@ -314,6 +314,9 @@ namespace Sonoma.Tests
                                                                               | System.Reflection.BindingFlags.Instance).GetValue(w.Root);
             scheduler.NameChunks = false;
             w.Settle();
+            // A walk that lands nothing leaves room for every one of its jobs at once. Otherwise the room is what
+            // the workers happened to need, 8 of them, and a busy machine needs more in the walk that counts.
+            Walk(0, () => w.Root.RunFrame());
             for (int k = 0; k < 3; k++) Walk(0, frame);
             long placed = w.Root.Scatter.PlacedChunks, allocated = 0;
             Walk(0, () => allocated += GcAllocations.Count(frame));
@@ -458,6 +461,57 @@ namespace Sonoma.Tests
                 TestContext.WriteLine($"mean difference from bare ground: {own:F3} with their own colour, {settled:F3} settled");
                 Assert.Greater(own, 0.05, "no rocks in the picture");
                 Assert.Less(settled, 0.5 * own, "a settled rock stands out from the ground");
+            }
+            finally { UnityEngine.Object.DestroyImmediate(material); }
+        }
+
+        // A rock is the same rock wherever in the buffer it lies. It moves there at every LOD swap, with the
+        // chunk that carries it, and a look taken from its index changed with it.
+        [Test]
+        public void ARockLooksTheSameWhereverItIsKept()
+        {
+            Material material = null;
+            try
+            {
+                using var w = new World(s =>
+                {
+                    s.Material = material = new Material(s.Material);
+                    material.SetFloat("_Vary", 0.5f);
+                    material.SetFloat("_SettleStart", 2f); material.SetFloat("_SettleEnd", 3f);
+                });
+                const System.Reflection.BindingFlags Private = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+                var scatter   = w.Root.Scatter;
+                var allocator = (RangeAllocator)typeof(TerrainScatter).GetField("_allocator", Private).GetValue(scatter);
+                HashSet<int> Starts() =>
+                    new HashSet<int>(((NativeArray<ScatterRange>)typeof(TerrainScatter).GetField("_ranges", Private).GetValue(scatter))
+                                     .ToArray().Where(r => r.Count > 0).Select(r => r.Start));
+                // Away, until every range has come back, and here again by the same road.
+                void Return(Action between)
+                {
+                    w.Camera.transform.position = (float3)(w.Out * 60000.0 - WorldOriginSystem.WorldOrigin);
+                    w.Settle(draw: false);
+                    Assert.AreEqual(0, scatter.Resident);
+                    between();
+                    w.Stand(0.0);
+                    w.Settle(draw: false);
+                }
+                Return(() => { });
+                var bare = Picture(w, null);
+                var here = Picture(w, 0f);
+                var kept = Starts();
+                // Something else at the front of the buffer puts the ranges elsewhere in it.
+                Return(() => allocator.Allocate(4));
+                var again = Picture(w, 0f);
+                int moved = Starts().Count(s => !kept.Contains(s)), rock = 0, differ = 0;
+                for (int i = 0; i < here.Length; i++)
+                {
+                    if (Distance(here[i], bare[i])  > 8) rock++;
+                    if (Distance(here[i], again[i]) > 8) differ++;
+                }
+                TestContext.WriteLine($"{moved} of {kept.Count} ranges moved; rocks on {rock} pixels, of which {differ} changed");
+                Assert.Greater(moved, 0, "the rocks lie where they lay, so nothing was tried");
+                Assert.Greater(rock, here.Length / 500, "no rocks in the picture");
+                Assert.Less(differ, rock / 50, "a rock changes its look with its place in the buffer");
             }
             finally { UnityEngine.Object.DestroyImmediate(material); }
         }

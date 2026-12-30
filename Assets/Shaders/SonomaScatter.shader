@@ -90,7 +90,8 @@ Shader "Sonoma/Scatter"
             float  elevation;
             float  reach;               // its distance from the eye, 1 where it is no longer drawn
             float  cliff;               // how much of the ground here is drawn as cliff
-            uint   index, climate;
+            float  own;                 // 0..1, this rock's alone, and its for good
+            uint   climate;
         };
 
         float3 ScatterNormal(uint packed)
@@ -103,16 +104,16 @@ Shader "Sonoma/Scatter"
         {
             InitIndirectDrawArgs(0);
             uint   entry = _ScatterVisible[GetIndirectInstanceID_Base(i.instance)];
-            uint   index = entry & 0xFFFFFu;
             float  size  = (entry >> 20) / 4095.0;
-            ScatterInstance s = _ScatterInstances[index];
+            ScatterInstance s = _ScatterInstances[entry & 0xFFFFFu];
             float4 chunk = _ScatterChunks[s.bits & 0x3FFFu];
             float4 layer = _ScatterLayers[(s.bits >> 14) & 7u];
             float  turn  = (s.bits >> 17) * (6.2831853 / 32767.0);
             size *= s.size;
 
             Stood o;
-            o.index   = index;
+            // Of its turn, which its cell gave it. Its place in the buffer changes with every LOD swap.
+            o.own     = frac((s.bits >> 17) * 0.61803399);
             o.climate = s.climate;
             float3 fine = chunk.xyz + s.fine;
             o.up = SonomaUp(fine + _SonomaWorldOrigin);
@@ -195,7 +196,7 @@ Shader "Sonoma/Scatter"
                 float3 ground  = SonomaHasBiomes() ? SonomaBiomeColor(climate) : _RockColor.rgb;
                 if (SonomaHasGround()) ground = lerp(ground, _SonomaGroundBeach.rgb, SonomaBeach(s.elevation, climate.x));
                 o.tint.rgb = lerp(ground, _RockColor.rgb, s.cliff);
-                o.tint.a   = 1.0 + _Vary * (2.0 * frac(s.index * 0.61803399) - 1.0);
+                o.tint.a   = 1.0 + _Vary * (2.0 * s.own - 1.0);
 
                 Light  ml  = GetMainLight();
                 float3 at  = s.positionWS + _SonomaWorldOrigin;
