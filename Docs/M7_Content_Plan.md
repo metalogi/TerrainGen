@@ -781,6 +781,15 @@ Built on branch `m7-scatter`, off main at 38f9208.
       of it. The noise's lattice is turned within the cube, so its grid does not line up with the world's axes.
     - **Unsigned bytes, 128 for none.** In a signed format Unity averages the bytes as though they were
       unsigned. Every mip but the first was then steep noise, which speckled the far ridges.
+14. **A rock keeps its look through a swap (review).** Its brightness, and where on the rock texture it is cut
+    from, came from its index in the instance buffer, and a chunk that splits or merges puts its rocks
+    elsewhere in it. By calculation that moved a rock's own brightness by about 7% on average and 20% at most, 160 m
+    away on Earth. Both now come from the rock's turn, which its cell gives it.
+    `ARockLooksTheSameWhereverItIsKept` draws one view with the ranges in two places: 690 of 2,067 rock pixels
+    changed before, and none do now.
+15. **The room for a job's results is made when more jobs wait than ever have,** one allocation each. That is
+    the pool warming, but how warm it was hung on the workers' timing: `AWarmFrameAllocatesNothing` counted 6
+    in one full run and 0 in others. The test now warms the pool with a walk that lands nothing (review).
 
 ## M7e — Near forests
 
