@@ -67,7 +67,6 @@ namespace Sonoma.Core.Content
         }
 
         readonly SurfaceDef     _surface;
-        readonly RootQuad[]     _roots;
         readonly HeightParams   _params;
         readonly MacroMaps      _macro;
         readonly ScatterLattice _lattice;
@@ -77,6 +76,7 @@ namespace Sonoma.Core.Content
 
         // Not readonly: Dispose on a readonly struct field frees a copy (GenerationScheduler).
         NativeArray<ScatterLayer>        _layers;
+        NativeArray<RootQuad>            _rootQuads;
         NativeArray<ScatterCullLayer>    _cullLayers;
         NativeArray<ScatterCullInstance> _cull;
         NativeArray<ScatterRange>        _ranges;
@@ -136,7 +136,7 @@ namespace Sonoma.Core.Content
                 Check(settings, s, l);
                 try
                 {
-                    layers[l] = ScatterLayer.Create(s.ToConfig(), p.S0, maxDepth, lod.SplitDistance, p.Seed, s.Variants.Length);
+                    layers[l] = ScatterLayer.Create(s.ToConfig(), p.S0, maxDepth, lod.SplitDistance, p.Seed, s.Variants.Length, settings.AroundOf(l));
                 }
                 catch (ArgumentOutOfRangeException e) { throw new ArgumentException($"Scatter layer '{s.name}': {e.Message}"); }
 
@@ -151,10 +151,10 @@ namespace Sonoma.Core.Content
 
             _settings = settings;
             _surface  = surface;
-            _roots    = roots;
             _params   = p;
             _macro    = macro;
-            _lattice  = ScatterLattice.Create(p, macro.Params.Cover, maxDepth);
+            try { _lattice = ScatterLattice.Create(p, macro.Params.Cover, maxDepth, settings.ToConfig()); }
+            catch (ArgumentOutOfRangeException e) { throw new ArgumentException($"ScatterSettings '{settings.name}': {e.Message}"); }
             _minDepth = maxDepth;
             foreach (var l in layers) _minDepth = math.min(_minDepth, l.MinDepth);
             for (int d = _minDepth; d <= maxDepth; d++)
@@ -173,6 +173,7 @@ namespace Sonoma.Core.Content
             _mesh = Combine(settings, out var args);
             int capacity = _allocator.Capacity;
             _layers      = new NativeArray<ScatterLayer>(layers, Allocator.Persistent);
+            _rootQuads   = new NativeArray<RootQuad>(roots, Allocator.Persistent);
             _cullLayers  = new NativeArray<ScatterCullLayer>(culls, Allocator.Persistent);
             _args        = new NativeArray<GraphicsBuffer.IndirectDrawIndexedArgs>(args, Allocator.Persistent);
             _cull        = new NativeArray<ScatterCullInstance>(capacity, Allocator.Persistent);
@@ -202,6 +203,8 @@ namespace Sonoma.Core.Content
         static void Check(ScatterSettings settings, ScatterLayerSettings s, int l)
         {
             if (s == null) throw new ArgumentException($"ScatterSettings '{settings.name}': layer {l} is empty.");
+            if (s.Around != null && settings.AroundOf(l) < 0)
+                throw new ArgumentException($"Scatter layer '{s.name}' gathers round '{s.Around.name}', which has to come before it in '{settings.name}'.");
             if (s.Variants == null || s.Variants.Length < 1 || s.Variants.Length > 256)
                 throw new ArgumentException($"Scatter layer '{s.name}' needs one to 256 variants.");
             int lods = s.Variants[0]?.Lods?.Length ?? 0;
@@ -277,7 +280,7 @@ namespace Sonoma.Core.Content
             };
             var handle = new ScatterPlaceJob
             {
-                Surface = _surface, Root = _roots[node.Quad], Node = node, Anchor = chunk.Anchor, Params = _params,
+                Surface = _surface, Roots = _rootQuads, Node = node, Anchor = chunk.Anchor, Params = _params,
                 Macro = _macro.Params, Lattice = _lattice, Resolution = _params.Resolution, Slot = slot,
                 MacroTexels = _macro.Texels, MacroDrainage = _macro.Drainage, Layers = _layers,
                 BasePoints = samples.BasePoints, BaseNormals = samples.BaseNormals, Heights = samples.Heights,
@@ -503,7 +506,7 @@ namespace Sonoma.Core.Content
             if (PlacedChunks > 0)
                 Debug.Log($"[TerrainScatter] Peak buffer use {_allocator.Peak:N0} of {_allocator.Capacity:N0}; {PlacedChunks:N0} chunks placed at " +
                           $"{PlaceMilliseconds / PlacedChunks:F3} ms each, {LateChunks:N0} shown before their rocks, {RefusedChunks:N0} refused.");
-            _layers.Dispose(); _cullLayers.Dispose(); _args.Dispose(); _cull.Dispose(); _ranges.Dispose(); _positions.Dispose();
+            _layers.Dispose(); _rootQuads.Dispose(); _cullLayers.Dispose(); _args.Dispose(); _cull.Dispose(); _ranges.Dispose(); _positions.Dispose();
             _planes.Dispose(); _drawn.Dispose(); _total.Dispose(); _picked.Dispose(); _visible.Dispose(); _pickedGroup.Dispose();
             _instanceBuffer.Dispose(); _visibleBuffer.Dispose(); _chunkBuffer.Dispose(); _argsBuffer.Dispose();
             if (Application.isPlaying) UnityEngine.Object.Destroy(_mesh); else UnityEngine.Object.DestroyImmediate(_mesh);

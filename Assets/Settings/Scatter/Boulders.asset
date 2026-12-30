@@ -38,15 +38,19 @@ MonoBehaviour:
   - 40
   - 100
   Field: 1
-  Density: 0.0003
-  CellSize: 40
-  SlopeStart: 0.6
-  SlopeEnd: 1.2
-  ClusterWavelength: 500
-  ClusterStrength: 0.9
+  Density: 0.0015
+  CellSize: 20
+  SlopeStart: 0.2
+  SlopeEnd: 0.6
+  PatchStrength: 0.97
+  ValleyDensity: 2.2
+  Around: {fileID: 0}
+  GroupDensity: 0
+  GroupReach: 0
   SizeMin: 2
   SizeMax: 8
-  SizeBias: 2
+  SizeBias: 2.5
+  SizeByPlace: 1.2
   Align: 0.4
   Sink: 0.26
   DrawDistance: 2400

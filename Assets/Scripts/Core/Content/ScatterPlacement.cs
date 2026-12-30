@@ -48,21 +48,34 @@ namespace Sonoma.Core.Content
     {
         public float3 Cover;
         public float  Slope;
+        public float  Valley;        // -1 on a top, 0 on even ground, 1 on a deep valley's floor
         public float2 Climate;       // degrees C at the ground, moisture
 
         public static ScatterSite Lerp(in ScatterSite a, in ScatterSite b, float t) => new ScatterSite
         {
-            Cover = math.lerp(a.Cover, b.Cover, t), Slope = math.lerp(a.Slope, b.Slope, t), Climate = math.lerp(a.Climate, b.Climate, t),
+            Cover = math.lerp(a.Cover, b.Cover, t), Slope = math.lerp(a.Slope, b.Slope, t), Valley = math.lerp(a.Valley, b.Valley, t),
+            Climate = math.lerp(a.Climate, b.Climate, t),
         };
     }
 
-    // A thing the world has, before any chunk carries it.
+    // A thing the world may have, before the ground has said whether it stands and how large.
     public struct ScatterCandidate
     {
         public double U, V;          // on the cell's quad
         public double Threshold;     // it stands where the chance is above this
-        public float  Size, Turn;
+        public float  SizeDraw;      // 0..1: where among its layer's sizes it is
+        public float  Turn;
+        public float  Company;       // 0..1: how much gathers round it
         public int    Variant;
+    }
+
+    // A thing that others gather round, and what turns a step in its quad's (u, v) into metres.
+    public struct ScatterCentre
+    {
+        public int     Quad;
+        public double  U, V;
+        public double3 Point, Du, Dv;   // on the base surface
+        public float   Size, Company;
     }
 
     // Where things stand (Docs/M7_Content_Plan.md, M7d). Everything about one -- whether it is there,
@@ -98,24 +111,98 @@ namespace Sonoma.Core.Content
                 Threshold = Draw(h, 0u),
                 U = math.lerp(cell.UMin, cell.UMax, 0.02 + 0.96 * Draw(h, 1u)),
                 V = math.lerp(cell.VMin, cell.VMax, 0.02 + 0.96 * Draw(h, 2u)),
-                Size = math.lerp(layer.SizeMin, layer.SizeMax, (float)math.pow(Draw(h, 3u), layer.SizeBias)),
+                SizeDraw = (float)Draw(h, 3u),
                 Turn = (float)Draw(h, 4u),
                 Variant = math.min((int)(Draw(h, 5u) * layer.Variants), layer.Variants - 1),
+                Company = (float)Draw(h, 6u),
             };
         }
 
-        // The largest chance anywhere, which a candidate has to beat before anything is evaluated.
-        public static double MostChance(in ScatterLayer layer) => layer.Chance * (1.0 + layer.ClusterStrength);
+        // What Near gives for a place inside the thing itself, where nothing is to stand.
+        public const float Buried = 2f;
 
-        // The chance that a candidate at this base point stands. The clusters are zero-mean, so they
-        // gather things without adding any.
-        public static double Chance(in ScatterLayer layer, in ScatterSite site, in double3 surfacePoint)
+        // The largest chance anywhere this near to what the layer gathers round, which a candidate has to
+        // beat before the ground is read.
+        public static double MostChance(in ScatterLayer layer, float near) =>
+            layer.Chance * (math.exp2(math.abs((double)layer.ValleyDensity)) + layer.GroupDensity * near);
+
+        // The chance that a candidate at this base point stands. Two terms: what lies there for the
+        // ground's sake, by cover, valley and patch, and what came with the thing it gathers round (near,
+        // 0..1), which is there because that is. A steep slope sheds both.
+        public static double Chance(in ScatterLayer layer, in ScatterLattice lattice, in ScatterSite site, in double3 surfacePoint, float near)
         {
-            double chance = layer.Chance * math.saturate(site.Cover[layer.Field])
-                          * (1.0 - math.smoothstep(layer.SlopeStart, layer.SlopeEnd, site.Slope));
-            if (layer.ClusterStrength > 0f && chance > 0.0)
-                chance *= 1.0 + layer.ClusterStrength * LatticeNoise.Gradient3D(surfacePoint * layer.ClusterFrequency, layer.Seed);
-            return chance;
+            double cover = math.saturate(site.Cover[layer.Field]);
+            double holds = 1.0 - math.smoothstep(layer.SlopeStart, layer.SlopeEnd, site.Slope);
+            if (near >= Buried || !(cover * holds > 0.0)) return 0.0;
+            double alone = cover * math.exp2((double)layer.ValleyDensity * site.Valley);
+            if (layer.PatchStrength > 0f && lattice.PatchOctaves > 0)
+                alone *= math.lerp(1.0 - layer.PatchStrength, 1.0, Patch(lattice, surfacePoint));
+            return layer.Chance * holds * (alone + (double)layer.GroupDensity * near);
+        }
+
+        // 1 in the thick of a patch and 0 between them: the same patches for every layer, so that where
+        // one has gathered they all have.
+        public static double Patch(in ScatterLattice lattice, in double3 surfacePoint) =>
+            math.smoothstep(lattice.PatchFrom, lattice.PatchTo, PatchNoise(lattice, surfacePoint));
+
+        // Several sizes of patch, because one alone shows the noise's own even spacing. Scaled to one
+        // spread whatever their number.
+        public static double PatchNoise(in ScatterLattice lattice, in double3 surfacePoint)
+        {
+            double sum = 0.0, power = 0.0, amplitude = 1.0, frequency = lattice.PatchFrequency;
+            for (int k = 0; k < lattice.PatchOctaves; k++)
+            {
+                sum       += amplitude * LatticeNoise.Gradient3D(surfacePoint * frequency, lattice.PatchSeed + (uint)k);
+                power     += amplitude * amplitude;
+                amplitude *= 0.7;
+                frequency *= 2.0;
+            }
+            return sum / math.sqrt(power);
+        }
+
+        // How large a candidate is where it stands. The spread of its layer's sizes leans to the large on a
+        // valley's floor and beside what it gathers round, and to the small on a top and on a slope.
+        public static float Size(in ScatterLayer layer, in ScatterCandidate c, in ScatterSite site, float near) =>
+            SizeAt(layer, c, site.Valley + math.min(near, 1f) - math.smoothstep(layer.SlopeStart, layer.SlopeEnd, site.Slope));
+
+        // The largest it could be anywhere.
+        public static float MostSize(in ScatterLayer layer, in ScatterCandidate c) => SizeAt(layer, c, layer.SizeByPlace < 0f ? -2f : 2f);
+
+        static float SizeAt(in ScatterLayer layer, in ScatterCandidate c, float place) =>
+            math.lerp(layer.SizeMin, layer.SizeMax, (float)math.pow((double)c.SizeDraw, layer.SizeBias * math.exp2(-(double)layer.SizeByPlace * place)));
+
+        // How far from a thing's middle what gathers round it reaches. Some have a wide company, and some
+        // hardly any.
+        public static double Reach(in ScatterLayer layer, float size, float company) => size * layer.GroupReach * (0.4 + 0.6 * company);
+
+        // How near a point this far from a thing's middle is, for the layer that gathers round it: 1 against
+        // its side, 0 where its company ends, and Buried inside it.
+        public static float Near(in ScatterLayer layer, in ScatterCentre c, double distance)
+        {
+            if (distance < 0.35 * c.Size) return Buried;
+            double reach = Reach(layer, c.Size, c.Company), side = 0.5 * c.Size;
+            if (distance >= reach) return 0f;
+            double t = math.saturate((reach - distance) / math.max(reach - side, 1e-6));
+            return (float)(t * t);
+        }
+
+        // Metres from the thing to a point, the same bits whichever chunk asks. On one quad by the quad's
+        // own tangents, exact enough over tens of metres and far cheaper than a surface point; between two
+        // quads by the points themselves.
+        public static double Distance(in ScatterCentre c, int quad, double u, double v, in double3 surfacePoint) =>
+            quad == c.Quad ? math.length(c.Du * (u - c.U) + c.Dv * (v - c.V)) : math.distance(surfacePoint, c.Point);
+
+        public static ScatterCentre Centre(in SurfaceDef surface, int quad, in ScatterCandidate c, in double3 surfacePoint, float size)
+        {
+            SurfaceMath.SurfaceTangents(surface, quad, surfacePoint, out double3 du, out double3 dv);
+            return new ScatterCentre { Quad = quad, U = c.U, V = c.V, Point = surfacePoint, Du = du, Dv = dv, Size = size, Company = c.Company };
+        }
+
+        // Half the box in (u, v) round a disc of this radius. A cube face's grid lines are not square.
+        public static double2 Extent(in double3 du, in double3 dv, double radius)
+        {
+            double area = math.length(math.cross(du, dv));
+            return new double2(math.length(dv), math.length(du)) * (radius / area);
         }
 
         // The site at a lattice point. Its own depth and band limit, whatever chunk asks.
@@ -126,7 +213,20 @@ namespace Sonoma.Core.Content
             double  span = 1L << lattice.Depth, u = x / span, v = y / span;
             double3 at   = SurfaceMath.SurfacePoint(surface, root, u, v);
             var s = SurfaceSite.At(texels, macro, p, quad, u, v, at, lattice.Depth, lattice.MaxOctave, false);
-            return new ScatterSite { Cover = s.Cover, Slope = s.Slope, Climate = new float2(s.Temperature, s.Moisture) };
+            // The cover's rock is bare cliff as much as loose stone, and grows with the slope. What lies on
+            // a slope is the layer's own to say, so the rock here is level ground's.
+            float3 cover = s.Cover;
+            cover.y = CoverFields.Evaluate(at, -1, s.Height, 0f, s.Wetness, s.Temperature, s.Weights, macro.Cover, p).y;
+            var site = new ScatterSite { Cover = cover, Slope = s.Slope, Climate = new float2(s.Temperature, s.Moisture) };
+            if (lattice.ValleyScale > 0.0)
+            {
+                // Against the ground a coarser chunk draws here: what is left is the hills and valleys too
+                // narrow for it, the gullies and the eroded channels among them.
+                var    m     = TerrainHeightFunction.Macro(texels, macro, p, quad, macro.Layout.MacroLevel(lattice.BroadDepth), u, v, lattice.BroadOctave);
+                double below = ((double)TerrainHeightFunction.Height(at, lattice.BroadOctave, m, p) - s.Height) * lattice.ValleyScale;
+                site.Valley = (float)(below / math.sqrt(1.0 + below * below));
+            }
+            return site;
         }
 
         // The ground a chunk draws at (x, y) of its grid of cells: a point, the elevation there and the

@@ -31,6 +31,7 @@ namespace Sonoma.Tests
         static Chunk PlaceOn(in SurfaceDef s, RootQuad[] roots, in HeightParams hp, MacroMaps maps, in ScatterLattice lattice,
                              ScatterLayer[] layers, NodeId node)
         {
+            using var rootQuads = new NativeArray<RootQuad>(roots, Allocator.TempJob);
             int fine = ChunkMeshLayout.SampleCount(R), coarse = ChunkMeshLayout.CoarseCount(R), most = layers.Sum(l => l.Candidates(node.Depth));
             double3 anchor = SurfaceMath.SurfacePoint(s, roots[node.Quad], 0.5 * (node.UMin + node.UMax), 0.5 * (node.VMin + node.VMax));
             using var p  = new NativeArray<double3>(fine, Allocator.TempJob); using var cp = new NativeArray<double3>(coarse, Allocator.TempJob);
@@ -56,7 +57,7 @@ namespace Sonoma.Tests
             }.Run(coarse);
             new ScatterPlaceJob
             {
-                Surface = s, Root = roots[node.Quad], Node = node, Anchor = anchor, Params = hp, Macro = maps.Params, Lattice = lattice,
+                Surface = s, Roots = rootQuads, Node = node, Anchor = anchor, Params = hp, Macro = maps.Params, Lattice = lattice,
                 Resolution = R, Slot = 77, MacroTexels = maps.Texels, MacroDrainage = maps.Drainage, Layers = ls,
                 BasePoints = p, BaseNormals = n, Heights = h, CoarsePoints = cp, CoarseNormals = cn, CoarseHeights = ch,
                 Instances = things, Cull = cull, Placed = placed,
@@ -66,8 +67,9 @@ namespace Sonoma.Tests
         }
 
         // The milestone's test: a chunk and its four children carry the same things, each once, on every
-        // topology and over eroded ground, for cells smaller and larger than the chunk. And C4: a child
-        // fully morphed has each where its parent has it, so nothing moves when one replaces the other.
+        // topology and over eroded ground, for cells smaller and larger than the chunk, with the small ones
+        // gathered round the large, three times in four by a root quad's edge or corner. And C4: a child fully
+        // morphed has each where its parent has it, so nothing moves when one replaces the other.
         [Test]
         public void TheSameThingsStandWhicheverChunkCarriesThem([Values("EarthStress", "RingworldStress", "TerrariumStress")] string scene)
         {
@@ -76,27 +78,33 @@ namespace Sonoma.Tests
             var mp = MacroParams.Create(m.Surface, hp, m.Config);
             var roots = SurfaceMath.BuildRoots(m.Surface);
             using var maps = MacroMaps.Build(m.Surface, roots, mp, ContinentParams.Create(m.Surface, mp, m.Config), hp, default);
-            var lattice = ScatterLattice.Create(hp, mp.Cover, m.MaxDepth);
+            var lattice = ScatterLattice.Create(hp, mp.Cover, m.MaxDepth, ScatterTests.Ground);
+            Assert.Greater(lattice.ValleyScale, 0.0);
             var rng     = new Unity.Mathematics.Random(0x5CA7u);
-            int things = 0, moved = 0; double furthest = 0.0;
+            int things = 0, moved = 0, gathered = 0; double furthest = 0.0;
 
-            for (int k = 0; k < 24; k++)
+            for (int k = 0; k < 32; k++)
             {
                 int depth = m.MaxDepth - 1 - k % 4, span = 1 << depth;
                 double size = hp.S0 / span;
-                // One layer of cells an eighth of the chunk, and one of cells twice it.
-                var layers = new[] { size / 7.9, size * 2.1 }.Select((cell, i) =>
+                // One layer of cells twice the chunk, one of cells half of it gathered round that, and one of
+                // an eighth gathered round those. Sizes go with the cells, so that company reaches from one
+                // chunk to the next and a chain of it further.
+                var layers = new[] { size * 2.1, size / 1.9, size / 7.9 }.Select((cell, i) =>
                 {
-                    var c = ScatterTests.Config(cell); c.Seed = (uint)(k * 2 + i);
+                    var c = ScatterTests.Config(cell); c.Seed = (uint)(k * 3 + i);
+                    c.SizeMax = (float)(cell / 3.0); c.SizeMin = c.SizeMax / 4f; c.GroupReach = 6f;
                     // Everywhere, so that dry and icy ground is tried too.
-                    var l = ScatterLayer.Create(c, hp.S0, m.MaxDepth, _ => 0.0, hp.Seed, 4);
-                    l.MinDepth = 0; l.Chance *= 8.0;
+                    var l = ScatterLayer.Create(c, hp.S0, m.MaxDepth, _ => 0.0, hp.Seed, 4, i - 1);
+                    l.MinDepth = 0; l.Chance *= 3.0;
                     return l;
                 }).ToArray();
-                Assert.Greater(layers[0].CellDepth, depth + 1);
-                Assert.Less(layers[1].CellDepth, depth);
+                Assert.Greater(layers[2].CellDepth, depth + 1);
+                Assert.Less(layers[0].CellDepth, depth);
 
-                var node   = new NodeId(rng.NextInt(0, roots.Length), depth, rng.NextInt(0, span), rng.NextInt(0, span));
+                int Place() => rng.NextInt(0, 2) * (span - 1);
+                var node   = new NodeId(rng.NextInt(0, roots.Length), depth, k % 4 == 1 || k % 4 == 3 ? Place() : rng.NextInt(0, span),
+                                                                                  k % 4 == 2 || k % 4 == 3 ? Place() : rng.NextInt(0, span));
                 var parent = PlaceOn(m.Surface, roots, hp, maps, lattice, layers, node);
                 var left   = parent.Things.ToList();
                 for (int c = 0; c < 4; c++)
@@ -116,9 +124,13 @@ namespace Sonoma.Tests
                     }
                 }
                 Assert.AreEqual(0, left.Count, $"{node} has things none of its children has");
+
+                // And the chain mattered: without it other things stand there.
+                var alone = PlaceOn(m.Surface, roots, hp, maps, lattice, layers.Select(l => { l.Around = -1; return l; }).ToArray(), node);
+                gathered += parent.Things.Length - alone.Things.Length;
             }
-            TestContext.WriteLine($"{scene}: {things} things, {moved} on ground that morphs; furthest between child and parent {furthest * 1000.0:F3} mm");
-            Assert.Greater(things, 100); Assert.Greater(moved, things / 4);
+            TestContext.WriteLine($"{scene}: {things} things, {moved} on ground that morphs, {gathered} more for company; furthest between child and parent {furthest * 1000.0:F3} mm");
+            Assert.Greater(things, 100); Assert.Greater(moved, things / 4); Assert.Greater(gathered, things / 10);
             // Each is stored in float from its own chunk's anchor, on the base surface kilometres below.
             Assert.Less(furthest, 2e-3, "a fully morphed child stands its things elsewhere than its parent");
         }
@@ -186,6 +198,7 @@ namespace Sonoma.Tests
             public readonly WorldOriginSystem Origin;
             readonly double3 _origin = WorldOriginSystem.WorldOrigin;
             readonly GameObject _host, _camera, _sun;
+            readonly Light _sceneSun = RenderSettings.sun;
             readonly List<UnityEngine.Object> _made = new List<UnityEngine.Object>();
             public readonly double3 Out = math.normalize(new double3(0.3, 1.0, 0.45));
 
@@ -203,10 +216,13 @@ namespace Sonoma.Tests
                 _camera = new GameObject("ScatterTestCamera", typeof(Camera));
                 Camera  = _camera.GetComponent<Camera>();
                 Camera.nearClipPlane = 0.2f; Camera.farClipPlane = 20000f;
-                // Low and ahead of the camera, so that what it sees of a rock is mostly the unlit side.
+                // Low and ahead of the camera, so that what it sees of a rock is mostly the unlit side. The
+                // main light by name: the scene the tests run in has one of its own.
                 _sun = new GameObject("ScatterTestSun", typeof(Light));
                 var sun = _sun.GetComponent<Light>();
                 sun.type = LightType.Directional; sun.intensity = 2f;
+                if (_sceneSun != null) _sceneSun.enabled = false;
+                RenderSettings.sun = sun;
                 double3 ahead = math.normalize(math.cross(Out, new double3(0, 0, 1)));
                 _sun.transform.rotation = Quaternion.LookRotation(-(float3)(Out * 0.7 + ahead * 0.7));
                 _host  = new GameObject("ScatterTestHost");
@@ -220,14 +236,14 @@ namespace Sonoma.Tests
                 Stand(0.0);
             }
 
-            // Two metres up, so far along the ground.
-            public void Stand(double along)
+            // So far along the ground and up from it, looking ahead and so much down.
+            public void Stand(double along, double up = 2.0, double down = 0.2)
             {
                 double3 east = math.normalize(math.cross(Out, new double3(0, 0, 1)));
                 double3 dir  = math.normalize(Out * Root.Radius + east * along);
-                double  r    = Root.Radius + Root.HeightAt(dir * Root.Radius) + 2.0;
+                double  r    = Root.Radius + Root.HeightAt(dir * Root.Radius) + up;
                 Camera.transform.SetPositionAndRotation((float3)(dir * r - WorldOriginSystem.WorldOrigin),
-                                                        Quaternion.LookRotation((float3)(east - dir * 0.2), (float3)dir));
+                                                        Quaternion.LookRotation((float3)(east - dir * down), (float3)dir));
             }
 
             public void Settle(bool draw = true)
@@ -250,6 +266,8 @@ namespace Sonoma.Tests
             public void Dispose()
             {
                 Root.Shutdown();
+                RenderSettings.sun = _sceneSun;
+                if (_sceneSun != null) _sceneSun.enabled = true;
                 UnityEngine.Object.DestroyImmediate(_host);
                 UnityEngine.Object.DestroyImmediate(_camera);
                 UnityEngine.Object.DestroyImmediate(_sun);
@@ -319,11 +337,19 @@ namespace Sonoma.Tests
             Walk(0, () => w.Root.RunFrame());
             for (int k = 0; k < 3; k++) Walk(0, frame);
             long placed = w.Root.Scatter.PlacedChunks, allocated = 0;
-            Walk(0, () => allocated += GcAllocations.Count(frame));
+            // Which frame and which half of it, because a failure here has not come twice the same way.
+            Action run = () => w.Root.RunFrame(), draw = () => w.Root.DrawContent();
+            string where = ""; int at = 0;
+            Walk(0, () =>
+            {
+                int r = GcAllocations.Count(run), d = GcAllocations.Count(draw);
+                allocated += r + d; at++;
+                if (r + d > 0) where += $" frame {at}: {r} running, {d} drawing;";
+            });
             w.Root.GetStats(ref stats);
             TestContext.WriteLine($"{allocated} allocations over 240 frames and {w.Root.Scatter.PlacedChunks - placed} chunks placed");
             Assert.Greater(w.Root.Scatter.PlacedChunks - placed, 50, "too few chunks placed to say anything");
-            Assert.AreEqual(0, allocated);
+            Assert.AreEqual(0, allocated, where);
             Assert.Greater(GcAllocations.Count(() => { var a = new int[64]; a[0] = 1; }), 0, "the counter is blind");
         }
 
@@ -439,7 +465,8 @@ namespace Sonoma.Tests
         }
 
         // Drawn as though at the end of its range, a rock all but disappears into the ground it lies on,
-        // where one that keeps its own colour and shade stands out from it.
+        // where one that keeps its own colour and shade stands out from it. Seen from above, because on the
+        // skyline the ground's colour is no disguise.
         [Test]
         public void ADistantRockIsTheGroundsColour()
         {
@@ -447,6 +474,7 @@ namespace Sonoma.Tests
             try
             {
                 using var w = new World(s => s.Material = material = new Material(s.Material));
+                w.Stand(0.0, 30.0, 1.1);
                 w.Settle(draw: false);
                 var bare = Picture(w, null);
                 double Stands(float start, float end)
@@ -600,9 +628,11 @@ namespace Sonoma.Tests
             {
                 var hp   = MacroTests.SceneParams(m, MacroTests.RoughParams(m.Scene));
                 var lod  = LodMath.Create(m.Surface, AssetDatabase.LoadAssetAtPath<TerrainSettings>(m.Settings), hp);
-                foreach (var l in scatter.Layers)
+                for (int i = 0; i < scatter.Layers.Length; i++)
                 {
-                    var layer = ScatterLayer.Create(l.ToConfig(), hp.S0, m.MaxDepth, lod.SplitDistance, hp.Seed, l.Variants.Length);
+                    var l     = scatter.Layers[i];
+                    var layer = ScatterLayer.Create(l.ToConfig(), hp.S0, m.MaxDepth, lod.SplitDistance, hp.Seed, l.Variants.Length, scatter.AroundOf(i));
+                    Assert.AreEqual(i - 1, layer.Around, $"{l.name} gathers round nothing, or not round the next larger");
                     Assert.LessOrEqual(layer.Candidates(layer.MinDepth), 4096, $"{m.Scene}, {l.name}: too many candidates to a chunk");
                     Assert.Greater(layer.MinDepth, 0, $"{m.Scene}, {l.name}: carried by the roots");
                 }
