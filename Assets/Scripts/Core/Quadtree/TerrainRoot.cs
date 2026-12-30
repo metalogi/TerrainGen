@@ -1,6 +1,7 @@
 using Unity.Mathematics;
 using Unity.Profiling;
 using UnityEngine;
+using Sonoma.Core.Content;
 using Sonoma.Core.CoordinateSpace;
 using Sonoma.Core.Generation;
 using Sonoma.Core.Rendering;
@@ -98,6 +99,8 @@ namespace Sonoma.Core.Quadtree
         Vector4                 _biomeParams;
         // The ground's textures close up (M7c), or null for flat biome colours.
         GroundTextures          _ground;
+        // What lies on the ground (M7d), or null for nothing.
+        TerrainScatter          _scatter;
 
         // The surface the sky's shell is found on: its type, radius and a cylinder's length. A global,
         // with the atmosphere's (AtmosphereLuts.PushModel), because the material is shared by scenes
@@ -280,6 +283,15 @@ namespace Sonoma.Core.Quadtree
             stats.Baking   = _scheduler.BakingCount;
             stats.ColliderMinDepth = _scheduler.ColliderMinDepth == int.MaxValue ? -1 : _scheduler.ColliderMinDepth;
             stats.Colliders = _selector.CountColliders();
+            if (_scatter == null) return;
+            stats.Scattered       = _scatter.Resident;
+            stats.ScatterDrawn    = _scatter.Drawn;
+            stats.ScatterUsed     = _scatter.BufferUsed;
+            stats.ScatterCapacity = _scatter.Capacity;
+            stats.ScatterPlaced   = _scatter.PlacedChunks;
+            stats.ScatterLate     = _scatter.LateChunks;
+            stats.ScatterPlaceMs  = _scatter.PlaceMilliseconds;
+            stats.ScatterMs       = _scatter.LastFrameMs;
         }
 
         // The tree by depth (LodSelector.CountByDepth); each array needs MaxDepth + 1 slots.
@@ -440,6 +452,12 @@ namespace Sonoma.Core.Quadtree
             _selector  = new LodSelector(Surface, Roots, _lod, _scheduler, _pool,
                                          Settings.MaxResidentChunks);
             _scheduler.ChunkReady += _selector.OnChunkReady;
+            _scatter = BuildScatter();
+            if (_scatter != null)
+            {
+                _scheduler.Content = _selector.Content = _scatter;
+                _pool.Released     = _scatter.Release;
+            }
 
             if (_frameLog == null && TerrainFrameLog.Active(FrameLog))
                 _frameLog = new TerrainFrameLog(FrameLogCapacity, gameObject.scene.name);
@@ -675,6 +693,28 @@ namespace Sonoma.Core.Quadtree
             }
         }
 
+        // What the scene scatters. As with the ground, settings it cannot use are an error naming the asset,
+        // and the ground is bare. Chunks with content are resident ones, or on their way to be, so there
+        // is a slot for the budget and a quarter more.
+        TerrainScatter BuildScatter()
+        {
+            ScatterSettings scatter = Settings.Macro != null ? Settings.Macro.Scatter : null;
+            if (scatter == null) return null;
+            try
+            {
+                return new TerrainScatter(scatter, Surface, Roots, _params, _lod, Settings.MaxDepth, _macro,
+                                          Settings.MaxResidentChunks + Settings.MaxResidentChunks / 4);
+            }
+            catch (System.ArgumentException e)
+            {
+                Debug.LogError($"[TerrainRoot] Nothing scattered: {e.Message}");
+                return null;
+            }
+        }
+
+        // The rocks, or null: for tests and tools.
+        public TerrainScatter Scatter => _scatter;
+
         // The classifier's table as SonomaBiomes.hlsl reads it: each biome's climate centre, four slots
         // to a vector, and (count, sharpness, 1 / the temperature scale, 1 / the moisture scale). An
         // unused slot is put a million degrees away rather than tested for in every fragment. Public for
@@ -773,6 +813,13 @@ namespace Sonoma.Core.Quadtree
 
         void Update() => RunFrame();
 
+        // After every Update has moved the camera and WorldOriginSystem has moved the world.
+        void LateUpdate() => DrawContent();
+
+        // Draws what lies on the terrain, once a frame after RunFrame: what LateUpdate does, public so a
+        // test or a tool can drive it in edit mode.
+        public void DrawContent() => _scatter?.Draw(WorldOriginSystem.ActiveCamera);
+
         // One frame of the terrain: what Update does, public so a test can drive it in edit mode.
         public void RunFrame()
         {
@@ -789,7 +836,7 @@ namespace Sonoma.Core.Quadtree
             // The previous frame, before this one changes anything.
             _frameLog?.Sample(_selector, _scheduler, Surface,
                               WorldOriginSystem.WorldOrigin + new double3(camera.x, camera.y, camera.z),
-                              WorldOriginSystem.ActiveViewClearance);
+                              WorldOriginSystem.ActiveViewClearance, _scatter);
 
             using (s_PushGlobals.Auto())
             {
@@ -870,6 +917,10 @@ namespace Sonoma.Core.Quadtree
             _scheduler?.Dispose();
             _selector  = null;
             _scheduler = null;
+            // After both, which let its chunks go, and before the maps, which its jobs read.
+            _scatter?.Dispose();
+            _scatter = null;
+            if (_pool != null) _pool.Released = null;
             // After the scheduler, which completes the in-flight jobs that read the maps.
             // Freed first, they throw in the Editor and are read after free in a build.
             if (!keepMacro)

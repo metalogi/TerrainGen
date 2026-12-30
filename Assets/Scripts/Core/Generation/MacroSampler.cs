@@ -101,6 +101,43 @@ namespace Sonoma.Core.Generation
             return new float2(math.saturate((float)d.x), (float)d.y);
         }
 
+        // The base height's derivatives along u and v, in metres per unit of the parameter: the read's
+        // own, exactly, since Catmull-Rom's are continuous. Zero without a macro layer.
+        //
+        // Unlike a value it does NOT agree across a root-quad edge: the derivative across the edge comes
+        // from each quad's own border texels, which on a cube are only near the neighbour's. So nothing
+        // that shapes the terrain may read it (M5c, E6). The cover does (M7d), which can bear the
+        // difference: CoverTests.CoverAgreesAcrossACubeEdge says how much it is.
+        public static double2 ReadBaseGradient<T>(T texels, in MacroParams p, int quad, int level, double u, double v)
+            where T : struct, IMacroTexels
+        {
+            if (!p.Enabled) return 0.0;
+            int n  = p.Layout.Cells(level);
+            int at = Stencil(p.Layout, quad, level, u, v, out int w, out double4 wu, out double4 wv);
+            Weights(u * n, n, out int ci, out _);
+            Weights(v * n, n, out int cj, out _);
+            double4 du = Slopes(u * n - ci), dv = Slopes(v * n - cj);
+
+            double4 value = 0.0, slope = 0.0;   // of the four rows, along u
+            for (int r = 0; r < 4; r++)
+            {
+                int row = at + r * w;
+                var t = new double4(texels.Texel(row).x, texels.Texel(row + 1).x, texels.Texel(row + 2).x, texels.Texel(row + 3).x);
+                value[r] = math.dot(wu, t);
+                slope[r] = math.dot(du, t);
+            }
+            return n * new double2(math.dot(wv, slope), math.dot(dv, value));
+        }
+
+        // The weights' derivatives at t in the cell: of (G(1 - t), H(1 - t), H(t), G(t)).
+        static double4 Slopes(double t)
+        {
+            double s = 1.0 - t;
+            return new double4(-GSlope(s), -HSlope(s), HSlope(t), GSlope(t));
+        }
+        static double GSlope(double x) => (3.0 * x - 2.0) * x * 0.5;
+        static double HSlope(double x) => ((-9.0 * x + 8.0) * x + 1.0) * 0.5;
+
         // Where a read at (u, v) on this quad and level falls: the flat index of its stencil's first
         // texel, the level's row width, and the weights on each axis. The one placement both arrays'
         // reads share, since it is what makes them exact on texels and the same across a shared edge.

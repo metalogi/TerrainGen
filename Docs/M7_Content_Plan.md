@@ -38,7 +38,7 @@ to be settled.
 | D4 | Scenes | Tune on `EarthStress`, then carry to the other four stress scenes. `SampleScene` keeps its look and its heights | taken |
 | D5 | What the vertex carries for biomes | The climate, not the weights (C1) | settled in M7b: 0.14 ms at 4K |
 | D6 | Where the forest hands over to the shell | 1.5–2 km | M7f, from M7a's figures |
-| D7 | Where rock meshes come from | A handful, CC0 or made in Blender | M7d |
+| D7 | Where rock meshes come from | Four, made by an Editor script (`RockMeshMaker`), so there is no licence to keep and they can be made again | settled in M7d |
 
 ## Ground rules
 
@@ -539,7 +539,8 @@ pins are re-measured, the C# and HLSL classifications agree, and the suite is gr
    | `NarrowRingStress` | 0.02%, two points | 0.70 | both | 0.23 / 1.06 |
    | `TerrariumStress` | 0.86% | 0.50 | 85% | 0.74 / 1.51 |
 
-   Nothing is planted yet, so nothing shows. M7d settles it.
+   Nothing is planted yet, so nothing shows. M7d settled it: the slope now has the base height in (M7d,
+   amendment 1).
 
 ---
 
@@ -638,7 +639,7 @@ Built on branch `m7-ground-materials`, off main at dcb46e2.
     or more random points a scene that is 2–3% on average over the land, and over 5% on 11–22% of it.
 11. **Beaches and the cover fields overlap in the terrarium.** Beach covers 0.03–0.11% of the land on the
     planets and rings and 4.2% in the terrarium, where 0.4% of the land is beach that the cover still gives
-    some forest, 2 to 6 m above the sea. M7d should keep trees off it.
+    some forest, 2 to 6 m above the sea. M7e, which plants the trees, should keep them off it.
 12. **The packer takes Poly Haven's file names as downloaded (review).** It wanted them renamed, and found
     nothing otherwise. It also reads the images before it makes anything, so a missing one leaves no empty
     material behind.
@@ -669,6 +670,117 @@ Built on branch `m7-ground-materials`, off main at dcb46e2.
 
 **Done when** rocks lie on all five stress scenes, a test holds placement identical whichever chunk carries
 it, a warm frame allocates nothing, and the costs are inside the ground rules' budget.
+
+Built on branch `m7-scatter`, off main at 38f9208.
+
+### How it works
+
+- **A layer** (`ScatterLayerSettings`) names its meshes and levels, a cover field, a density, sizes, the
+  slopes it lies on, how it clusters and how far off it is drawn. Three are shipped, in
+  `Assets/Settings/Scatter`, shared by the five scenes and the sandbox through `Scatter.asset`:
+
+  | layer | size | a square metre, at most | cell | drawn to |
+  |---|---|---|---|---|
+  | Stones | 0.15–0.6 m | 0.2 | 1.5 m | 150 m |
+  | Rocks | 0.6–2 m | 0.015 | 6 m | 600 m |
+  | Boulders | 2–8 m | 0.0003 | 40 m | 2,400 m |
+
+  All three follow the rock cover. A smaller one of a layer goes sooner, by its size.
+- **A cell holds one candidate,** hashed from the cell's own `NodeId` at the layer's depth: a threshold, a
+  place, a size, a turn and a mesh. It is there if the threshold is under the chance, which is the density
+  times the cover, the slope's fade and the cluster noise. The cover is read on a lattice fixed for the
+  world and not at the chunk's vertices, so every chunk that covers the cell decides the same.
+- **It stands on the ground that is drawn.** The job finds its point on the chunk's triangles and on the
+  parent's, and the shader blends the two by the ground's own morph factor, taken at the thing's base.
+  `SonomaMorphFactorAt` is that function, split out of `SonomaMorphFactor`.
+- **The job runs after the chunk's upload,** from the samples the chunk was built of, and lands when it is
+  done. The chunk does not wait for it.
+- **A slot a chunk.** `IChunkContent` tells the scatter when a chunk is uploaded, shown, hidden and
+  released, so it has no selection, eviction or origin of its own.
+- **Drawing.** One Burst pass picks what is drawn, with each thing's level and how far it has shrunk at the
+  end of its range. Two indirect calls over one mesh draw it: what is near enough to cast shadows, then the
+  rest.
+- **The colour** is the ground's under it: the biomes' colour by the climate, or the cliff's where the ground
+  is drawn as cliff, blended with a rock colour. So rocks sit in every biome without a material each.
+
+### Amendments from building M7d
+
+1. **The cover sees the channel walls.** Its slope now adds the macro base height's own derivative
+   (`MacroSampler.ReadBaseGradient`). Over 60,000 random points a scene, against differences of the height
+   over 80 m:
+
+   | | land at 0.8 or steeper | of it, the cover reads 0.6 or more on | forest over 0.25 on |
+   |---|---|---|---|
+   | `TerrariumStress` | 0.40% | 100% | 1% (85% before) |
+   | the other four | 0.01–0.03% | 100% | none |
+
+   The sampling differs from M7b's table (80 m against 30, and other points), so the shares of steep land do
+   not compare. It moves no height. Across Earth's cube edges the slope disagrees by 6e-4 at most, and the
+   cover by nothing measurable.
+2. **A child and its parent carry the same things,** each once, on eroded ground of Earth, the wide ring and
+   the terrarium, for cells from an eighth of the chunk to twice it. Fully morphed they stand within 0.42 mm
+   of each other, which is the floats' rounding from each chunk's own anchor.
+3. **A level up is four times the ground.** On the narrow ring, stones drawn to 150 m needed the 46 m chunks
+   for the last 13 m alone. With item 4's rounding on top the buffer filled, and 366 chunks came up bare. A
+   layer now stops at the split distance of the depth it would have needed, if that is at least 70% of its
+   range.
+4. **The buffer's ranges give their tails back.** A plain buddy allocator rounds up to a power of two, which
+   wasted about 30%.
+5. **The culling is where the main thread's time goes.** A chunk's things are sorted, furthest seen first, so
+   the pass stops at the first that is out of range. Before that, one boulder made it walk all of a chunk's
+   stones, and the narrow ring's settled median was 0.44 ms.
+6. **The cost, in an IL2CPP development build** (1080p, RTX 3060 Ti, four hardware threads, each figure from
+   the second of two alternating runs with and without the scatter, at the rockiest of 6,000 random points):
+
+   | | `EarthStress` | `NarrowRingStress` | `TerrariumStress` |
+   |---|---|---|---|
+   | main thread, parked, median / p99 | 0.23 / 0.33 ms | 0.27 / 0.35 | 0.16 / 0.23 |
+   | main thread, 200 m/s at 50 m, median / p99 | 0.18 / 1.8 ms | 0.19 / 1.9 | 0.12 / 0.55 |
+   | whole main thread, parked, with / without | 5.0 / 4.7 ms | 3.0 / 2.7 | 2.4 / 2.3 |
+   | GPU, parked, with / without | 4.6 / 4.1 ms | 4.3 / 3.7 | 3.8 / 3.1 |
+   | placing, a chunk that carries any | 0.09–0.11 ms | 0.23 | 0.07 |
+   | chunks a second at 200 m/s, with / without | 330–341 / 352 | 364–368 / 391–397 | 548–552 / 559 |
+   | things resident / drawn, parked | 89,662 / 4,563 | 206,243 / 6,672 | 32,060 / 2,971 |
+
+   - **Inside the budget settled and in the middle of a flight,** 0.5 ms on the main thread and 10% of a
+     chunk's 5 ms. Throughput falls by 2–7%.
+   - **Not at the flight's p99.** Those frames are single culling passes of 2 to 8 ms that do in the median
+     0.15. With generation on three of the four threads the likely cause is Windows taking the main thread
+     away: the terrain's own p99 is 3 to 6 ms in the same flights, rocks or none. Not proved.
+   - The small planet and the wide ring were measured in the Editor alone: 0.39 and 0.48 ms a frame before
+     item 5, against Earth's 0.41 and the narrow ring's 0.87 there. At 8K in the Editor the rocks cost the GPU
+     nothing measurable in any scene, because they hide ground that costs as much to shade.
+7. **The buffer** holds 262,144 things, about 24 MB. The narrow ring's rockiest point takes 209,196 of it, 80%,
+   the others at most half. A chunk with no room comes up bare and a warning names `Capacity`.
+8. **Of the chunks placed at 200 m/s, 15–20% are shown before their rocks,** 4% in the terrarium. The camera
+   flew 50 m up, so none was nearer than that. Whether that is seen is for a play session.
+9. **A rebase moves nothing:** the same view from two origins differs by 0.03 to 0.11 levels in 255 on average.
+10. **Unity renames an asset's main mesh to its file's name.** `RockMeshMaker` looked for the old name on its
+    second run, made the asset again, and broke the layers' references. It now writes in place.
+11. **Left for later.** Rocks have no colliders (M7g), take no part in the NavMesh, and carry no texture of
+    their own.
+12. **Rocks settle into the ground with distance.** In the first play session they stood out from afar as
+    near-black dots: a rock facing away from the sun is dark however far off it is, and the ground round it is
+    not. Its albedo, facing and baked shade now go over to the ground's under it, from a tenth of the distance
+    where it vanishes (`_SettleStart` on `Scatter.mat`) to all of it (`_SettleEnd`). So a rock is gone in
+    colour before it is gone in size. Rocks also take the beach's colour on a beach, which they did not.
+
+    | mean difference from the same view with no rocks, of 255 | before | after |
+    |---|---|---|
+    | Earth's grassland, 55 m up | 0.09 | 0.05 |
+    | Earth's desert, 30 m up | 1.14 | 0.69 |
+13. **The ground has large soft bumps in its light.** Past the ground textures' 300 m the ground was lit by its
+    mesh normals alone and read as one even sheet. `SonomaBumps` turns the light by the slope of a noise with
+    bumps of about 17, 34 and 68 m (`BumpSize`, `BumpStrength` on `Ground.asset`). It moves nothing and
+    colours nothing. It fades with the wide variation, so past 5 km, and from orbit, the ground is what it was
+    to the bit, and a beach has none.
+    - **Baked, not computed.** Three octaves of noise a pixel cost 4 to 6 ms at 8K. `GroundBumpJob` bakes the
+      slope once into a 64³ texture, in 13 ms at a build, and three reads of it cost 0.5 to 0.7 ms at 8K, about
+      0.15 at 4K (RTX 3060 Ti, Editor).
+    - **It repeats** every 256 m, 512 m and 1,024 m, which divide the reduced origin, so a rebase moves none
+      of it. The noise's lattice is turned within the cube, so its grid does not line up with the world's axes.
+    - **Unsigned bytes, 128 for none.** In a signed format Unity averages the bytes as though they were
+      unsigned. Every mip but the first was then steep noise, which speckled the far ridges.
 
 ## M7e — Near forests
 

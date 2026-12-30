@@ -7,6 +7,7 @@ using Unity.Mathematics;
 using Unity.Profiling;
 using UnityEngine;
 using UnityEngine.Rendering;
+using Sonoma.Core.Content;
 using Sonoma.Core.CoordinateSpace;
 using Sonoma.Core.Generation;
 using Sonoma.Core.Rendering;
@@ -161,6 +162,10 @@ namespace Sonoma.Core.Quadtree
         }
 
         public event Action<Result> ChunkReady;
+
+        // What travels with the chunks (M7d), offered each one's samples as it is uploaded; null for
+        // none.
+        public IChunkContent Content { get; set; }
 
         // Whether Upload names each chunk's GameObject after its node (M6a, step 4). The name is an
         // interpolated string, a managed allocation per chunk built, for the Editor's Hierarchy
@@ -503,6 +508,23 @@ namespace Sonoma.Core.Quadtree
                 var handle = new ColliderBakeJob { MeshId = colliderMesh.GetEntityId() }.Schedule();
                 JobHandle.ScheduleBatchedJobs();
                 _baking.Add(p.Node, new Baking { Chunk = chunk, Handle = handle, MinHeight = minH, MaxHeight = maxH });
+            }
+
+            // After everything the chunk itself needs, so its content never holds it back. The content's
+            // jobs own the samples if it takes them.
+            if (Content != null)
+            {
+                var samples = new ChunkSamples
+                {
+                    BasePoints = p.BasePoints, BaseNormals = p.BaseNormals, Heights = p.Heights,
+                    CoarsePoints = p.CoarsePoints, CoarseNormals = p.CoarseNormals, CoarseHeights = p.CoarseHeights,
+                };
+                if (Content.Take(p.Node, chunk, samples))
+                {
+                    p.BasePoints  = p.CoarsePoints  = default;
+                    p.BaseNormals = p.CoarseNormals = default;
+                    p.Heights     = p.CoarseHeights = default;
+                }
             }
 
             p.DisposeBuffers();

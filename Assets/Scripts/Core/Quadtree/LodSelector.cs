@@ -3,6 +3,7 @@ using Unity.Collections.LowLevel.Unsafe;
 using Unity.Mathematics;
 using Unity.Profiling;
 using UnityEngine;
+using Sonoma.Core.Content;
 using Sonoma.Core.Generation;
 using Sonoma.Core.Rendering;
 using Sonoma.Core.Surface;
@@ -595,6 +596,9 @@ namespace Sonoma.Core.Quadtree
             if (HasChunk(state)) _visibleNow.Add(state);
         }
 
+        // What travels with the chunks (M7d), told of each one shown and hidden; null for none.
+        public IChunkContent Content { get; set; }
+
         // What the two set differences did, by walking the two lists. Last frame's list, first:
         // a record still shown and not chosen this frame is hidden, and a forgotten one, whose
         // chunk the pool already has, skipped. Then this frame's: one not yet shown is shown. A
@@ -605,7 +609,11 @@ namespace Sonoma.Core.Quadtree
             {
                 var s = _visiblePrev[i];
                 if (!s.Alive || !s.Shown || s.VisibleFrame == _frame) continue;
-                if (HasChunk(s)) s.Chunk.gameObject.SetActive(false);
+                if (HasChunk(s))
+                {
+                    s.Chunk.gameObject.SetActive(false);
+                    Content?.Hide(s.Chunk);
+                }
                 s.Shown = false;
             }
 
@@ -613,7 +621,11 @@ namespace Sonoma.Core.Quadtree
             {
                 var s = _visibleNow[i];
                 if (s.Shown) continue;
-                if (HasChunk(s)) s.Chunk.gameObject.SetActive(true);
+                if (HasChunk(s))
+                {
+                    s.Chunk.gameObject.SetActive(true);
+                    Content?.Show(s.Chunk);
+                }
                 s.Shown = true;
             }
 
@@ -648,6 +660,7 @@ namespace Sonoma.Core.Quadtree
             {
                 state.Shown = false;
                 _shownCount--;
+                Content?.Hide(result.Chunk);
             }
 
             state.Chunk     = result.Chunk;

@@ -43,6 +43,15 @@ namespace Sonoma.Systems.Configuration
                  "without textures.")]
         public float WideFadeEnd = 5000f;
 
+        [Header("Large soft bumps in the light, faded out with the wide textures")]
+        [Tooltip("How steep they are, in metres a metre. They only turn the light: the ground stays where it " +
+                 "is. 0 is none, and costs nothing.")]
+        [Range(0f, 0.5f)]
+        public float BumpStrength = 0.1f;
+        [Tooltip("The smallest of three sizes, each twice the last, in metres; taken to the nearest of 2, 4, 9 and 17.")]
+        [Range(2f, 17f)]
+        public float BumpSize = 17f;
+
         [Header("Wet ground, faded out with the wide textures")]
         [Tooltip("How much darker the wettest ground is.")]
         [Range(0f, 1f)]

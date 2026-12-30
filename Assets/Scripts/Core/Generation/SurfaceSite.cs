@@ -11,7 +11,7 @@ namespace Sonoma.Core.Generation
     public struct SurfaceSite
     {
         public float        Height;        // metres above the base surface, shore rule applied if asked
-        public float        Slope;         // metres per metre, of the octaves CoverParams names; 0 without cover
+        public float        Slope;         // metres per metre, of the base height and the octaves CoverParams names; 0 without cover
         public float        Temperature;   // degrees C at the ground (Biomes.LocalTemperature)
         public float        Moisture;      // 0..1
         public float        Wetness;       // 0..1; 0 without cover or erosion
@@ -32,9 +32,14 @@ namespace Sonoma.Core.Generation
             var m     = TerrainHeightFunction.Macro(texels, macro, p, quad, macro.Layout.MacroLevel(depth), u, v, maxOctave);
             bool cover = macro.Cover.Enabled;
 
-            float height = cover
-                ? TerrainHeightFunction.Height(surfacePos, maxOctave, m, p, macro.Cover.SlopeOctaves, out site.Slope)
-                : TerrainHeightFunction.Height(surfacePos, maxOctave, m, p);
+            float height;
+            if (cover)
+            {
+                height     = TerrainHeightFunction.Height(surfacePos, maxOctave, m, p, macro.Cover.SlopeOctaves, out double3 gradient);
+                site.Slope = Steepness(gradient + BaseGradient(texels, macro, quad, macro.Layout.MacroLevel(depth), u, v, surfacePos));
+            }
+            else
+                height = TerrainHeightFunction.Height(surfacePos, maxOctave, m, p);
             site.Height = shore
                 ? TerrainHeightFunction.ShoreHeight(texels, macro, p, quad, u, v, surfacePos, depth, maxOctave, height)
                 : height;
@@ -51,6 +56,19 @@ namespace Sonoma.Core.Generation
                                                 site.Temperature, site.Weights, macro.Cover, p);
             return site;
         }
+
+        // The macro base height's gradient on the tangent plane, in metres per metre (M7d): the slope of
+        // the eroded channels' walls, which the detail does not have. With erosion the base height is
+        // what the eroded terrain is less the coarse detail octaves, so the two have to be added as
+        // vectors, never as slopes.
+        static double3 BaseGradient<T>(T texels, in MacroParams macro, int quad, int level, double u, double v, in double3 surfacePos)
+            where T : struct, IMacroTexels
+        {
+            SurfaceMath.SurfaceTangents(macro.Surface, quad, surfacePos, out double3 du, out double3 dv);
+            return SurfaceMath.GradientFrom(du, dv, MacroSampler.ReadBaseGradient(texels, macro, quad, level, u, v));
+        }
+
+        static float Steepness(in double3 gradient) => (float)math.sqrt(math.dot(gradient, gradient));
 
         // At a base-surface point and full detail, for tools: TerrainHeightFunction.HeightAtPoint's
         // height, to the bit, and the rest with it. The same Locate, with the same rounding.

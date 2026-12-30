@@ -19,6 +19,10 @@ namespace Sonoma.Core.CoordinateSpace
     // and the rig stays where it was, so from then on the camera sits at an offset from
     // everything the rig does. Put a rig's root in Tracked and parent nothing to the camera
     // that should not move with it.
+    //
+    // Ahead of the other LateUpdates, so that what is drawn from one is placed in the world as it will
+    // be drawn: TerrainRoot.DrawContent gives bounds round the camera (M7d).
+    [DefaultExecutionOrder(-100)]
     public class WorldOriginSystem : MonoBehaviour
     {
         public static double3 WorldOrigin = double3.zero;

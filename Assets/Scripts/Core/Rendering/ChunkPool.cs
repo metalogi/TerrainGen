@@ -31,6 +31,10 @@ namespace Sonoma.Core.Rendering
         // per submesh, terrain then water.
         readonly Material[] _land, _coast, _ocean;
 
+        // Told of every chunk that comes back, before it can go out again: whatever travels with chunks
+        // has to let go of it here (M7d).
+        public System.Action<TerrainChunk> Released { get; set; }
+
         // Whether each chunk is made with its collider mesh and a disabled MeshCollider (M6c).
         readonly bool _colliders;
 
@@ -66,6 +70,7 @@ namespace Sonoma.Core.Rendering
         public void Release(TerrainChunk chunk)
         {
             if (chunk == null) return;
+            Released?.Invoke(chunk);
             chunk.gameObject.SetActive(false);
             _free.Push(chunk);
         }

@@ -67,7 +67,8 @@ namespace Sonoma.Tests
                     for (int oct = 0; oct < p.OctaveCount; oct++)
                     foreach (int slopeOctaves in new[] { 0, 7, p.OctaveCount })
                     {
-                        float h = TerrainHeightFunction.Height(x, oct, macro, p, slopeOctaves, out float slope);
+                        float h = TerrainHeightFunction.Height(x, oct, macro, p, slopeOctaves, out double3 gradient);
+                        float slope = (float)math.length(gradient);
                         Assert.AreEqual(math.asuint(TerrainHeightFunction.Height(x, oct, macro, p)), math.asuint(h),
                             $"{s.Type}, octave {oct}, {slopeOctaves} slope octaves at {x}: the height moved");
                         if (slopeOctaves == 0) Assert.AreEqual(0f, slope, "a slope of no octaves");
@@ -94,8 +95,55 @@ namespace Sonoma.Tests
         }
 
         // The first seven octaves in double, which a float height would difference to noise.
-        static double Sum(double3 x, in HeightParams p, in MacroSample m)
-            => p.HeightScale * LatticeNoise.Fbm(x / p.OctaveWavelength0, 7, p.Persistence, p.Lacunarity, p.Seed, m.BandGain,
+        // M7d: the slope the cover reads is the whole ground's, the macro base height's with the detail's,
+        // added as vectors. Against differences of the height itself along u and v, on every topology.
+        [Test]
+        public void TheSlopeSeesTheBaseHeight()
+        {
+            foreach (var s in new[] { Planet, SurfaceDef.PlaneGrid(100000.0, 2, 2), SurfaceDef.Cylinder(50000.0, 60000.0, 8) })
+            {
+                var hp    = HeightParams.Create(s, 9, 0.0, 14, 1000f, 0.6f, 2f, 42u);
+                // One biome and even ruggedness: how the bands' gains vary from place to place is left out of
+                // the slope, as how the gullies' damping does.
+                var even  = Config(Shaping, Forested);
+                even.RuggednessGainMin = even.RuggednessGainMax = 0f;
+                var mp    = MacroParams.Create(s, hp, even);
+                var roots = SurfaceMath.BuildRoots(s);
+                var maps  = new StressSceneTests.TexelReader(new StressSceneTests.LazyTexels(s, roots, mp));
+                var rng   = new Unity.Mathematics.Random(0xBA5Eu);
+                int   depth = 9, oct = mp.Cover.SlopeOctaves - 1;
+                double worst = 0.0, left = 0.0;
+                for (int k = 0; k < 60; k++)
+                {
+                    int    q = rng.NextInt(0, roots.Length);
+                    double u = rng.NextDouble(0.02, 0.98), v = rng.NextDouble(0.02, 0.98);
+                    const double H = 1e-6;
+                    double3 P(double a, double b) => SurfaceMath.SurfacePoint(s, roots[q], a, b);
+                    // In double before the height is narrowed: a float metre is too coarse over a step this short.
+                    double Z(double a, double b)
+                    {
+                        var m = TerrainHeightFunction.Macro(maps, mp, hp, q, mp.Layout.MacroLevel(depth), a, b, oct);
+                        return m.BaseHeight + Sum(P(a, b), hp, m, oct + 1);
+                    }
+                    double3 du = (P(u + H, v) - P(u - H, v)) / (2 * H), dv = (P(u, v + H) - P(u, v - H)) / (2 * H);
+                    double  zu = (Z(u + H, v) - Z(u - H, v)) / (2 * H), zv = (Z(u, v + H) - Z(u, v - H)) / (2 * H);
+                    double  e = math.dot(du, du), f = math.dot(du, dv), g = math.dot(dv, dv);
+                    double  by = math.sqrt((g * zu * zu - 2 * f * zu * zv + e * zv * zv) / (e * g - f * f));
+
+                    var    site = SurfaceSite.At(maps, mp, hp, q, u, v, P(u, v), depth, oct, false);
+                    worst = math.max(worst, math.abs(site.Slope - by) / math.max(0.02, by));
+                    TerrainHeightFunction.Height(P(u, v), oct, TerrainHeightFunction.Macro(maps, mp, hp, q, mp.Layout.MacroLevel(depth), u, v, oct),
+                                                 hp, mp.Cover.SlopeOctaves, out double3 detail);
+                    left = math.max(left, math.abs(math.length(detail) - by) / math.max(0.02, by));
+                }
+                TestContext.WriteLine($"{s.Type}: relative slope error {worst:E2} at worst; {left:F2} with the base height left out");
+                Assert.Less(worst, 1e-2, $"{s.Type}: the cover's slope is not the ground's");
+                Assert.Greater(left, 0.05, $"{s.Type}: the base height has no slope here, so nothing was tried");
+            }
+        }
+
+        static double Sum(double3 x, in HeightParams p, in MacroSample m, int octaves = 7)
+            => p.HeightScale * LatticeNoise.Fbm(x / p.OctaveWavelength0, octaves, p.Persistence, p.Lacunarity, p.Seed, m.BandGain,
                    p.LowBandEnd, p.MidBandEnd, p.FinePersistence, p.CrossoverOctave, p.FirstOctave, p.CoarseGain,
                    p.HasGullies ? p.GullyStartOctave : p.OctaveCount, p.GullyDamping * (1.0 + (double)p.WetFloorDamping * m.Wetness),
                    p.HeightScale / p.OctaveWavelength0, p.SurfaceUp(x),
@@ -224,7 +272,7 @@ namespace Sonoma.Tests
             var mp    = MacroParams.Create(Planet, hp, Config(Shaping, MacroTests.BiomeConfigs));
             var roots = SurfaceMath.BuildRoots(Planet);
             var maps  = new StressSceneTests.TexelReader(new StressSceneTests.LazyTexels(Planet, roots, mp));
-            float worst = 0f, worstT = 0f;
+            float worst = 0f, worstT = 0f, worstS = 0f;
             int   checkedPoints = 0;
             for (int q = 0; q < 6; q++)
             foreach (Edge edge in new[] { Edge.South, Edge.East, Edge.North, Edge.West })
@@ -241,10 +289,11 @@ namespace Sonoma.Tests
                     var b = SurfaceSite.At(maps, mp, hp, link.Face, u2, v2, SurfaceMath.SurfacePoint(Planet, roots[link.Face], u2, v2), Depth, oct, false);
                     worst  = math.max(worst, math.cmax(math.abs(a.Cover - b.Cover)));
                     worstT = math.max(worstT, math.abs(a.Temperature - b.Temperature));
+                    worstS = math.max(worstS, math.abs(a.Slope - b.Slope));
                     checkedPoints++;
                 }
             }
-            TestContext.WriteLine($"{checkedPoints} points: cover within {worst:E2}, temperature within {worstT:E2} C");
+            TestContext.WriteLine($"{checkedPoints} points: cover within {worst:E2}, temperature within {worstT:E2} C, slope within {worstS:E2}");
             Assert.Less(worst, 1e-4f, "cover disagrees across a cube edge");
             Assert.Less(worstT, 1e-4f, "climate disagrees across a cube edge");
         }

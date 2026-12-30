@@ -151,6 +151,97 @@ namespace Sonoma.Tests
             StringAssert.IsMatch($@"#define SONOMA_MAX_GROUND\s+{GroundTextures.MaxSlices}\s", source);
             StringAssert.IsMatch($@"#define SONOMA_GROUND_WIDE\s+{GroundTextures.WideScale:F1}\s", source);
             StringAssert.IsMatch($@"#define SONOMA_GROUND_MEAN\s+{GroundMaterial.PackedMean:F2}\s", source);
+            StringAssert.IsMatch($@"#define SONOMA_BUMP_TEXELS\s+{GroundBumpJob.Size:F1}\s", source);
+            StringAssert.IsMatch($@"#define SONOMA_BUMP_RANGE\s+{GroundBumpJob.Range:F1}\s", source);
+        }
+
+        // The baked cube meets itself at its faces, its slope is one a texel can hold and leans no way, and
+        // it is the slope of something: all round any small loop it climbs as much as it falls.
+        [Test]
+        public void TheBumpsRepeatAndLeanNoWay()
+        {
+            var     rng  = new Unity.Mathematics.Random(3u);
+            float3  most = 0f;
+            double3 mean = 0.0, square = 0.0;
+            const int N = 40000;
+            for (int k = 0; k < N; k++)
+            {
+                float3 at = rng.NextFloat3(), s = GroundBumpJob.Slope(at);
+                most = math.max(most, math.abs(s)); mean += s; square += (double3)s * s;
+                float3 over = at + new float3(k % 3 == 0 ? 1f : 0f, k % 3 == 1 ? 1f : 0f, k % 3 == 2 ? 1f : 0f);
+                if (k < 2000) Assert.Less(math.cmax(math.abs(GroundBumpJob.Slope(over) - s)), 2e-3f, $"at {at}: the cube does not repeat");
+            }
+            double3 rms = math.sqrt(square / N);
+            TestContext.WriteLine($"slope: rms {rms}, mean {mean / N}, most {most}");
+            Assert.Less(math.cmax(most), GroundBumpJob.Range, "a texel cannot hold the slope");
+            Assert.Less(math.cmax(math.abs(mean / N)), 0.03, "the bumps lean one way");
+            Assert.Greater(math.cmin(rms), 0.8 * math.cmax(rms), "the bumps are steeper one way than another");
+
+            for (int k = 0; k < 50; k++)
+            {
+                const int   Steps = 400;
+                const float R     = 0.02f;
+                float3 centre = rng.NextFloat3(), a = rng.NextFloat3Direction(), b = math.normalize(math.cross(a, rng.NextFloat3Direction()));
+                double round = 0.0, along = 0.0;
+                for (int i = 0; i < Steps; i++)
+                {
+                    math.sincos(2f * math.PI * i / Steps, out float sin, out float cos);
+                    double step = math.dot(GroundBumpJob.Slope(centre + R * (cos * a + sin * b)), cos * b - sin * a);
+                    round += step; along += math.abs(step);
+                }
+                Assert.Less(math.abs(round), 0.01 * along + 1e-3, $"at {centre}: not a slope");
+            }
+        }
+
+        // On the ground: the bumps turn it, by about their strength, and lean it no way over the kilometre
+        // they repeat in; they stay where they are through a rebase, a beach has none, and past the fade
+        // there are none, to the bit.
+        [Test]
+        public void TheBumpsTurnTheGroundsLight()
+        {
+            using var probe = new Probe();
+            var     grass = new Vector4(13f, 0.3f, 0f, 0f);
+            Vector4 saved = Shader.GetGlobalVector(WorldOriginSystem.TextureOriginGlobal);
+            try
+            {
+                probe.Bumps(0.1f);
+                probe.Look(float3.zero, 1024f, 400f, grass);
+                float3  mean = 0f;
+                float   tilt = 0f;
+                Color[] px   = probe.Draw(2);
+                foreach (Color c in px) { mean += new float3(c.r, c.g, c.b) / px.Length; tilt += (c.r * c.r + c.b * c.b) / px.Length; }
+                float lean = math.degrees(math.acos(math.saturate(math.normalize(mean).y)));
+                TestContext.WriteLine($"tilt {math.sqrt(tilt):F3} rms, leans {lean:F2} degrees");
+                Assert.Greater(math.sqrt(tilt), 0.03f, "the bumps do nothing");
+                Assert.Less(math.sqrt(tilt), 0.3f, "the bumps are steeper than they say");
+                Assert.Less(lean, 0.5f, "the bumps lean the ground");
+
+                double3 centre = math.normalize(new double3(0.61, 0.52, -0.6)) * 6371000.0;
+                float3  shift  = new float3(313.7f, -191.2f, 611.3f);
+                SetTextureOrigin(centre);
+                probe.Look(float3.zero, 200f, 400f, grass);
+                Color[] before = probe.Draw(2);
+                SetTextureOrigin(centre - (double3)shift);
+                probe.Look(shift, 200f, 400f, grass);
+                Color[] after = probe.Draw(2);
+                SetTextureOrigin(centre);
+                Color[] mutant = probe.Draw(2);
+                float moved = Difference(before, after), jumped = Difference(before, mutant);
+                TestContext.WriteLine($"mean difference {moved:E2} after a rebase, {jumped:E2} with the origin left behind");
+                Assert.Less(moved, 0.05f * jumped, "the bumps moved with the origin");
+
+                float Turned()
+                {
+                    float worst = 0f;
+                    foreach (Color c in probe.Draw(2)) worst = math.max(worst, math.max(math.abs(c.r), math.abs(c.b)));
+                    return worst;
+                }
+                probe.Look(float3.zero, 200f, 400f, new Vector4(15f, 0.5f, 1f, 0f));
+                Assert.AreEqual(0f, Turned(), "a beach has bumps");
+                probe.Look(float3.zero, 200f, Ground().WideFadeEnd + 100f, grass);
+                Assert.AreEqual(0f, Turned(), "past the fade the ground is still turned");
+            }
+            finally { Shader.SetGlobalVector(WorldOriginSystem.TextureOriginGlobal, saved); }
         }
 
         // What cannot be drawn is refused by name, and a push a frame allocates nothing.
@@ -262,7 +353,7 @@ namespace Sonoma.Tests
         }
 
         // The textures' normals stay unit, lean no way on the whole whichever way the ground faces, and
-        // do vary it.
+        // do vary it. The probe has no bumps unless asked: they are wider than these patches.
         [Test]
         public void TheNormalsAverageToTheGrounds()
         {
@@ -370,7 +461,11 @@ namespace Sonoma.Tests
                 _material.SetVectorArray("_SonomaBiomeColors", biomes.Select(b => (Vector4)b.Color.linear).ToArray());
                 _material.SetVector("_SonomaBiomeParams", table);
                 _material.SetVector("_ProbeCliffColor", new Color(0.4f, 0.35f, 0.3f).linear);
+                Bumps(0f);
             }
+
+            public void Bumps(float strength) =>
+                _material.SetVector("_SonomaGroundBump", new Vector4(1f / GroundTextures.BumpRepeat(17f), strength, 0f, 0f));
 
             // A square of ground facing `normal`, centred on `at`, every point of it about `distance` away.
             public void Look(float3 at, float extent, float distance, Vector4 climate, float wet = 0f, float3 normal = default)

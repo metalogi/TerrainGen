@@ -21,6 +21,10 @@ namespace Sonoma.Core.Quadtree
         public long   GcBytes;       // every main-thread allocation in the frame, not only the terrain's
         public int    GcCount;
         public int    Wanted, Resident, Visible, Land, Coast, Ocean, InFlight, Queued;
+        // The scatter's main-thread time (M7d), beside the terrain's and not in it, and its things on
+        // resident chunks and drawn; 0 without one.
+        public float  ScatterMs;
+        public int    Scattered, ScatterDrawn;
         public float  Altitude;      // the camera above the base surface, metres
         public float  Clearance;     // above the ground, as the fly camera reports it; 0 if nothing does
 
@@ -46,7 +50,7 @@ namespace Sonoma.Core.Quadtree
             "generateMs", "scheduleMs", "collectMs", "uploadMs", "uploads",
             "shiftMs", "rebases", "gcBytes", "gcCount",
             "wanted", "resident", "visible", "land", "coast", "ocean", "inFlight", "queued",
-            "altitude", "clearance",
+            "altitude", "clearance", "scatterMs", "scattered", "scatterDrawn",
         };
 
         readonly FrameLogRow[] _rows;
@@ -95,7 +99,8 @@ namespace Sonoma.Core.Quadtree
                   .Append(r.Visible.ToString(c)).Append(',').Append(r.Land.ToString(c)).Append(',')
                   .Append(r.Coast.ToString(c)).Append(',').Append(r.Ocean.ToString(c)).Append(',')
                   .Append(r.InFlight.ToString(c)).Append(',').Append(r.Queued.ToString(c)).Append(',')
-                  .Append(r.Altitude.ToString("F1", c)).Append(',').Append(r.Clearance.ToString("F1", c));
+                  .Append(r.Altitude.ToString("F1", c)).Append(',').Append(r.Clearance.ToString("F1", c)).Append(',')
+                  .Append(Ms(r.ScatterMs)).Append(',').Append(r.Scattered.ToString(c)).Append(',').Append(r.ScatterDrawn.ToString(c));
                 w.WriteLine(sb.ToString());
             }
 

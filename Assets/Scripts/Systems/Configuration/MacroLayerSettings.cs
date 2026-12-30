@@ -101,6 +101,11 @@ namespace Sonoma.Systems.Configuration
                  "flat biome colours. It changes no height.")]
         public GroundSettings Ground;
 
+        [Header("Scatter")]
+        [Tooltip("What lies on the ground, placed by the cover: rocks (M7d). None means bare ground. It changes " +
+                 "no height.")]
+        public ScatterSettings Scatter;
+
         [Header("Continents")]
         [Tooltip("A Voronoi continent map whose height is added to the base height, and whose detail " +
                  "cutoff drops the coarse detail octaves it replaces. None means no continents.")]

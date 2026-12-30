@@ -78,7 +78,7 @@ namespace Sonoma.Core.Quadtree
         // Called at the top of TerrainRoot.Update, before anything runs this frame, so the
         // selector's and scheduler's counts are what the previous frame left.
         public void Sample(LodSelector selector, GenerationScheduler scheduler, in SurfaceDef surface,
-                           double3 camera, float clearance)
+                           double3 camera, float clearance, Content.TerrainScatter scatter = null)
         {
             if (_finished) return;
             if (!_primed) { _primed = true; return; }
@@ -115,6 +115,9 @@ namespace Sonoma.Core.Quadtree
                 Queued     = scheduler.QueuedCount,
                 Altitude   = (float)altitude,
                 Clearance  = clearance,
+                ScatterMs    = scatter?.LastFrameMs ?? 0f,
+                Scattered    = scatter?.Resident ?? 0,
+                ScatterDrawn = scatter?.Drawn ?? 0,
             };
             _table.Add(row);
         }

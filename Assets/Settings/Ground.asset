@@ -24,5 +24,7 @@ MonoBehaviour:
   WideStrength: 0.5
   WideFadeStart: 1000
   WideFadeEnd: 5000
+  BumpStrength: 0.1
+  BumpSize: 17
   WetDarken: 0.25
   WetGloss: 0.4

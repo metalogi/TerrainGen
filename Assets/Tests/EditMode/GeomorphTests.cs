@@ -441,15 +441,15 @@ namespace Sonoma.Tests
             // Scoped to the function body, because the comment above it names the builtin it
             // is deliberately not using. The body ends at its matching brace, whatever the
             // indentation of the file it lives in (SonomaCommon.hlsl, since ocean-a).
-            int fnStart = source.IndexOf("float SonomaMorphFactor(", System.StringComparison.Ordinal);
-            Assert.Greater(fnStart, 0, "SonomaMorphFactor is missing from the shader");
+            int fnStart = source.IndexOf("float SonomaMorphFactorAt(", System.StringComparison.Ordinal);
+            Assert.Greater(fnStart, 0, "SonomaMorphFactorAt is missing from the shader");
             int fnEnd = -1;
             for (int i = source.IndexOf('{', fnStart), open = 0; i >= 0 && i < source.Length; i++)
             {
                 if (source[i] == '{') open++;
                 else if (source[i] == '}' && --open == 0) { fnEnd = i; break; }
             }
-            Assert.Greater(fnEnd, fnStart, "SonomaMorphFactor has no body");
+            Assert.Greater(fnEnd, fnStart, "SonomaMorphFactorAt has no body");
 
             string factor = source.Substring(fnStart, fnEnd - fnStart);
             Assert.IsTrue(factor.Contains("_SonomaViewPosition"),
@@ -468,8 +468,8 @@ namespace Sonoma.Tests
             // LodVerticalTests holds to MapPoint. Swapping the components on either side would
             // flatten the vertices by a map the selector never used, and only one of the two
             // tests would see it.
-            Assert.IsTrue(factor.Contains("_SonomaLodVertical.x * (topoElevation.w - _SonomaLodVertical.y)"),
-                "SonomaMorphFactor no longer reads _SonomaLodVertical as (Flatten, Anchor); see " +
+            Assert.IsTrue(factor.Contains("_SonomaLodVertical.x * (elevation - _SonomaLodVertical.y)"),
+                "SonomaMorphFactorAt no longer reads _SonomaLodVertical as (Flatten, Anchor); see " +
                 "LodVertical.ShaderParams");
 
             // Every pass of every shader drawn on the terrain's nodes morphs, from the one
@@ -479,7 +479,7 @@ namespace Sonoma.Tests
             foreach (var (shader, passes) in ShaderSource.NodeShaders)
             {
                 string raw = ShaderSource.Raw(shader);
-                StringAssert.DoesNotContain("SonomaMorphFactor(float3", raw,
+                StringAssert.DoesNotMatch(@"float\s+SonomaMorphFactor(At)?\s*\(", raw,
                     $"{shader} defines its own SonomaMorphFactor instead of SonomaCommon.hlsl's");
                 StringAssert.Contains("#include \"SonomaCommon.hlsl\"", raw, $"{shader} does not include the morph");
 
