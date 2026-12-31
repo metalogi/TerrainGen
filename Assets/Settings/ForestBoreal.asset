@@ -38,6 +38,6 @@ MonoBehaviour:
   ShadowMargin: 40
   ShadowLevel: 2
   OwnShade: 0.43
-  ShadowStrength: 0.6
+  ShadowStrength: 0.777
   ShadowBlend: 0.3
   Capacity: 16384
