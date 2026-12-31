@@ -33,7 +33,7 @@ to be settled.
 | | decision | choice | settle by |
 |---|---|---|---|
 | D1 | How many biomes | Up to eight, from four | taken; the set itself in M7b |
-| D2 | Tree species | Pines only through M7f. Broadleaf and rainforest trees need generator work and come after | taken |
+| D2 | Tree species | Pines only through M7f; since amendment 26 the stress scenes grow white pines. Broadleaf and rainforest trees need generator work and come after | taken |
 | D3 | Textures | A CC0 library, not procedural | taken; Poly Haven, in M7c |
 | D4 | Scenes | Tune on `EarthStress`, then carry to the other four stress scenes. `SampleScene` keeps its look and its heights | taken |
 | D5 | What the vertex carries for biomes | The climate, not the weights (C1) | settled in M7b: 0.14 ms at 4K |
@@ -899,7 +899,7 @@ Proposed here, to be taken with this design.
 |---|---|---|---|
 | E1 | How many tiles | One, the full tile at seed 0 that the spike used | Each tree is placed, turned and sized by itself (F2), so 64 trees do the work of a library. More are more draws and no new code |
 | E2 | How far trees reach | 1,270 m on the planets, 917 on the wide ring, 1,099 on the narrow one, 737 in the terrarium | Where the next depth of chunk takes over. One depth further doubles the range and holds four times the tiles: 28,000 on Earth against 7,200 |
-| E3 | Shadow distance | Stays 50 m | Past it the forest's shade is the rule above, which has the same mean. The setting is project-wide, `SampleScene` included. Try 100–150 m by eye once that is in |
+| E3 | Shadow distance | 50 m, then 100 m with the white pines (amendment 26) | Past it the forest's shade is the rule above, which has the same mean. The setting is project-wide, `SampleScene` included. Try 100–150 m by eye once that is in |
 | E4 | Snow on trees | Not in M7e | See above. If wanted, first give tundra's coldest ground some snow, and then the trees by the same rule |
 | E5 | Pines outside the pine biomes | Kept (D2), with tint and size by biome | Savanna and rainforest get pines of another green and size until there are other trees |
 
@@ -1349,6 +1349,31 @@ the second look, 24 step 6 and 25 step 7.
       Flights are noisier: 4 of the 30 ran at about 60% of the others' rate, with and without trees, and are left
       out above. Earth was flown again for that. In the terrarium the passes without content differed by 30%.
 
+26. **White pines (2026-12-30).** At the user's request the stress scenes and the sandbox now grow a second tile,
+    `ForestBoreal.asset` with `WhitePineTile.fbx`, from the generator's `--species white_pine`. The first,
+    `Forest.asset`, is kept with its settings unchanged. There is one tile set a scene, not one a biome.
+    - **The levels.** 3,698, 1,250, 227, 46 and 16 triangles a tree, changing at 30, 100, 400 and 800 m. The first
+      try had thin needles and no level between, and popped badly. Now the finest is closed cushions of leaves and
+      the next is the same cushions, simpler. The user found the popping "still noticeable but probably good enough".
+    - **A tree of plates shades itself,** which the shade rule cannot know, so past the shadow map the trees were
+      far too light and the change at 50 m was jarring. `OwnShade` 0.52 takes that share of a tree's sunlight.
+      Over 36 views it leaves the mean within 1% of the shadow map's, 8% either way, and at worst 26% too light,
+      looking 20 degrees down towards a high sun. Without it the trees are about 70% too light.
+      `WhitePineTests.TheTreesShadeThemselves` measures it. Measure it again if the tile's shape changes.
+    - **`ShadowBlend`** is the last share of the shadow distance over which the map gives way to the rule: 0.3, 30 m.
+    - **The shadow distance is 100 m** (E3), in `PC_RPAsset` and `Scatter.asset`, so for the whole project,
+      `SampleScene` included.
+    - **Shadows have their own draw.** Every tree near enough to cast a shadow used to be drawn in the picture too,
+      behind the camera or not. Now those go into the shadow map alone, and at `ShadowLevel` 1 at the finest, which
+      changes the light by about 2% at most.
+    - **`ShadowStrength`** softens the shadows on the trees alone, near and far by the same amount, so that no edge
+      comes back. The user set 0.6, and `EarthStress`'s sun to a shadow strength of 0.8.
+    - **Cost, over the budget.** In the Editor at 1080p in dense forest, with shadows, about 10 ms against about 4
+      for the first tile, good to a millisecond or so. It was 13 to 14.5 before the shadows' own draw, at 50 m. More
+      than half is shadows. Amendment 25's figures are the first tile's, and no build has been measured with this.
+    - **The tests' worlds leaked their origin.** `ScatterJobTests.World` put back the world origin but not the
+      shaders' copies, so a test after a rebase drew its haze somewhere else. It now keeps and restores both.
+
 ## M7f — Far forests
 
 **What lands**
@@ -1410,7 +1435,7 @@ performance figures in `CLAUDE.md` are current.
 
 ## Out of scope
 
-- Broadleaf and rainforest trees, and any species but pine (D2).
+- Broadleaf and rainforest trees, and any species but the two pines (D2).
 - Lakes and rivers above sea level, and the terrain's ambient occlusion tint, which is its own task
   (`Docs/Atmosphere_Plan.md`).
 - Cutting trees, or anything else that changes content at runtime.

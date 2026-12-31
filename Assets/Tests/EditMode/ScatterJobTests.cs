@@ -211,6 +211,10 @@ namespace Sonoma.Tests
             public readonly Camera      Camera;
             public readonly WorldOriginSystem Origin;
             readonly double3 _origin = WorldOriginSystem.WorldOrigin;
+            // The shaders' copies of the origin, which only a rebase pushes: left by a test that moved it, they put
+            // the next world's air somewhere else.
+            static readonly int[] s_origins = { Shader.PropertyToID("_SonomaWorldOrigin"), Shader.PropertyToID("_SonomaTextureOrigin") };
+            readonly Vector4[] _origins = Array.ConvertAll(s_origins, id => Shader.GetGlobalVector(id));
             readonly GameObject _host, _camera, _sun;
             readonly Light _sceneSun = RenderSettings.sun;
             readonly List<UnityEngine.Object> _made = new List<UnityEngine.Object>();
@@ -220,6 +224,7 @@ namespace Sonoma.Tests
             public World(Action<ScatterSettings> change = null, Action<ForestSettings> forest = null)
             {
                 WorldOriginSystem.WorldOrigin = double3.zero;
+                foreach (int id in s_origins) Shader.SetGlobalVector(id, Vector4.zero);
                 T Copy<T>(T asset) where T : UnityEngine.Object { var c = UnityEngine.Object.Instantiate(asset); _made.Add(c); return c; }
                 var settings = Copy(AssetDatabase.LoadAssetAtPath<TerrainSettings>("Assets/Settings/TerrainSettings.asset"));
                 var macro    = Copy(AssetDatabase.LoadAssetAtPath<MacroLayerSettings>("Assets/Settings/TerrariumMacro.asset"));
@@ -314,6 +319,7 @@ namespace Sonoma.Tests
                 UnityEngine.Object.DestroyImmediate(_sun);
                 foreach (var o in _made) UnityEngine.Object.DestroyImmediate(o);
                 WorldOriginSystem.WorldOrigin = _origin;
+                for (int i = 0; i < s_origins.Length; i++) Shader.SetGlobalVector(s_origins[i], _origins[i]);
             }
         }
 

@@ -17,7 +17,7 @@ namespace Sonoma.Core.Content
 {
     // The trees on the terrain (Docs/M7_Content_Plan.md, M7e): the forest's part of TerrainScatter, which
     // owns the chunks' slots, their places and the jobs, and tells this of them. It keeps the tiles, culls
-    // them and draws them, by two indirect calls.
+    // them and draws them, by two indirect calls: one for the shadow map and one for the picture.
     //
     // A parent's trees stay until its children's are there. A chunk is shown whether or not its trees have
     // landed, and one that is still waiting for its own has its share of its nearest ancestor's drawn in
@@ -31,12 +31,14 @@ namespace Sonoma.Core.Content
         static readonly int CanopyId  = Shader.PropertyToID("_SonomaForestCanopy");
         static readonly int CrownsId  = Shader.PropertyToID("_SonomaForestCrowns");
         static readonly int ParamsId  = Shader.PropertyToID("_SonomaForestParams");
+        static readonly int ShadeId   = Shader.PropertyToID("_SonomaForestShade");
         static readonly int EyeId     = Shader.PropertyToID("_SonomaForestEye");
         static readonly int CrownId   = Shader.PropertyToID("_SonomaForestCrown");
         static readonly int BiomesId  = Shader.PropertyToID("_SonomaForestBiomes");
         static readonly int ColorId   = Shader.PropertyToID("_Color");
         static readonly int LodsId    = Shader.PropertyToID("_ForestLods");
         static readonly int WidenId   = Shader.PropertyToID("_ForestWiden");
+        static readonly int CastId    = Shader.PropertyToID("_ForestCastFrom");
 
         public const int CrownSteps = 8;           // SONOMA_CROWN_STEPS
 
@@ -85,7 +87,7 @@ namespace Sonoma.Core.Content
         // For the overlay, the frame log and the tests.
         public int    Resident     { get; private set; }     // tiles on resident chunks, and the trees on them
         public int    Trees        { get; private set; }
-        public int    Drawn        => _total[0];             // tiles, and one whose trees are at two levels twice
+        public int    Drawn        => _total[0];             // tiles, once for each level its trees are at, and again for the shadow map
         public int    HeldCount    => _heldCount;
         public int    Capacity     => _allocator.Capacity;
         public int    BufferUsed   => _allocator.Used;
@@ -128,7 +130,7 @@ namespace Sonoma.Core.Content
             _regions     = new NativeArray<uint>(slots, Allocator.Persistent);
             _drawn       = new NativeArray<int>(slots, Allocator.Persistent);
             _total       = new NativeArray<int>(1, Allocator.Persistent);
-            // Room for every tile at two levels, though few are.
+            // Room for every tile twice, though few are at two levels or cast a shadow.
             _picked      = new NativeArray<uint>(2 * capacity, Allocator.Persistent);
             _visible     = new NativeArray<uint>(2 * capacity, Allocator.Persistent);
             _pickedGroup = new NativeArray<byte>(2 * capacity, Allocator.Persistent);
@@ -165,6 +167,7 @@ namespace Sonoma.Core.Content
             Shader.SetGlobalTexture(CrownsId, _crowns);
             Shader.SetGlobalVectorArray(CrownId, _tinted);
             Shader.SetGlobalVectorArray(BiomesId, _biomes);
+            Shader.SetGlobalVector(ShadeId, new Vector4(_settings.OwnShade, _settings.ShadowBlend, 1f - _settings.ShadowStrength, 0f));
             Shader.SetGlobalVector(ParamsId, new Vector4(_params.Canopy, start, 1f / (_params.Range - start), _crownUp));
         }
 
@@ -173,6 +176,7 @@ namespace Sonoma.Core.Content
         {
             Shader.SetGlobalTexture(CanopyId, Texture2D.blackTexture);
             Shader.SetGlobalTexture(CrownsId, null);
+            Shader.SetGlobalVector(ShadeId, Vector4.zero);
             Shader.SetGlobalVector(ParamsId, Vector4.zero);
         }
 
@@ -304,11 +308,13 @@ namespace Sonoma.Core.Content
             {
                 for (int i = 0; i < _heldCount; i++) _drawn[_drawnCount + i] = _held[i];
                 float reach = shadowDistance + _settings.ShadowMargin;
+                int   cast  = math.clamp(_settings.ShadowLevel, 0, _levels - 1);
+                _properties.SetFloat(CastId, cast);
                 using (s_Cull.Auto())
                     new ForestCullJob
                     {
                         Camera = camera, Range = _params.Range, ShadowReach = reach, LodDistances = _lodDistances,
-                        Drawn = _drawnCount + _heldCount, Levels = _levels, Planes = planes, DrawnSlots = _drawn, Positions = positions,
+                        Drawn = _drawnCount + _heldCount, Levels = _levels, CastFrom = cast, Planes = planes, DrawnSlots = _drawn, Positions = positions,
                         Ranges = _ranges, Regions = _regions, Tiles = _cull, Picked = _picked, PickedGroup = _pickedGroup,
                         Visible = _visible, Args = _args, Total = _total,
                     }.Run();
@@ -317,7 +323,7 @@ namespace Sonoma.Core.Content
                     {
                         _visibleBuffer.SetData(_visible, 0, 0, _total[0]);
                         _argsBuffer.SetData(_args);
-                        Issue(camera, 0, ShadowCastingMode.On, math.min(reach, _params.Range) + 2f * _mostRadius);
+                        Issue(camera, 0, ShadowCastingMode.ShadowsOnly, math.min(reach, _params.Range) + 2f * _mostRadius);
                         Issue(camera, _levels, ShadowCastingMode.Off, _params.Range + _mostRadius);
                     }
             }

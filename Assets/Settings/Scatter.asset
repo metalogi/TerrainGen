@@ -24,4 +24,4 @@ MonoBehaviour:
   ValleyWavelength: 3000
   ValleyDepth: 40
   Capacity: 262144
-  ShadowDistance: 50
+  ShadowDistance: 100
