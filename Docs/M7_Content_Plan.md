@@ -1367,7 +1367,7 @@ the second look, 24 step 6 and 25 step 7.
       behind the camera or not. Now those go into the shadow map alone, and at `ShadowLevel` 1 at the finest, which
       changes the light by about 2% at most.
     - **`ShadowStrength`** softens the shadows on the trees alone, near and far by the same amount, so that no edge
-      comes back. The user set 0.6, and `EarthStress`'s sun to a shadow strength of 0.8.
+      comes back. The user set 0.6, then 0.777 on 2026-12-31, and `EarthStress`'s sun to a shadow strength of 0.8.
     - **Cost, over the budget.** In the Editor at 1080p in dense forest, with shadows, about 10 ms against about 4
       for the first tile, good to a millisecond or so. It was 13 to 14.5 before the shadows' own draw, at 50 m. More
       than half is shadows. Amendment 25's figures are the first tile's, and no build has been measured with this.
