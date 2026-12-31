@@ -169,7 +169,10 @@ namespace Sonoma.Core.Content
             Shader.SetGlobalTexture(CrownsId, _crowns);
             Shader.SetGlobalVectorArray(CrownId, _tinted);
             Shader.SetGlobalVectorArray(BiomesId, _biomes);
-            Shader.SetGlobalVector(ShadeId, new Vector4(_settings.OwnShade, _settings.ShadowBlend, 1f - _settings.ShadowStrength, 0f));
+            // A sun that casts none has no shadow map to agree with, and the forest keeps its whole shade.
+            Light sun     = RenderSettings.sun;
+            float through = sun != null && sun.shadows != LightShadows.None ? 1f - sun.shadowStrength : 0f;
+            Shader.SetGlobalVector(ShadeId, new Vector4(_settings.OwnShade, _settings.ShadowBlend, 1f - _settings.ShadowStrength, through));
             Shader.SetGlobalVector(ParamsId, new Vector4(_params.Canopy, start, 1f / (_params.Range - start), _crownUp));
         }
 

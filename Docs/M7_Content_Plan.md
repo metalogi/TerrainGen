@@ -1439,6 +1439,16 @@ the second look, 24 step 6 and 25 step 7.
     - **The main thread** takes no more than before: the forest a median 0.08 to 0.12 ms.
     - **Beware.** A failed compile left Burst running the old job against the new layout: no trees and an index out of
       range. A real edit to `Sonoma.Core` cured it, as CLAUDE.md says.
+30. **The shade rule takes the sun's own shadow strength (2026-12-31),** found in PR #41's review. URP softens the
+    shadow map by it and the rule did not know, so on `EarthStress`, whose sun is at 0.8 (26), the forest grew
+    darker where the map ends, and the far ground's forest was too dark as well. The other scenes' suns are at 1.
+    - **The fix.** `TerrainForest.Push` hands 1 less the strength of `RenderSettings.sun` to the shader
+      (`_SonomaForestShade.w`), and `SonomaForestThrough` lets that share through the rule's shade, on the ground,
+      the trees, the rocks and the far ground alike. A sun that casts no shadows, the terrarium's, keeps the whole
+      shade, and a sun at 1 keeps its picture.
+    - **Measured** by `TheShadeIsTheShadowMapsMean`, which now tries a sun at 0.6 too. The rule against the map: the
+      floor 0.2% too dark, for 12.1% without the fix, and forest seen with its trees 0.4%, for 5.1%.
+    - `EarthStress`'s forests are a little lighter past the shadows for it. Not yet looked at in play.
 
 ## M7f — Far forests
 
