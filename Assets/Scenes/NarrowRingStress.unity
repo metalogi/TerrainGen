@@ -295,7 +295,6 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: b4c1f27d9e6a4d0f8a35c7e2196d4b8e, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Sonoma.Core::Sonoma.Core.Rendering.FarCameraStack
-  Method: 0
   Terrain: {fileID: 1981064310}
 --- !u!1 &410087039
 GameObject:
