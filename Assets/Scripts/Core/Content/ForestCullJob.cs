@@ -9,7 +9,7 @@ namespace Sonoma.Core.Content
     // Picks the tiles of trees that are drawn this frame, each at every level that one of its trees may be at:
     // a tree changes level at its own distance, and the shader keeps it at the one level that is its own
     // (Docs/M7_Content_Plan.md, M7e, F7 and F8). There are two sets of groups. The first is the trees near enough to
-    // cast a shadow into view, whichever way the camera faces, for the shadow map alone, and at CastFrom at the
+    // cast a shadow and whose shadow may fall in view, for the shadow map alone, and at CastFrom at the
     // finest: a shadow does not show what the finest level has over the next, and every cascade draws them all.
     // The second is the trees in view, for the picture. So a near tree in view is in both.
     //
@@ -18,10 +18,15 @@ namespace Sonoma.Core.Content
     public struct ForestCullJob : IJob
     {
         public const int IndexBits = 16;
+        // How far outside its shape a shadow may show, in metres: soft shadows are read a few texels round, and the
+        // furthest cascade's are about 0.2 m.
+        public const float Soft = 2f;
 
         public float3 Camera;        // render space
         public float  Range;         // no tile that is further whole is drawn
-        public float  ShadowReach;
+        public float  ShadowReach;   // no tile that is further whole casts
+        public float3 Light;           // the way the sun's light goes; 0 if not known, and then every tile in reach casts
+        public float  ShadowDistance;  // from the camera, past which no shadow is drawn
         public float4 LodDistances;  // where each level ends; huge past the last
         public int    Drawn, Levels, CastFrom;
         [ReadOnly] public NativeArray<float4>         Planes;      // six, inward
@@ -50,7 +55,9 @@ namespace Sonoma.Core.Content
                 var    range = Ranges[slot];
                 float3 chunk = Positions[slot].xyz;
                 float  away  = math.distance(chunk + range.Centre, Camera) - range.Radius;
-                if (away > Range || away > ShadowReach && !Inside(chunk + range.Centre, range.Radius)) continue;
+                if (away > Range) continue;
+                bool chunkCasts = away < ShadowReach && Shades(chunk + range.Centre, range.Radius);
+                if (!chunkCasts && !Inside(chunk + range.Centre, range.Radius)) continue;
 
                 for (int i = range.Start; i < range.Start + range.Count; i++)
                 {
@@ -58,7 +65,7 @@ namespace Sonoma.Core.Content
                     float3 at       = chunk + t.Centre;
                     float  distance = math.distance(at, Camera);
                     if ((t.Regions & part) == 0u || distance - t.Radius > Range) continue;
-                    bool casts = distance - t.Radius < ShadowReach;
+                    bool casts = chunkCasts && distance - t.Radius < ShadowReach && Shades(at, t.Radius);
                     bool seen  = Inside(at, t.Radius);
                     if (!casts && !seen) continue;
 
@@ -100,6 +107,29 @@ namespace Sonoma.Core.Content
             PickedGroup[picked] = (byte)group;
             picked++;
             var a = Args[group]; a.instanceCount++; Args[group] = a;
+        }
+
+        // Whether any of what a sphere shades, itself and all that is down the light from it, may be in view and within
+        // the shadow distance: the part of the light's line through its centre that is so near the camera, then what
+        // each plane of the view leaves of that. Both are widened by the sphere, so it may say yes too often, never no.
+        bool Shades(float3 centre, float radius)
+        {
+            if (math.all(Light == 0f)) return true;
+            float  r    = radius + Soft;
+            float3 from = centre - Camera;
+            float  b    = math.dot(from, Light), reach = ShadowDistance + r;
+            float  d    = b * b - math.lengthsq(from) + reach * reach;
+            if (d < 0f) return false;
+            d = math.sqrt(d);
+            float near = math.max(-b - d, 0f), far = d - b;
+            for (int p = 0; p < 6; p++)
+            {
+                float inside = math.dot(Planes[p].xyz, centre) + Planes[p].w + r, along = math.dot(Planes[p].xyz, Light);
+                if (along > 0f) near = math.max(near, -inside / along);
+                else if (along < 0f) far = math.min(far, -inside / along);
+                else if (inside < 0f) return false;
+            }
+            return near <= far;
         }
 
         bool Inside(float3 centre, float radius)

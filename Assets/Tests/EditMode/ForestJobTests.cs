@@ -236,6 +236,63 @@ namespace Sonoma.Tests
             Assert.Greater(beyond, 0); Assert.Greater(elsewhere, 0);
         }
 
+        // A tile near enough casts wherever a point it shades is in view and within the shadow distance, tried by points
+        // all through what it shades; and the tiles left out are a good share, or nothing is saved.
+        [Test]
+        public void OnlyShadowsThatMayShowAreDrawn()
+        {
+            const int N = 1500, Levels = 5;
+            const float Reach = 140f, Distance = 100f, Radius = 12f;
+            var rng = new Unity.Mathematics.Random(0x5EEu);
+            int near = 0, cast = 0, shows = 0;
+            using var planes  = new NativeArray<float4>(6, Allocator.TempJob);
+            using var drawn   = new NativeArray<int>(1, Allocator.TempJob);
+            using var where   = new NativeArray<float4>(1, Allocator.TempJob);
+            using var ranges  = new NativeArray<ScatterRange>(new[] { new ScatterRange { Count = N, Radius = 300f } }, Allocator.TempJob);
+            using var regions = new NativeArray<uint>(new[] { ForestPlacement.AllRegions }, Allocator.TempJob);
+            using var tiles   = new NativeArray<ForestCullTile>(N, Allocator.TempJob);
+            using var picked  = new NativeArray<uint>(4 * N, Allocator.TempJob);
+            using var group   = new NativeArray<byte>(4 * N, Allocator.TempJob);
+            using var visible = new NativeArray<uint>(4 * N, Allocator.TempJob);
+            using var args    = new NativeArray<GraphicsBuffer.IndirectDrawIndexedArgs>(2 * Levels, Allocator.TempJob);
+            using var total   = new NativeArray<int>(1, Allocator.TempJob);
+            var planesOut = planes; var tilesOut = tiles;
+            for (int view = 0; view < 12; view++)
+            {
+                var clip = Matrix4x4.Perspective(60f, 16f / 9f, 0.2f, 20000f) * Matrix4x4.Scale(new Vector3(1f, 1f, -1f)) * Matrix4x4.Rotate(Quaternion.Inverse(rng.NextQuaternionRotation()));
+                var six  = GeometryUtility.CalculateFrustumPlanes(clip);
+                for (int p = 0; p < 6; p++) planesOut[p] = new float4(six[p].normal, six[p].distance);
+                float3 light = rng.NextFloat3Direction();
+                for (int i = 0; i < N; i++) tilesOut[i] = new ForestCullTile { Centre = rng.NextFloat3Direction() * 180f * math.pow(rng.NextFloat(), 1f / 3f), Radius = Radius, Regions = 1u };
+                new ForestCullJob
+                {
+                    Camera = 0f, Range = 1270f, ShadowReach = Reach, Light = light, ShadowDistance = Distance, LodDistances = new float4(122f, 244f, 487f, 974f), Drawn = 1, Levels = Levels,
+                    Planes = planes, DrawnSlots = drawn, Positions = where, Ranges = ranges, Regions = regions, Tiles = tiles, Picked = picked, PickedGroup = group, Visible = visible, Args = args, Total = total,
+                }.Run();
+                var casts = new HashSet<int>();
+                for (int g = 0; g < Levels; g++)
+                    for (int k = 0; k < args[g].instanceCount; k++) casts.Add((int)(visible[(int)args[g].startInstance + k] & 0xFFFFu));
+                for (int i = 0; i < N; i++)
+                {
+                    if (math.length(tiles[i].Centre) - Radius >= Reach) { Assert.IsFalse(casts.Contains(i)); continue; }
+                    near++; if (casts.Contains(i)) cast++;
+                    bool seen = false;
+                    for (int k = 0; k < 300 && !seen; k++)
+                    {
+                        float3 at = tiles[i].Centre + rng.NextFloat3Direction() * Radius * rng.NextFloat() + light * rng.NextFloat(0f, 260f);
+                        seen = math.length(at) < Distance;
+                        for (int p = 0; p < 6 && seen; p++) seen = math.dot(planes[p].xyz, at) + planes[p].w >= 0f;
+                    }
+                    if (!seen) continue;
+                    shows++;
+                    Assert.IsTrue(casts.Contains(i), $"view {view}: tile {i} at {tiles[i].Centre} shades what is in view, the light going {light}");
+                }
+            }
+            TestContext.WriteLine($"{near} tiles near enough, {cast} cast, {shows} found to shade what is in view");
+            Assert.Greater(shows, 500);
+            Assert.Less(cast, 0.6 * near);
+        }
+
         // SonomaPlaceTree, drawn: each tree of a real chunk where its record says, on ground part of the way to
         // the parent's by the chunk's own morph factor, with its axes, size and tint, and none but those that
         // stand in the sixteenths asked for.

@@ -100,6 +100,8 @@ namespace Sonoma.Core.Content
 
         // For the test that a swap bares the ground without it.
         public bool   HoldsParents = true;
+        // Off, every tree near enough casts, as they must for a test that turns the sun after they are drawn.
+        public bool   CullsShadows = true;
 
         // Throws, naming the settings, what it could not draw or place. slots is the scatter's.
         public TerrainForest(ForestSettings settings, ForestBiome[] biomes, in SurfaceDef surface, RootQuad[] roots, in HeightParams hp,
@@ -310,10 +312,12 @@ namespace Sonoma.Core.Content
                 float reach = shadowDistance + _settings.ShadowMargin;
                 int   cast  = math.clamp(_settings.ShadowLevel, 0, _levels - 1);
                 _properties.SetFloat(CastId, cast);
+                Light sun   = RenderSettings.sun;
+                float3 light = CullsShadows && sun != null ? sun.transform.forward : Vector3.zero;
                 using (s_Cull.Auto())
                     new ForestCullJob
                     {
-                        Camera = camera, Range = _params.Range, ShadowReach = reach, LodDistances = _lodDistances,
+                        Camera = camera, Range = _params.Range, ShadowReach = reach, Light = light, ShadowDistance = shadowDistance, LodDistances = _lodDistances,
                         Drawn = _drawnCount + _heldCount, Levels = _levels, CastFrom = cast, Planes = planes, DrawnSlots = _drawn, Positions = positions,
                         Ranges = _ranges, Regions = _regions, Tiles = _cull, Picked = _picked, PickedGroup = _pickedGroup,
                         Visible = _visible, Args = _args, Total = _total,
