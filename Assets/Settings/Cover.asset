@@ -21,6 +21,8 @@ MonoBehaviour:
   TreelineWarm: 0
   ShoreClear: 2
   ShoreFull: 12
+  ForestShoreClear: 6
+  ForestShoreFull: 14
   WetForest: 0.5
   ClearingWavelength: 2500
   ClearingOctaves: 3

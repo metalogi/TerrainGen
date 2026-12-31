@@ -39,6 +39,11 @@ namespace Sonoma.Systems.Configuration
         public float ShoreClear = 2f;
         [Tooltip("The shore no longer thins anything at this height, in metres.")]
         public float ShoreFull = 12f;
+        [Tooltip("No tree stands at this height above sea level or lower, in metres. The beach ends at 6 " +
+                 "(GroundSettings).")]
+        public float ForestShoreClear = 6f;
+        [Tooltip("The shore no longer thins the forest at this height, in metres.")]
+        public float ForestShoreFull = 14f;
 
         [Header("Water")]
         [Tooltip("Forest on the wettest ground is 1 + this times as dense. It multiplies, so it " +
@@ -77,6 +82,8 @@ namespace Sonoma.Systems.Configuration
             TreelineWarm       = TreelineWarm,
             ShoreClear         = ShoreClear,
             ShoreFull          = ShoreFull,
+            ForestShoreClear   = ForestShoreClear,
+            ForestShoreFull    = ForestShoreFull,
             WetForest          = WetForest,
             ClearingWavelength = ClearingWavelength,
             ClearingOctaves    = ClearingOctaves,

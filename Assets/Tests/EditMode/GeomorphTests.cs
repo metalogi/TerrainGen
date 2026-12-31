@@ -605,7 +605,8 @@ namespace Sonoma.Tests
             string skyPath = lit.Substring(sky, lit.IndexOf("#else", sky, System.StringComparison.Ordinal) - sky);
             StringAssert.Contains("SonomaSunLight(positionAbs, topoUp, ml.direction)", skyPath, "the ground is not lit by the sun through the air");
             StringAssert.Contains("SonomaAmbient(N, topoUp, positionAbs, ml.direction)", skyPath, "the ground's ambient is not the model's");
-            StringAssert.Contains("SonomaAerialPerspective(direct + ambient, input.positionWS, ml.direction, ml.color)", skyPath,
+            StringAssert.Contains("lands   = direct + ambient;", skyPath, "the ground's light is not the sum of the two");
+            StringAssert.Contains("SonomaAerialPerspective(lands, input.positionWS, ml.direction, ml.color)", skyPath,
                 "the ground is not hazed by the model's aerial perspective");
             StringAssert.IsMatch(@"#else\s*//[^\n]*\n\s*half3 direct  = albedo \* ml\.color \* \(ml\.distanceAttenuation \* ml\.shadowAttenuation\) \* NdotL;", lit,
                 "the plain path's direct light has changed, and SampleScene draws with it");

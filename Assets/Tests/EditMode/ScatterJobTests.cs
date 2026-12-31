@@ -26,10 +26,14 @@ namespace Sonoma.Tests
         [TearDown]
         public void TearDown() => ChunkJobRunner.DisposeIndices();
 
-        struct Chunk { public ScatterInstance[] Things; public ScatterCullInstance[] Cull; public ScatterPlaced Placed; public double3 Anchor; }
+        internal struct Chunk
+        {
+            public ScatterInstance[] Things; public ScatterCullInstance[] Cull; public ScatterPlaced Placed; public double3 Anchor;
+            public ForestTree[] Trees; public ForestTile[] Tiles; public ForestCullTile[] TileCull; public ForestPlaced Planted;
+        }
 
-        static Chunk PlaceOn(in SurfaceDef s, RootQuad[] roots, in HeightParams hp, MacroMaps maps, in ScatterLattice lattice,
-                             ScatterLayer[] layers, NodeId node)
+        internal static Chunk PlaceOn(in SurfaceDef s, RootQuad[] roots, in HeightParams hp, MacroMaps maps, in ScatterLattice lattice,
+                             ScatterLayer[] layers, NodeId node, ForestParams forest = default)
         {
             using var rootQuads = new NativeArray<RootQuad>(roots, Allocator.TempJob);
             int fine = ChunkMeshLayout.SampleCount(R), coarse = ChunkMeshLayout.CoarseCount(R), most = layers.Sum(l => l.Candidates(node.Depth));
@@ -43,6 +47,11 @@ namespace Sonoma.Tests
             using var things = new NativeArray<ScatterInstance>(most, Allocator.TempJob);
             using var cull   = new NativeArray<ScatterCullInstance>(most, Allocator.TempJob);
             using var placed = new NativeArray<ScatterPlaced>(1, Allocator.TempJob);
+            int room = math.max(forest.Tiles(node.Depth), 1);
+            using var trees   = new NativeArray<ForestTree>(room * ForestTile.Trees, Allocator.TempJob);
+            using var tiles   = new NativeArray<ForestTile>(room, Allocator.TempJob);
+            using var culled  = new NativeArray<ForestCullTile>(room, Allocator.TempJob);
+            using var planted = new NativeArray<ForestPlaced>(1, Allocator.TempJob);
             new HeightSampleJob
             {
                 Surface = s, Root = roots[node.Quad], Node = node, Params = hp, MaxOctave = hp.MaxOctave(node.Depth), Resolution = R,
@@ -61,9 +70,11 @@ namespace Sonoma.Tests
                 Resolution = R, Slot = 77, MacroTexels = maps.Texels, MacroDrainage = maps.Drainage, Layers = ls,
                 BasePoints = p, BaseNormals = n, Heights = h, CoarsePoints = cp, CoarseNormals = cn, CoarseHeights = ch,
                 Instances = things, Cull = cull, Placed = placed,
+                Forest = forest, Trees = trees, Tiles = tiles, TileCull = culled, Planted = planted,
             }.Run();
             int count = placed[0].Count;
-            return new Chunk { Things = things.ToArray().Take(count).ToArray(), Cull = cull.ToArray().Take(count).ToArray(), Placed = placed[0], Anchor = anchor };
+            return new Chunk { Things = things.ToArray().Take(count).ToArray(), Cull = cull.ToArray().Take(count).ToArray(), Placed = placed[0], Anchor = anchor,
+                               Trees = trees.ToArray(), Tiles = tiles.ToArray(), TileCull = culled.ToArray(), Planted = planted[0] };
         }
 
         // The milestone's test: a chunk and its four children carry the same things, each once, on every
@@ -154,25 +165,28 @@ namespace Sonoma.Tests
             for (int t = 0; t < c.Things.Length; t++) Assert.AreEqual(c.Things[t].Size, c.Cull[t].Size, "the two arrays were sorted apart");
             for (int t = 0; t < c.Things.Length; t++)
             {
-                float best = float.MaxValue;
-                foreach (bool coarse in new[] { false, true })
-                {
-                    best = float.MaxValue;
-                    float3 at = coarse ? c.Things[t].Coarse : c.Things[t].Fine;
-                    float3 V(int i, int j) => coarse ? mesh.Verts[j * R + i].MorphPosition.xyz : mesh.Verts[j * R + i].Position;
-                    int step = coarse ? 2 : 1;
-                    for (int j = 0; j < R - 1; j += step)
-                    for (int i = 0; i < R - 1; i += step)
-                    {
-                        float3 a = V(i, j), b = V(i + step, j), d = V(i, j + step), e = V(i + step, j + step);
-                        best = math.min(best, math.min(Off(at, a, e, b), Off(at, a, d, e)));
-                    }
-                    Assert.Less(best, 2e-3f, coarse ? "off the parent's surface" : "off the drawn surface");
-                }
+                Assert.Less(OffMesh(mesh, c.Things[t].Fine, false),  2e-3f, "off the drawn surface");
+                Assert.Less(OffMesh(mesh, c.Things[t].Coarse, true), 2e-3f, "off the parent's surface");
                 Assert.LessOrEqual(math.distance(c.Cull[t].Centre, c.Placed.Centre) + c.Cull[t].Reach, c.Placed.Radius * 1.8f);
                 Assert.GreaterOrEqual(c.Cull[t].Reach, math.distance(c.Cull[t].Centre, c.Things[t].Fine));
                 Assert.GreaterOrEqual(c.Cull[t].Reach * 1.0001f, math.distance(c.Cull[t].Centre, c.Things[t].Coarse));
             }
+        }
+
+        // How far a point is from the grid a chunk draws, or from the one it morphs to, its parent's.
+        internal static float OffMesh(in ChunkJobRunner.Built mesh, float3 at, bool coarse)
+        {
+            var    verts = mesh.Verts;
+            float  best  = float.MaxValue;
+            float3 V(int i, int j) => coarse ? verts[j * R + i].MorphPosition.xyz : verts[j * R + i].Position;
+            int step = coarse ? 2 : 1;
+            for (int j = 0; j < R - 1; j += step)
+            for (int i = 0; i < R - 1; i += step)
+            {
+                float3 a = V(i, j), b = V(i + step, j), d = V(i, j + step), e = V(i + step, j + step);
+                best = math.min(best, math.min(Off(at, a, e, b), Off(at, a, d, e)));
+            }
+            return best;
         }
 
         // How far a point is from a triangle it stands over; huge if it stands over none.
@@ -191,7 +205,7 @@ namespace Sonoma.Tests
         // -- In a terrain ----------------------------------------------------
 
         // SampleScene's sphere ten times over, with the terrarium's biomes and the shipped scatter.
-        sealed class World : IDisposable
+        internal sealed class World : IDisposable
         {
             public readonly TerrainRoot Root;
             public readonly Camera      Camera;
@@ -202,7 +216,8 @@ namespace Sonoma.Tests
             readonly List<UnityEngine.Object> _made = new List<UnityEngine.Object>();
             public readonly double3 Out = math.normalize(new double3(0.3, 1.0, 0.45));
 
-            public World(Action<ScatterSettings> change = null)
+            // Without a forest unless it is given what to change of one.
+            public World(Action<ScatterSettings> change = null, Action<ForestSettings> forest = null)
             {
                 WorldOriginSystem.WorldOrigin = double3.zero;
                 T Copy<T>(T asset) where T : UnityEngine.Object { var c = UnityEngine.Object.Instantiate(asset); _made.Add(c); return c; }
@@ -212,6 +227,15 @@ namespace Sonoma.Tests
                 macro.EquatorTemperature = macro.PoleTemperature = 25f; macro.MoistureNoise = 0f;
                 if (macro.Scatter != null) macro.Scatter = Copy(macro.Scatter);
                 change?.Invoke(macro.Scatter);
+                if (forest != null)
+                {
+                    // Dense, and on low ground too: this world's heights are a few tens of metres either side of 0.
+                    macro.EquatorTemperature = macro.PoleTemperature = 12f;
+                    macro.Cover = Copy(macro.Cover);
+                    macro.Cover.ForestShoreClear = -1000f; macro.Cover.ForestShoreFull = -999f;
+                }
+                macro.Forest = forest != null ? Copy(AssetDatabase.LoadAssetAtPath<ForestSettings>("Assets/Settings/Forest.asset")) : null;
+                forest?.Invoke(macro.Forest);
                 settings.Macro = macro;
                 _camera = new GameObject("ScatterTestCamera", typeof(Camera));
                 Camera  = _camera.GetComponent<Camera>();
@@ -244,6 +268,23 @@ namespace Sonoma.Tests
                 double  r    = Root.Radius + Root.HeightAt(dir * Root.Radius) + up;
                 Camera.transform.SetPositionAndRotation((float3)(dir * r - WorldOriginSystem.WorldOrigin),
                                                         Quaternion.LookRotation((float3)(east - dir * down), (float3)dir));
+            }
+
+            // How far along to stand in the thickest forest, by the cover for 200 m ahead.
+            public double Woodland()
+            {
+                double3 east = math.normalize(math.cross(Out, new double3(0, 0, 1)));
+                double Cover(double along) => Root.SiteAt(math.normalize(Out * Root.Radius + east * along) * Root.Radius).Cover.x;
+                double best = 0.0, most = -1.0;
+                for (double along = 0.0; along < 3000.0; along += 50.0)
+                {
+                    double sum = 0.0;
+                    for (int k = 0; k < 10; k++) sum += Cover(along + 20.0 * k);
+                    if (sum > most) { most = sum; best = along; }
+                }
+                TestContext.WriteLine($"standing {best} m along, where the forest is {most / 10.0:F2}");
+                Assert.Greater(most, 3.0, "there is no forest");
+                return best;
             }
 
             public void Settle(bool draw = true)
@@ -317,9 +358,9 @@ namespace Sonoma.Tests
         // terrain settles all the same; and a frame that has warmed up allocates nothing, placing, landing
         // and drawing included.
         [Test]
-        public void AWarmFrameAllocatesNothing()
+        public void AWarmFrameAllocatesNothing([Values(false, true)] bool trees)
         {
-            using var w = new World();
+            using var w = new World(null, trees ? _ => { } : (Action<ForestSettings>)null);
             var stats = new TerrainStats();
             w.Root.RunFrame();
             Action frame = () => { w.Root.RunFrame(); w.Root.DrawContent(); };
@@ -349,6 +390,7 @@ namespace Sonoma.Tests
             w.Root.GetStats(ref stats);
             TestContext.WriteLine($"{allocated} allocations over 240 frames and {w.Root.Scatter.PlacedChunks - placed} chunks placed");
             Assert.Greater(w.Root.Scatter.PlacedChunks - placed, 50, "too few chunks placed to say anything");
+            if (trees) Assert.Greater(w.Root.Scatter.Forest.Drawn, 0, "no trees");
             Assert.AreEqual(0, allocated, where);
             Assert.Greater(GcAllocations.Count(() => { var a = new int[64]; a[0] = 1; }), 0, "the counter is blind");
         }
@@ -373,7 +415,7 @@ namespace Sonoma.Tests
             }
         }
 
-        static void LogAssertMatch(LogType type, string pattern) =>
+        internal static void LogAssertMatch(LogType type, string pattern) =>
             UnityEngine.TestTools.LogAssert.Expect(type, new System.Text.RegularExpressions.Regex(pattern));
 
         // The culling job against the plain rule, thing by thing: what is drawn, at which level, how far
@@ -545,7 +587,7 @@ namespace Sonoma.Tests
         }
 
         // shadowDistance puts every rock in one half of the groups or the other; null draws none.
-        static Color32[] Picture(World w, float? shadowDistance)
+        internal static Color32[] Picture(World w, float? shadowDistance)
         {
             var settings = w.Root.Settings.Macro.Scatter;
             float kept = settings.ShadowDistance;
@@ -573,7 +615,7 @@ namespace Sonoma.Tests
             }
         }
 
-        static int Distance(Color32 a, Color32 b) => math.abs(a.r - b.r) + math.abs(a.g - b.g) + math.abs(a.b - b.b);
+        internal static int Distance(Color32 a, Color32 b) => math.abs(a.r - b.r) + math.abs(a.g - b.g) + math.abs(a.b - b.b);
 
         // Every pass stands the rock through the one function, which takes the ground's own morph factor,
         // and every variant compiles without a warning of ours.

@@ -292,6 +292,16 @@ namespace Sonoma.Core.Quadtree
             stats.ScatterLate     = _scatter.LateChunks;
             stats.ScatterPlaceMs  = _scatter.PlaceMilliseconds;
             stats.ScatterMs       = _scatter.LastFrameMs;
+            if (_scatter.Forest == null) return;
+            var forest = _scatter.Forest;
+            stats.ForestTiles    = forest.Resident;
+            stats.ForestTrees    = forest.Trees;
+            stats.ForestDrawn    = forest.Drawn;
+            stats.ForestUsed     = forest.BufferUsed;
+            stats.ForestCapacity = forest.Capacity;
+            stats.ForestPlaced   = forest.PlacedChunks;
+            stats.ForestPlaceMs  = forest.PlaceMilliseconds;
+            stats.ForestMs       = forest.LastFrameMs;
         }
 
         // The tree by depth (LodSelector.CountByDepth); each array needs MaxDepth + 1 slots.
@@ -502,6 +512,8 @@ namespace Sonoma.Core.Quadtree
             Shader.SetGlobalVector(BiomeParamsId, _biomeParams);
             if (_ground != null) _ground.Push(_ocean.Enabled, (float)Settings.SeaLevel, Linear);
             else                 GroundTextures.PushNone();
+            if (_scatter?.Forest != null) _scatter.Forest.Push();
+            else                          TerrainForest.PushNone();
             PushSky();
             _waveGlobals.Push(WaveTimeOverride ?? Time.timeAsDouble);
             Shader.SetGlobalFloat(OceanOverlapId, _ocean.Enabled ? _ocean.TerrainOverlap : 0f);
@@ -699,11 +711,18 @@ namespace Sonoma.Core.Quadtree
         TerrainScatter BuildScatter()
         {
             ScatterSettings scatter = Settings.Macro != null ? Settings.Macro.Scatter : null;
-            if (scatter == null) return null;
+            if (scatter == null)
+            {
+                if (Settings.Macro != null && Settings.Macro.Forest != null)
+                    Debug.LogError($"[TerrainRoot] No forest: '{Settings.Macro.name}' has no ScatterSettings, whose jobs place the trees.");
+                return null;
+            }
             try
             {
+                var forest = Settings.Macro.Forest;
                 return new TerrainScatter(scatter, Surface, Roots, _params, _lod, Settings.MaxDepth, _macro,
-                                          Settings.MaxResidentChunks + Settings.MaxResidentChunks / 4);
+                                          Settings.MaxResidentChunks + Settings.MaxResidentChunks / 4, forest,
+                                          forest != null ? System.Array.ConvertAll(Settings.Macro.Biomes, b => b.ToTrees()) : null);
             }
             catch (System.ArgumentException e)
             {
@@ -712,7 +731,7 @@ namespace Sonoma.Core.Quadtree
             }
         }
 
-        // The rocks, or null: for tests and tools.
+        // The rocks, and the trees with them, or null: for tests and tools.
         public TerrainScatter Scatter => _scatter;
 
         // The classifier's table as SonomaBiomes.hlsl reads it: each biome's climate centre, four slots

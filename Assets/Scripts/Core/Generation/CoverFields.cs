@@ -14,6 +14,7 @@ namespace Sonoma.Core.Generation
         public float  RockSlopeStart, RockSlopeEnd;       // bare rock takes over between them
         public float  TreelineCold, TreelineWarm;         // degrees C, local: no trees at the first, all at the second
         public float  ShoreClear, ShoreFull;              // metres above the sea: nothing grows below the first
+        public float  ForestShoreClear, ForestShoreFull;  // the same for forest alone, which keeps off the beach
         public float  WetForest;           // forest on the wettest ground is 1 + this times as dense
         public double ClearingWavelength;  // the clearing noise's longest octave, metres; 0 for none
         public int    ClearingOctaves;
@@ -32,7 +33,7 @@ namespace Sonoma.Core.Generation
         public int      ClearingOctave, ClearingEnd;// the detail octaves whose wavelengths the clearings take
         public double   SeaLevel;
         public float    ForestSlopeStart, ForestSlopeEnd, RockSlopeStart, RockSlopeEnd;
-        public float    TreelineCold, TreelineWarm, ShoreClear, ShoreFull;
+        public float    TreelineCold, TreelineWarm, ShoreClear, ShoreFull, ForestShoreClear, ForestShoreFull;
         public float    WetForest, ClearingStrength, ForestShade;
         public uint     Seed;
 
@@ -50,7 +51,8 @@ namespace Sonoma.Core.Generation
                 c.ForestSlopeStart < 0f || c.RockSlopeStart < 0f)
                 throw new ArgumentOutOfRangeException(nameof(macro),
                     "CoverParams: each slope range must be finite, not negative, and start below its end.");
-            if (!Ordered(c.TreelineCold, c.TreelineWarm) || !Ordered(c.ShoreClear, c.ShoreFull))
+            if (!Ordered(c.TreelineCold, c.TreelineWarm) || !Ordered(c.ShoreClear, c.ShoreFull) ||
+                !Ordered(c.ForestShoreClear, c.ForestShoreFull))
                 throw new ArgumentOutOfRangeException(nameof(macro),
                     "CoverParams: the treeline and shore ranges must be finite and start below their ends.");
             if (!(c.WetForest >= 0f) || !(c.ClearingStrength >= 0f) || !math.isfinite(c.WetForest) ||
@@ -96,6 +98,8 @@ namespace Sonoma.Core.Generation
                 TreelineWarm     = c.TreelineWarm,
                 ShoreClear       = c.ShoreClear,
                 ShoreFull        = c.ShoreFull,
+                ForestShoreClear = c.ForestShoreClear,
+                ForestShoreFull  = c.ForestShoreFull,
                 WetForest        = c.WetForest,
                 ClearingStrength = c.ClearingStrength,
                 ForestShade      = c.ForestShade,
@@ -132,7 +136,7 @@ namespace Sonoma.Core.Generation
             double forest = weights.Blend(c.Forest)
                           * Ramp(temperature, c.TreelineCold, c.TreelineWarm)
                           * (1.0 - Ramp(slope, c.ForestSlopeStart, c.ForestSlopeEnd))
-                          * shore
+                          * Ramp(above, c.ForestShoreClear, c.ForestShoreFull)
                           * (1.0 + (double)c.WetForest * wetness);
             forest = math.saturate(forest);
 

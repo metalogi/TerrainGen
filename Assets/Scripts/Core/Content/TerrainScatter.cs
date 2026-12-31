@@ -19,7 +19,8 @@ using Debug = UnityEngine.Debug;
 namespace Sonoma.Core.Content
 {
     // The rocks on the terrain (Docs/M7_Content_Plan.md, M7d): placed a chunk at a time by jobs of their
-    // own, kept in one buffer on the GPU, culled together and drawn by two indirect calls.
+    // own, kept in one buffer on the GPU, culled together and drawn by two indirect calls. The same jobs
+    // place its trees (M7e), which TerrainForest keeps and draws.
     //
     // A chunk that carries any has a slot, which holds its anchor and its range of the buffer. Everything
     // about a slot follows the chunk through IChunkContent, so rocks have no selection, eviction or
@@ -54,7 +55,27 @@ namespace Sonoma.Core.Content
             public NativeArray<ScatterInstance>     Instances;
             public NativeArray<ScatterCullInstance> Cull;
             public NativeArray<ScatterPlaced>       Placed;
-            public void Dispose() { Instances.Dispose(); Cull.Dispose(); Placed.Dispose(); }
+            public NativeArray<ForestTree>          Trees;         // one of each where there is no forest
+            public NativeArray<ForestTile>          Tiles;
+            public NativeArray<ForestCullTile>      TileCull;
+            public NativeArray<ForestPlaced>        Planted;
+
+            public Output(int things, int tiles)
+            {
+                Instances = new NativeArray<ScatterInstance>(things, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
+                Cull      = new NativeArray<ScatterCullInstance>(things, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
+                Placed    = new NativeArray<ScatterPlaced>(1, Allocator.Persistent);
+                Trees     = new NativeArray<ForestTree>(tiles * ForestTile.Trees, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
+                Tiles     = new NativeArray<ForestTile>(tiles, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
+                TileCull  = new NativeArray<ForestCullTile>(tiles, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
+                Planted   = new NativeArray<ForestPlaced>(1, Allocator.Persistent);
+            }
+
+            public void Dispose()
+            {
+                Instances.Dispose(); Cull.Dispose(); Placed.Dispose();
+                Trees.Dispose(); Tiles.Dispose(); TileCull.Dispose(); Planted.Dispose();
+            }
         }
 
         struct Placing
@@ -62,6 +83,7 @@ namespace Sonoma.Core.Content
             public JobHandle    Handle;
             public ChunkSamples Samples;
             public Output       Output;
+            public NodeId       Node;
             public int          Slot;
             public uint         Ticket;
         }
@@ -73,6 +95,9 @@ namespace Sonoma.Core.Content
         readonly ScatterSettings _settings;
         readonly int            _minDepth, _mostCandidates, _groups;
         readonly float          _drawDistance, _largest;
+        readonly int            _mostTiles = 1;
+        readonly TerrainForest  _forest;      // null for none
+        readonly ForestParams   _forestParams;
 
         // Not readonly: Dispose on a readonly struct field frees a copy (GenerationScheduler).
         NativeArray<ScatterLayer>        _layers;
@@ -115,11 +140,16 @@ namespace Sonoma.Core.Content
         public ScatterLattice Lattice => _lattice;
         public ScatterLayer   Layer(int i) => _layers[i];
         public int    LayerCount   => _layers.Length;
+        public TerrainForest  Forest => _forest;
+
+        // For the test of what is drawn meanwhile: no job's result lands until it is off again.
+        public bool   PauseLanding;
 
         // Throws, naming the layer, what it could not draw or place. slots is how many chunks can carry
-        // content at once.
+        // content at once. A forest that cannot be drawn is an error naming its settings, and the rocks do
+        // without it; trees is what each biome makes of them.
         public TerrainScatter(ScatterSettings settings, in SurfaceDef surface, RootQuad[] roots, in HeightParams p,
-                              LodMath lod, int maxDepth, MacroMaps macro, int slots)
+                              LodMath lod, int maxDepth, MacroMaps macro, int slots, ForestSettings forest = null, ForestBiome[] trees = null)
         {
             int n = settings.Layers != null ? settings.Layers.Length : 0;
             if (settings.Material == null) throw new ArgumentException($"ScatterSettings '{settings.name}' has no material.");
@@ -155,8 +185,20 @@ namespace Sonoma.Core.Content
             _macro    = macro;
             try { _lattice = ScatterLattice.Create(p, macro.Params.Cover, maxDepth, settings.ToConfig()); }
             catch (ArgumentOutOfRangeException e) { throw new ArgumentException($"ScatterSettings '{settings.name}': {e.Message}"); }
+            slots     = math.clamp(slots, 1, ScatterInstance.MaxSlots);
             _minDepth = maxDepth;
             foreach (var l in layers) _minDepth = math.min(_minDepth, l.MinDepth);
+            if (forest != null)
+            {
+                try { _forest = new TerrainForest(forest, trees, surface, roots, p, _lattice, maxDepth, lod.SplitDistance, slots); }
+                catch (ArgumentException e) { Debug.LogError($"[TerrainScatter] No forest: {e.Message}"); }
+                if (_forest != null)
+                {
+                    _forestParams = _forest.Params;
+                    _minDepth     = math.min(_minDepth, _forestParams.MinDepth);
+                    _mostTiles    = _forestParams.Tiles(_forestParams.MinDepth);
+                }
+            }
             for (int d = _minDepth; d <= maxDepth; d++)
             {
                 int sum = 0;
@@ -165,7 +207,6 @@ namespace Sonoma.Core.Content
             }
 
             _allocator = new RangeAllocator(Mathf.NextPowerOfTwo(math.clamp(settings.Capacity, 1024, 1 << ScatterCullJob.IndexBits)), 4);
-            slots      = math.clamp(slots, 1, ScatterInstance.MaxSlots);
             _slots     = new Slot[slots];
             _freeSlots = new Stack<int>(slots);
             for (int i = slots - 1; i >= 0; i--) { _slots[i].DrawnAt = -1; _freeSlots.Push(i); }
@@ -196,6 +237,7 @@ namespace Sonoma.Core.Content
             _properties.SetBuffer(VisibleId, _visibleBuffer);
             _properties.SetBuffer(ChunksId, _chunkBuffer);
             _properties.SetVectorArray(LayersId, shape);
+            _forest?.UseChunks(_chunkBuffer);
 
             WorldOriginSystem.OriginShifted += OnOriginShifted;
         }
@@ -271,13 +313,9 @@ namespace Sonoma.Core.Content
             chunk.ContentSlot = slot;
             _ranges[slot] = default;
             Place(slot, node.Depth);
+            if (node.Depth >= _forestParams.MinDepth) _forest?.Take(slot, node);
 
-            var output = _outputs.Count > 0 ? _outputs.Pop() : new Output
-            {
-                Instances = new NativeArray<ScatterInstance>(_mostCandidates, Allocator.Persistent, NativeArrayOptions.UninitializedMemory),
-                Cull      = new NativeArray<ScatterCullInstance>(_mostCandidates, Allocator.Persistent, NativeArrayOptions.UninitializedMemory),
-                Placed    = new NativeArray<ScatterPlaced>(1, Allocator.Persistent),
-            };
+            var output = _outputs.Count > 0 ? _outputs.Pop() : new Output(_mostCandidates, _mostTiles);
             var handle = new ScatterPlaceJob
             {
                 Surface = _surface, Roots = _rootQuads, Node = node, Anchor = chunk.Anchor, Params = _params,
@@ -286,9 +324,10 @@ namespace Sonoma.Core.Content
                 BasePoints = samples.BasePoints, BaseNormals = samples.BaseNormals, Heights = samples.Heights,
                 CoarsePoints = samples.CoarsePoints, CoarseNormals = samples.CoarseNormals, CoarseHeights = samples.CoarseHeights,
                 Instances = output.Instances, Cull = output.Cull, Placed = output.Placed,
+                Forest = _forestParams, Trees = output.Trees, Tiles = output.Tiles, TileCull = output.TileCull, Planted = output.Planted,
             }.Schedule();
             JobHandle.ScheduleBatchedJobs();
-            _placing.Add(new Placing { Handle = handle, Samples = samples, Output = output, Slot = slot, Ticket = s.Ticket });
+            _placing.Add(new Placing { Handle = handle, Samples = samples, Output = output, Node = node, Slot = slot, Ticket = s.Ticket });
             _frameTicks += Stopwatch.GetTimestamp() - started;
             return true;
         }
@@ -300,6 +339,7 @@ namespace Sonoma.Core.Content
             _slots[slot].Shown = true;
             if (_slots[slot].Placing) LateChunks++;
             Draw(slot, true);
+            _forest?.Show(slot, true);
         }
 
         public void Hide(TerrainChunk chunk)
@@ -308,6 +348,7 @@ namespace Sonoma.Core.Content
             if (slot < 0) return;
             _slots[slot].Shown = false;
             Draw(slot, false);
+            _forest?.Show(slot, false);
         }
 
         public void Release(TerrainChunk chunk)
@@ -321,6 +362,7 @@ namespace Sonoma.Core.Content
         void FreeSlot(int slot)
         {
             Draw(slot, false);
+            _forest?.Release(slot);
             var r = _ranges[slot];
             if (r.Count > 0)
             {
@@ -381,6 +423,7 @@ namespace Sonoma.Core.Content
         // Lands what the jobs have finished. Once a frame, after the selector and the scheduler.
         void Collect(bool wait)
         {
+            if (PauseLanding && !wait) return;
             for (int i = _placing.Count - 1; i >= 0; i--)
             {
                 var p = _placing[i];
@@ -400,9 +443,13 @@ namespace Sonoma.Core.Content
             PlacedChunks++;
             var ratio = ProfilerUnsafeUtility.TimestampToNanosecondsConversionRatio;
             PlaceMilliseconds += placed.Ticks * (double)ratio.Numerator / ratio.Denominator * 1e-6;
+            bool trees = _forest != null && p.Node.Depth >= _forestParams.MinDepth;
+            var  planted = p.Output.Planted[0];
+            if (trees) _forest.Count(planted);
             // The chunk may have gone while the job ran.
             if (_slots[p.Slot].Ticket != p.Ticket) return;
             _slots[p.Slot].Placing = false;
+            if (trees) _forest.Land(p.Slot, p.Output.Trees, p.Output.Tiles, p.Output.TileCull, planted);
             if (placed.Count == 0) return;
 
             int start = _allocator.Allocate(placed.Count);
@@ -431,13 +478,17 @@ namespace Sonoma.Core.Content
             using (s_Collect.Auto()) Collect(false);
             UploadPositions();
             _total[0] = 0;
+            float3 at = 0f;
+            if (camera != null)
+            {
+                at = camera.transform.position;
+                GeometryUtility.CalculateFrustumPlanes(camera, _cameraPlanes);
+                for (int i = 0; i < 6; i++) _planes[i] = new float4(_cameraPlanes[i].normal, _cameraPlanes[i].distance);
+            }
             if (camera != null && _drawnCount > 0)
             {
-                float3 at = camera.transform.position;
                 using (s_Cull.Auto())
                 {
-                    GeometryUtility.CalculateFrustumPlanes(camera, _cameraPlanes);
-                    for (int i = 0; i < 6; i++) _planes[i] = new float4(_cameraPlanes[i].normal, _cameraPlanes[i].distance);
                     new ScatterCullJob
                     {
                         Camera = at, ShadowDistance = _settings.ShadowDistance, Drawn = _drawnCount, Groups = _groups,
@@ -453,6 +504,17 @@ namespace Sonoma.Core.Content
                         Issue(at, 0, ShadowCastingMode.On, _settings.ShadowDistance + 3f * _largest);
                         Issue(at, _groups, ShadowCastingMode.Off, _drawDistance);
                     }
+            }
+            if (_forest != null)
+            {
+                _forest.Begin();
+                for (int i = 0; i < _placing.Count; i++)
+                {
+                    var p = _placing[i];
+                    if (_slots[p.Slot].Ticket == p.Ticket && _slots[p.Slot].Shown) _forest.Hold(p.Node);
+                }
+                if (camera != null) _forest.Draw(at, _planes, _positions, _settings.ShadowDistance);
+                else                _forest.DrawNothing();
             }
             _frameTicks += Stopwatch.GetTimestamp() - started;
             LastFrameMs  = (float)(_frameTicks * 1000.0 / Stopwatch.Frequency);
@@ -503,6 +565,7 @@ namespace Sonoma.Core.Content
             _placing.Clear();
             foreach (var o in _outputs) o.Dispose();
             _outputs.Clear();
+            _forest?.Dispose();
             if (PlacedChunks > 0)
                 Debug.Log($"[TerrainScatter] Peak buffer use {_allocator.Peak:N0} of {_allocator.Capacity:N0}; {PlacedChunks:N0} chunks placed at " +
                           $"{PlaceMilliseconds / PlacedChunks:F3} ms each, {LateChunks:N0} shown before their rocks, {RefusedChunks:N0} refused.");

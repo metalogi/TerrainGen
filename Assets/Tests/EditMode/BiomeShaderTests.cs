@@ -28,7 +28,7 @@ namespace Sonoma.Tests
             });
         }
 
-        static void Push(Material m, in MacroParams p)
+        internal static void Push(Material m, in MacroParams p)
         {
             var temperature = new Vector4[Biomes.MaxBiomes / 4];
             var moisture    = new Vector4[Biomes.MaxBiomes / 4];

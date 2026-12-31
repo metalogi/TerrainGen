@@ -85,7 +85,7 @@ namespace Sonoma.Tests
         internal static readonly CoverConfig CoverConfig = new CoverConfig
         {
             SlopeWavelength = 150.0, ForestSlopeStart = 0.45f, ForestSlopeEnd = 0.8f, RockSlopeStart = 0.35f, RockSlopeEnd = 0.75f,
-            TreelineCold = -4f, TreelineWarm = 0f, ShoreClear = 2f, ShoreFull = 12f, WetForest = 0.5f,
+            TreelineCold = -4f, TreelineWarm = 0f, ShoreClear = 2f, ShoreFull = 12f, ForestShoreClear = 6f, ForestShoreFull = 14f, WetForest = 0.5f,
             ClearingWavelength = 2500.0, ClearingOctaves = 3, ClearingStrength = 1.5f, ForestShade = 0.7f, Seed = 4242u,
         };
 

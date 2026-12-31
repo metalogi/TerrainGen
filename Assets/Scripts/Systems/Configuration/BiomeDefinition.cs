@@ -1,5 +1,6 @@
 using Unity.Mathematics;
 using UnityEngine;
+using Sonoma.Core.Content;
 using Sonoma.Core.Generation;
 
 namespace Sonoma.Systems.Configuration
@@ -52,6 +53,16 @@ namespace Sonoma.Systems.Configuration
                  "every biome.")]
         [Range(0f, 1f)]
         public float Rock = 0f;
+
+        [Header("Trees, in a scene with ForestSettings")]
+        [Tooltip("Multiplies the trees' own colours here. White leaves them, and each channel may go up to 2.")]
+        [ColorUsage(false, true)]
+        public Color TreeTint = Color.white;
+        [Tooltip("How large they grow, times the tile's own size.")]
+        [Range(0.1f, 2f)]
+        public float TreeSize = 1f;
+
+        public ForestBiome ToTrees() => new ForestBiome { Tint = new float3(TreeTint.r, TreeTint.g, TreeTint.b), Size = TreeSize };
 
         // Amplitudes are what an inspector should show; the runtime stores gains relative to one,
         // so that a default is the identity (C5).
