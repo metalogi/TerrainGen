@@ -6,6 +6,7 @@ using UnityEditor;
 using UnityEngine;
 using Sonoma.Core.CoordinateSpace;
 using Sonoma.Core.Content;
+using Sonoma.Core.Quadtree;
 using Sonoma.Systems.Configuration;
 
 namespace Sonoma.Tests
@@ -88,6 +89,7 @@ namespace Sonoma.Tests
                 {
                     ForestLightTests.Look(w, wood, 60.0, down, false);
                     w.Settle(draw: false);
+                    w.Root.Scatter.Forest.CullsShadows = false;     // the sun turns below, after they are drawn
                     ScatterJobTests.Picture(w, 200f);     // draws the trees, all casting
                     foreach (float high in new[] { 20f, 40f, 65f })
                     foreach (float round in new[] { 0f, 60f, 120f, 180f })
@@ -109,13 +111,13 @@ namespace Sonoma.Tests
             Assert.Less(math.abs(signed / n), 0.05f); Assert.Less(spread / n, 0.08f); Assert.Greater(without / n, 0.2f);
         }
 
-        // The nearest trees cast the shadow of the next level, which is about a third of the triangles, and it leaves
-        // them as light as their own does.
+        // The nearest trees cast the shadow of the third level, a sixteenth of their own triangles, and it leaves
+        // them about as light as their own does: up to 6.8% lighter, from above under a high sun, which the user accepted.
         [Test]
         public void TheSimplerShadowsLeaveTheSameLight()
         {
             var from = Boreal;
-            Assert.AreEqual(1, from.ShadowLevel);
+            Assert.AreEqual(2, from.ShadowLevel);
             using var w = new ScatterJobTests.World(null, f =>
             {
                 f.Levels = from.Levels; f.Canopy = from.Canopy; f.LodDistances = from.LodDistances; f.OwnShade = from.OwnShade; f.ShadowBlend = from.ShadowBlend;
@@ -132,8 +134,49 @@ namespace Sonoma.Tests
                 forest.ShadowLevel = 0; float own = Light(ScatterJobTests.Picture(w, 100f));
                 forest.ShadowLevel = from.ShadowLevel; float simpler = Light(ScatterJobTests.Picture(w, 100f));
                 TestContext.WriteLine($"{up} m up, sun {high} high: {own:F4} by their own shadows, {simpler:F4} by the simpler, {100f * (simpler / own - 1f):F1}%");
-                Assert.Less(math.abs(simpler / own - 1f), 0.04f);
+                Assert.Less(math.abs(simpler / own - 1f), 0.08f);
             }
+        }
+
+        // Leaving out the trees whose shadows cannot show leaves the picture as it was, to the bit. And the picture
+        // would tell: trees chosen for another sun do not make it.
+        [Test]
+        public void TheShadowsLeftOutDoNotShow()
+        {
+            var from = Boreal;
+            using var w = new ScatterJobTests.World(null, f =>
+            {
+                f.Levels = from.Levels; f.Canopy = from.Canopy; f.LodDistances = from.LodDistances; f.OwnShade = from.OwnShade; f.ShadowBlend = from.ShadowBlend; f.ShadowLevel = from.ShadowLevel;
+            });
+            double wood = w.Woodland();
+            RenderSettings.sun.shadows = LightShadows.Soft;
+            var forest = w.Root.Scatter.Forest;
+            var stats  = new TerrainStats();
+            int told = 0; long all = 0, left = 0;
+            int Drawn() { w.Root.GetStats(ref stats); return stats.ForestDrawn; }
+            foreach (var (up, down) in new[] { (2.0, 0.1), (20.0, 0.5), (60.0, 0.3) })
+            {
+                w.Stand(wood, up, down);
+                w.Settle(draw: false);
+                foreach (var (high, round) in new[] { (12f, 0f), (12f, 180f), (30f, 90f), (45f, 250f), (75f, 180f) })
+                {
+                    Aim(w, high, round); w.Root.RunFrame();
+                    forest.CullsShadows = false; var whole = ScatterJobTests.Picture(w, 100f); int a = Drawn();
+                    forest.CullsShadows = true;  var some  = ScatterJobTests.Picture(w, 100f); int b = Drawn();
+                    int off = whole.Zip(some, ScatterJobTests.Distance).Count(d => d > 0);
+                    all += a; left += b;
+                    // The trees now chosen, under the sun from the other side.
+                    Aim(w, high, round + 180f); w.Root.RunFrame();
+                    var stale = ScatterJobTests.Picture(w, null);
+                    forest.CullsShadows = false; var right = ScatterJobTests.Picture(w, 100f); forest.CullsShadows = true;
+                    int wrong = right.Zip(stale, ScatterJobTests.Distance).Count(d => d > 0);
+                    if (wrong > 100) told++;
+                    TestContext.WriteLine($"{up} m up, sun {high} high and {round} round: {a} tiles drawn, {b} without the shadows that cannot show, {off} pixels off; {wrong} by trees chosen for another sun");
+                    Assert.AreEqual(0, off);
+                }
+            }
+            // It tells where the sun is low and behind the camera, which is where trees out of view matter.
+            Assert.Less(left, all); Assert.GreaterOrEqual(told, 3, "the picture does not tell whether a shadow is missing");
         }
 
         // Widened as the table says, each level hides about as much ground as the finest.

@@ -1038,7 +1038,7 @@ the LOD distances and the buffer's size. `BiomeDefinition` gets a tree tint and 
 | Main thread, forest, settled, median | 0.2 ms, inside content's 0.5 | about 0.1, from the spike's culling and drawing |
 | Placing, average over the chunks of a 200 m/s flight | 0.5 ms a chunk with the rocks | 0.3–0.5; the deepest chunks have 16 trees, the shallowest 1,024 |
 | Chunks a second at 200 m/s | within 10% of none placed | rocks alone cost 1–8%, before M7d's clumps, which roughly doubled their placing |
-| GPU at 1080p, worst of the spike's views | 2 ms | the spike's 1.2, with 38% more triangles |
+| GPU at 1080p, worst view | 7 ms (2 until 2026-12-31, amendment 29) | the spike's 1.2, with 38% more triangles |
 | GPU, the far colour, whole 4K screen | 3 ms (0.5 until 2026-12-30, amendment 25) | not known |
 | Memory | 16 MB | 7.4 on Earth over full forest, hidden ancestors included, relief not |
 
@@ -1373,6 +1373,72 @@ the second look, 24 step 6 and 25 step 7.
       than half is shadows. Amendment 25's figures are the first tile's, and no build has been measured with this.
     - **The tests' worlds leaked their origin.** `ScatterJobTests.World` put back the world origin but not the
       shaders' copies, so a test after a rebase drew its haze somewhere else. It now keeps and restores both.
+27. **The white pines in a build (2026-12-30),** measured as amendment 25 did, at the same places, at f5bddc3.
+
+    | GPU at 1080p, standing in dense forest | Earth | small planet | ring | narrow ring | terrarium |
+    |---|---|---|---|---|---|
+    | whole forest (limit 2 ms) | **9.2 ms** | **11.7** | **7.9** | **17.5** | **4.4** |
+    | of it, the trees' shadows | 5.8 ms | 8.0 | 5.3 | 12.8 | none, axial light |
+    | whole forest, first tile (amendment 25, shadows to 50 m) | 2.2 ms | 3.0 | 1.5 | 3.6 | 0.7 |
+    | whole forest from 60 m up | 5.8 ms | 9.4 | 5.7 | 13.2 | 2.5 |
+    | whole forest from 500 m up | 0.4 ms | 0.8 | 0.3 | 0.4 | 1.0 |
+    | triangles in the picture | 13.7 M | 16.8 M | 12.3 M | 20.9 M | 18.3 M |
+    | triangles in the shadow map, a cascade | 14.0 M | 18.6 M | 13.1 M | 30.8 M | none drawn |
+
+    - **The shadows are two thirds of it.** Every tree within the shadow distance and its margin, whichever way the
+      camera looks, goes into all four cascades: two cascades cost half as much. The picture alone is 2.6 to 4.7 ms.
+    - **At 4K** the whole forest costs about the same or less: 8.3, 8.8, 5.0, 16.3 and 2.3 ms.
+    - **The main thread** is as amendment 25 has it: the forest 0.11 ms at most, settled, and all content 0.36.
+    - **What each saving takes off,** standing in the forest and from 60 m up. The difference is the mean over a
+      picture, of 255, from 60 m up, where the light is.
+
+      | | Earth | narrow ring | difference |
+      |---|---|---|---|
+      | shadows from level 2 at the finest | 4.6, 3.4 ms | 10.1, 8.5 ms | 0.3, 0.0 |
+      | two cascades for four | 3.0, 2.3 | 6.2, 5.5 | 0.2, 0.1 |
+      | shadows to 50 m | 1.5, 1.3 | 2.6, 3.0 | 1.0, 0.2 |
+      | levels ending at 15 and 50 m for 30 and 100 | 3.8, 3.6 | 8.6, 8.7 | 3.3, 0.4 |
+      | the first, third and fourth together | 6.4, 5.0 | 13.2, 11.2 | 3.3, 0.5 |
+
+    - **The first is the one to take:** `ShadowLevel` 2. It leaves about 4.5 ms on Earth and 7.5 on the narrow ring.
+      Then the shadow draw could leave out the trees whose shadow cannot fall in view, which changes nothing seen.
+      The two together with everything else will not reach 2 ms with this tile.
+28. **The pines cast the shadows of their third level (2026-12-30):** `ShadowLevel` 2, 226 triangles a tree for 1,249.
+    The user looked at it in play: "Looks good". The rest of 27's savings are not built.
+    - **What is left,** from 27's trials: about 4.5 ms on Earth and 7.5 on the narrow ring, standing in the forest.
+      The other scenes were not tried with it.
+    - **The light it leaves.** Against each tree's own shadow, nothing at the ground under a low sun to 6.8% lighter
+      from 20 m up under a high one. `TheSimplerShadowsLeaveTheSameLight` now allows 8%, where it allowed 4%.
+    - **`OwnShade` is 0.43 for 0.52,** since a tree with a simpler shadow shades itself less. Left alone, the trees past
+      the shadow map were 4.7% darker than those in it. Now they are the same on average, 3.1% either way, and 8.5%
+      at worst, against 26% before. It was changed after the user's look. Set the two together.
+29. **Trees whose shadows cannot show stay out of the shadow map (2026-12-30).** Asked for by the user after 28.
+    - **The rule** (`ForestCullJob.Shades`). A tile casts if some point down the light from it may be both in view and
+      within the shadow distance: the part of the light's line that is so near the camera, cut by each plane of the
+      view, all widened by the tile's sphere and by 2 m for the soft edge. It can keep a tile it need not, never the
+      reverse. With no `RenderSettings.sun` every near tile casts, as before.
+    - **It is for the main light alone.** A point or spot light that casts shadows would miss the trees behind the camera.
+    - **The picture is the same to the bit.** `TheShadowsLeftOutDoNotShow` holds that over fifteen views and suns, and
+      `OnlyShadowsThatMayShowAreDrawn` the job alone. A missing shadow shows only under a low sun behind the camera,
+      in three of the fifteen, so keep those. In the build fifteen pairs of pictures matched but for the moving sea.
+    - **Measured** in an IL2CPP development build at 1080p, at amendment 27's places. GPU ms, limit 2 at the time:
+
+      | whole forest | Earth | small planet | ring | narrow ring |
+      |---|---|---|---|---|
+      | standing in it, as committed (27) | 9.0 | 11.3 | 8.0 | 17.3 |
+      | with 28 alone | 4.5 | 5.6 | 3.7 | 7.1 |
+      | **with 28 and 29** | **3.6** | **4.0** | **2.8** | **5.7** |
+      | of that, the trees' shadows | 0.5 | 0.3 | 0.4 | 0.8 |
+      | with the sun behind the camera, where most trees must cast | 3.6 | 4.5 | 3.7 | 6.8 |
+      | from 60 m up | 1.6 | 2.8 | 1.0 | 3.0 |
+
+    - **What is left is the trees in the picture,** so nothing more done to shadows can reach 2 ms. The levers are nearer
+      level switches, a lighter tile, or a higher limit. The terrarium has no tree shadows and stays at 4.4.
+      **The user raised the limit to 7 ms on 2026-12-31,** which every view measured meets. The narrow ring with the
+      sun behind the camera, 6.8, has almost nothing to spare.
+    - **The main thread** takes no more than before: the forest a median 0.08 to 0.12 ms.
+    - **Beware.** A failed compile left Burst running the old job against the new layout: no trees and an index out of
+      range. A real edit to `Sonoma.Core` cured it, as CLAUDE.md says.
 
 ## M7f — Far forests
 
