@@ -34,7 +34,8 @@ float4 _SonomaForestParams;                         // (the table's density of a
 float4 _SonomaForestEye;                            // the camera the trees are culled for, render space
 float4 _SonomaForestShade;                          // (the share of a tree's sunlight that its own branches take,
                                                     //  the last share of the shadow distance that its shadows blend out over,
-                                                    //  how much of the shadow on a tree is left out)
+                                                    //  how much of the shadow on a tree is left out, and how much of every
+                                                    //  shadow the sun's own shadow strength leaves out)
 float4 _SonomaForestCrown[SONOMA_CROWN_STEPS];      // the crowns' colour, foot to top, linear
 float4 _SonomaForestBiomes[8];                      // by biome slot, the trees' tint and size
 
@@ -56,10 +57,20 @@ float SonomaCanopySine(float3 dir, float3 up, float3 ground)
     return rise / sqrt(max(rise * rise + 1.0 - u * u, 1e-6));
 }
 
-// The share of what is at this height of a tree, 0 for the ground, that the sun reaches. By the sine above.
-float SonomaForestSun(float density, float height, float sine)
+// The share of what is at this height of a tree, 0 for the ground, that a beam of the sun reaches.
+float SonomaForestReached(float density, float height, float sine)
 {
     return 1.0 - SonomaCanopyLook(density * (1.0 - height) * (1.0 - height), sine).z;
+}
+
+// A light's shadow strength lets a share of it through every shadow, and URP has put it in the shadow map's
+// already. So the rule takes it too, or the shade changes where the map ends.
+float SonomaForestThrough(float reached) { return lerp(reached, 1.0, _SonomaForestShade.w); }
+
+// The share of the sunlight there is at this height. By the sine above.
+float SonomaForestSun(float density, float height, float sine)
+{
+    return SonomaForestThrough(SonomaForestReached(density, height, sine));
 }
 
 // The same for a tree, which does not stand in its own shade: the way its sides face says that already. The
@@ -72,7 +83,7 @@ float SonomaForestSun(float density, float height, float sine)
 // that shade too, and which the density here is not yet times.
 float SonomaForestTreeSun(float density, float seen, float height, float sine)
 {
-    return SonomaForestSun(density * seen * 0.65, height, sine) * (1.0 - _SonomaForestShade.x * seen);
+    return SonomaForestThrough(SonomaForestReached(density * seen * 0.65, height, sine) * (1.0 - _SonomaForestShade.x * seen));
 }
 
 // What is left of the shade for an eye that looks along the sunbeams, times the density: whatever hides the

@@ -328,9 +328,9 @@ namespace Sonoma.Tests
         // One view lit by the shadow map all over, and by the rule all over, so that the light does not change
         // where one gives way to the other. The floor alone, under trees that only cast, is the rule itself: seen
         // from well off the sunbeams, since no tree is drawn there to hide the shade it casts, and the rule
-        // counts on one.
+        // counts on one. A sun whose shadows are not at full strength lets as much through the one as the other.
         [Test]
-        public void TheShadeIsTheShadowMapsMean([Values] bool floorAlone)
+        public void TheShadeIsTheShadowMapsMean([Values] bool floorAlone, [Values(1f, 0.6f)] float strength)
         {
             Material casts = null;
             using var w = new ScatterJobTests.World(null, f =>
@@ -342,11 +342,13 @@ namespace Sonoma.Tests
             double wood = w.Woodland();
             w.Camera.fieldOfView = 40f;
             RenderSettings.sun.shadows = LightShadows.Soft;
+            RenderSettings.sun.shadowStrength = strength;
             // By name: the tests do not reference the pipeline. Set in memory alone, and put back.
             var   pipeline = UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline;
             var   property = pipeline.GetType().GetProperty("shadowDistance");
             float kept     = (float)property.GetValue(pipeline);
-            float sum = 0f, signed = 0f; int n = 0;
+            int   shadeId  = Shader.PropertyToID("_SonomaForestShade");
+            float sum = 0f, signed = 0f, without = 0f; int n = 0;
             try
             {
                 // The floor is the same from everywhere but not in every place: a view holds a hundred trees.
@@ -363,10 +365,17 @@ namespace Sonoma.Tests
                     float  more = Light(rule) / Light(map) - 1f;
                     TestContext.WriteLine($"{down} down, sun {(behind ? "behind" : "ahead")}: shadow map {map:F1}, rule {rule:F1}, off by {Levels(map, rule):F1}, {100f * more:F1}% of the light");
                     sum += Levels(map, rule); signed += more; n++;
+                    // The rule as it is without the sun's shadow strength.
+                    Vector4 shade = Shader.GetGlobalVector(shadeId);
+                    Assert.AreEqual(1f - strength, shade.w, 1e-6f);
+                    Shader.SetGlobalVector(shadeId, new Vector4(shade.x, shade.y, shade.z, 0f));
+                    without += Light(Mean(ScatterJobTests.Picture(w, null))) / Light(map) - 1f;
+                    Shader.SetGlobalVector(shadeId, shade);
                 }
             }
             finally { property.SetValue(pipeline, kept); if (casts != null) UnityEngine.Object.DestroyImmediate(casts); }
-            TestContext.WriteLine($"mean {sum / n:F1} levels, {100f * signed / n:F1}% of the light");
+            TestContext.WriteLine($"mean {sum / n:F1} levels, {100f * signed / n:F1}% of the light; {100f * without / n:F1}% without the sun's shadow strength");
+            if (strength < 1f) Assert.Less(without / n, floorAlone ? -0.1f : -0.03f, "the picture does not tell whether the rule takes it");
             if (floorAlone) Assert.Less(math.abs(signed / n), 0.05f); else { Assert.Less(sum / n, 4f); Assert.Less(math.abs(signed / n), 0.08f); }
         }
 
