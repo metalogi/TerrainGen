@@ -138,6 +138,35 @@ namespace Sonoma.Tests
             Assert.AreEqual(0.0, ScatterPlacement.Chance(plain, lattice, site, at, 1f), "company where the cover is none");
         }
 
+        // Whether a candidate stands is the chance against its draw to the bit, though most are settled without
+        // the patch noise. A third of the draws are at the chance itself, and a sixth one bit under it, where a
+        // rounding would show.
+        [Test]
+        public void WhatStandsIsTheChancesAnswer()
+        {
+            var rng = new Unity.Mathematics.Random(0x57Au);
+            var lattice = Lattice(Ground);
+            int stood = 0;
+            const int N = 60000;
+            for (int k = 0; k < N; k++)
+            {
+                var c = Config(); c.PatchStrength = k % 7 == 0 ? 0f : rng.NextFloat();
+                var layer   = ScatterLayer.Create(c, S0, 12, Split, 42u, 4, 0);
+                var site    = new ScatterSite { Cover = rng.NextFloat3() * (k % 5 == 0 ? 0.05f : 1f), Slope = rng.NextFloat(0f, 0.8f), Valley = rng.NextFloat(-1f, 1f) };
+                float near  = k % 11 == 0 ? ScatterPlacement.Buried : k % 2 == 0 ? 0f : rng.NextFloat();
+                double3 at  = rng.NextDouble3(-1e6, 1e6);
+                double chance = ScatterPlacement.Chance(layer, lattice, site, at, near);
+                double draw   = rng.NextDouble() * ScatterPlacement.MostChance(layer, math.min(near, 1f));
+                if (k % 3 == 1) draw = chance;
+                if (k % 6 == 2 && chance > 0.0) draw = math.asdouble(math.aslong(chance) - 1);
+                bool stands = ScatterPlacement.Stands(layer, lattice, site, at, near, draw);
+                Assert.AreEqual(draw < chance, stands, $"draw {draw:R}, chance {chance:R}");
+                if (stands) stood++;
+            }
+            TestContext.WriteLine($"{stood} of {N} stand");
+            Assert.That(stood, Is.InRange(N / 10, N * 9 / 10));
+        }
+
         // Patches take the share of the ground they are given, whatever it is, and are the same ones for
         // every layer. Between them the ground is as bare as the layer says.
         [Test]

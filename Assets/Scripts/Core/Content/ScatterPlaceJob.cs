@@ -143,7 +143,7 @@ namespace Sonoma.Core.Content
 
                     double3 point = SurfaceMath.SurfacePoint(Surface, Roots[cell.Quad], c.U, c.V);
                     var     site  = SiteAt(ref sites, cell.Quad, c.U, c.V);
-                    if (c.Threshold >= ScatterPlacement.Chance(layer, Lattice, site, point, cell.Near)) continue;
+                    if (!ScatterPlacement.Stands(layer, Lattice, site, point, cell.Near, c.Threshold)) continue;
                     float across = ScatterPlacement.Size(layer, c, site, cell.Near);
                     if (need.Centres) centres.Add(ScatterPlacement.Centre(Surface, cell.Quad, c, point, across));
                     if (!mine) continue;

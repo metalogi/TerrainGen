@@ -10,12 +10,13 @@ M6 it is several pieces of work, so it lands in parts, each its own branch, in t
 | **M7c** | Ground materials | Textures and detail normals per biome, with rock, beach and snow |
 | **M7d** | The scatter system, with rocks | The production form of the spike, proved on the simplest content |
 | **M7e** | Near forests | Trees by the density field, the light under them, and the far ground in their colour |
-| **M7f** | Far forests | The canopy as terrain, and the hand-over to it. The hardest visual problem in M7 |
-| **M7g** | Ground cover, collision, finish | Grass, colliders the NavMesh sees, the measuring pass, tuning by eye |
+| **M7f** | Far forests | Skipped by the user on 2026-12-31. Its colour and treetops landed in M7e |
+| **M7g** | Ground cover, collision, finish | Grass, wind, colliders the NavMesh sees, tuning by eye, the measuring pass |
+| **M7h** | The look as a whole | Relief in the ground's light, Earth's colours from space, then colour grading. Last, because it judges finished scenes |
 
-M7c needs only M7b, so it can run beside M7d. M7f needs M7b and M7e.
+M7c needs only M7b, so it can run beside M7d.
 
-This document plans M7a to M7e in detail and the rest in outline. Each gets its full section when it starts.
+This document plans M7a to M7e and M7g in detail and M7h in outline. M7f was skipped, and its outline is kept.
 
 **Prerequisite.** Main at 6aca971 or later, which has all of M6. `ocean-c` changes the selector and the
 scheduler, as M7d does, so those two must not be open at once.
@@ -33,7 +34,7 @@ to be settled.
 | | decision | choice | settle by |
 |---|---|---|---|
 | D1 | How many biomes | Up to eight, from four | taken; the set itself in M7b |
-| D2 | Tree species | Pines only through M7f; since amendment 26 the stress scenes grow white pines. Broadleaf and rainforest trees need generator work and come after | taken |
+| D2 | Tree species | Pines only through M7; since amendment 26 the stress scenes grow white pines. Broadleaf and rainforest trees need generator work and come after | taken |
 | D3 | Textures | A CC0 library, not procedural | taken; Poly Haven, in M7c |
 | D4 | Scenes | Tune on `EarthStress`, then carry to the other four stress scenes. `SampleScene` keeps its look and its heights | taken |
 | D5 | What the vertex carries for biomes | The climate, not the weights (C1) | settled in M7b: 0.14 ms at 4K |
@@ -1450,7 +1451,11 @@ the second look, 24 step 6 and 25 step 7.
       floor 0.2% too dark, for 12.1% without the fix, and forest seen with its trees 0.4%, for 5.1%.
     - `EarthStress`'s forests are a little lighter past the shadows for it. Not yet looked at in play.
 
-## M7f — Far forests
+## M7f — Far forests (skipped)
+
+**Skipped by the user on 2026-12-31,** who went on to M7g. M7e already draws the ground past the trees in the
+forest's colour, with treetops on it. What is not built is the canopy's height: from about 1.3 km a forest is flat
+against the sky and over a ridge. The outline below stands if that is wanted later.
 
 **What lands**
 
@@ -1473,18 +1478,389 @@ simulated selection with the shell on, and the user agrees by eye.
 
 ## M7g — Ground cover, collision and finish
 
-**What lands**
+Written in full on 2026-12-31, before building it. Branch `m7-ground-cover`, off main at 8873ad2. Revised the same
+day after the user's review: vegetation has a colour of its own (H4), and ambient occlusion is to be seen, not
+turned off (K4, H0). The rings' far camera goes in first (K10), and the look as a whole is M7h.
 
-1. **Grass and small plants** within about 100 m, as patches on the finest chunks, thinning with distance
-   and sharing one wind with the trees.
-2. **Colliders** for trees and large rocks near the player: a pool of capsules parented to their chunks, so
-   a rebase carries them. The automatic physics step is off, so moving one needs
-   `Physics.SyncTransforms`.
-3. **The NavMesh** sees them, through `CollectNavMeshSources`. R3's sidecar gives trunk radii.
-4. **The other four stress scenes tuned,** then a measuring pass over all five.
+### What lands
 
-**Done when** a walk through a forest collides and navigates, every stress scene has its content, and the
-performance figures in `CLAUDE.md` are current.
+1. **Grass and small plants** out to 100 m on all five stress scenes, in colours of their own that
+   average, with the soil between them, to the ground seen from further off.
+2. **One wind** that moves the grass and the trees together.
+3. **Trunks, rocks and boulders that collide** near the camera, and a NavMesh that goes round them.
+4. **A walk mode** for the camera, to judge all of it from eye height.
+5. **Ambient occlusion that shows,** and anti-aliasing, both settled before the grass.
+6. **The finish:** rock placing back under its limit on the rings, the other four scenes tuned, a camera that
+   does not outrun the terrain, a measuring pass in a build, and the docs.
+
+### What was checked before writing this
+
+Read from the code and the assets, or calculated. Nothing here is measured in a build yet.
+
+- **Screen-space ambient occlusion runs every frame and is never seen.** `PC_Renderer` has the feature on, with its
+  source set to depth normals, which makes URP draw the terrain, the rocks and the trees a second time in a
+  prepass. No shader of ours samples the result.
+- **It can show without the prepass and without touching a shader.** With its source on depth and *After Opaque*
+  on, URP works it out from the finished depth and darkens the finished picture. That is from URP's code, not yet
+  tried here. What the prepass costs, and so what this gives back, has to be measured.
+- **It fades to nothing at its `Falloff`, 100 m,** and its radius is 0.3 m. So it darkens the foot of a tree, a rock
+  or a tuft. It does nothing for hills and valleys, which is the other half of a flat picture.
+- **Nothing anti-aliases the picture:** it is off on every scene's camera, and MSAA is off in the pipeline.
+- **A soil can be found for each biome.** With a greener or drier plant colour chosen for each of the five grassy
+  biomes, and full grass hiding 40, 60 or 80% of the ground, the soil that brings the mean back to the biome's
+  colour is a possible one every time. Grassland at 60%: plants (0.36, 0.47, 0.18), soil (0.51, 0.49, 0.37), and
+  together the biome's (0.43, 0.48, 0.28).
+- **Within 59 m of the camera the finest chunks are drawn unmorphed in every scene.** The morph starts at 137 m on
+  Earth, 134 on the small planet, 98 on the ring, 75 in the terrarium and 60 on the narrow ring. So there the
+  drawn ground, the collider and the foot of every tree are the same surface, and a collider can stand still.
+- **The finest chunks alone do not reach 100 m on the narrow ring (69 m) or in the terrarium (88 m).** There grass
+  has to stand on the next depth up as well.
+- **The trunks can be measured from the tile, so R3 is not needed.** The mesh already says which tree each vertex
+  is of. The pines' trunks are 0.17 to 0.33 m in radius at the ground, 0.25 at the median. Half the trees have
+  foliage below 1.8 m, so a walker will push through branches. That is accepted: only trunks are solid.
+- **Rocks have a mesh coarse enough to collide with:** their levels are 1,280, 320, 80 and 20 triangles.
+- **Rock placing reads a four-octave noise for every stone on ground with any rock cover,** however little. A stone's
+  chance has a cheap upper bound without the noise, so on thin cover most can be turned away first, with the same
+  rocks left standing. That this is where the rings' time goes is a reading, not a profile.
+
+### Decisions
+
+Proposed here, to be taken with this design.
+
+| | decision | choice | why |
+|---|---|---|---|
+| K1 | Where grass is placed | On the GPU, by a compute shader, each frame | A finest chunk has 4,096 grass cells on Earth, sixteen times its cells for stones, and placing is already over its limit on the rings. It would be the project's first compute shader. The fallback is the forest's way, tiles of 64 tufts placed in the vertex shader, which costs more vertices |
+| K2 | How far grass reaches | 100 m, fading from 60 | A 0.35 m blade is 3 pixels tall there at 1080p |
+| K3 | What grass costs on the GPU | At most 1.5 ms at 1080p in open grassland, and a forest with grass and wind stays within its 7 | The narrow ring's forest has 0.2 ms left of its 7, so this holds only if the prepass goes (K4), or something else gives |
+| K4 | Ambient occlusion and anti-aliasing | Both on, and settled before the grass (H0). The user wants occlusion seen | They decide which passes grass needs, how thin a blade can be, and what is left of the GPU's time. Other post effects are M7h's |
+| K5 | What collides | One mesh a chunk, of its trunks and rocks, in place of the outline's pool of capsules | It rides on its chunk, so a rebase carries it, and is baked on a worker like the ground's own. Capsules cost the main thread a transform each and a physics sync |
+| K6 | Grass shadows | It receives them and casts none | Casting would draw it up to four times more. Its blades darken towards the root, and occlusion darkens the soil |
+| K7 | Where the grass meshes come from | An Editor script, as for the rocks | No licence, no download, and they can be made again |
+| K8 | Outrunning the terrain | The fly camera slows near the ground when chunks fall behind | Trees popping in by the chunk above 150–200 m/s (M7e, amendment 25). It is a tool's limit, not the terrain's |
+| K9 | What colour vegetation is | Its own, by biome. The soil under it is worked out so that the two average to the biome's colour | The user's review: plants are rarely the colour of the ground they grow from. The biome's colour stays what is tuned from the air |
+| K10 | The rings' far camera, branch `ring-far-camera` | Its own pull request, before step 1 | It changes how many cameras a ring is drawn with, which occlusion, anti-aliasing and grass all have to fit. It is built and tested, and only falls further behind main |
+
+### How it works
+
+#### H0 — The rings' far camera, then occlusion and anti-aliasing, before any grass
+
+**The far camera.** Near the ground on a ring the far plane is 200 km off, and the land and sea of the arch overhead
+are clipped. `FarCameraStack` cures it. `Docs/Far_Camera_Plan.md` has the design. Merged on 2026-12-31 (PR 43):
+
+- **Two cameras, not one.** This plan first leaned to a single camera with no far plane, as cheaper with the same
+  picture. That was wrong: Unity draws no sun shadows for such a camera, which nobody could see before there were
+  trees. It is gone.
+- **The far camera is drawn last,** against the near one's depth, with a renderer of its own that has no occlusion.
+- **The cost in a build** at 1080p: about nothing in a forest, 0.3 to 1.4 ms with the arch in view, and 0.5 to
+  0.9 ms of main thread.
+- **Occlusion the cheap way takes 1 to 3 ms off** the views measured on the rings, in the same build, because the
+  depth-normals prepass goes.
+- **Still open: a look in motion** by the user, climbing through the height where it switches off, 251 m on the
+  narrow ring and 351 m on the wide one, and a fast descent.
+
+`EarthStress` has the same limit: from the ground, mountains past 200 km are not drawn. The component could serve
+there too. It is not part of this.
+
+**Occlusion and anti-aliasing.**
+
+- **Occlusion, the cheap way first:** depth source, after the opaque pass. It darkens sunlight and haze as well as
+  the ambient, which is wrong in principle and may not matter within 100 m. The user judges it on Earth, among
+  rocks and in a forest, with radius and strength tuned by eye.
+- **If that looks dirty in sunlight,** the terrain, rock and tree shaders read it instead and it dims mostly the
+  ambient. That needs the prepass, so grass would be drawn twice.
+- **`SampleScene` keeps its look.** It shares `PC_Renderer`, so the stress scenes' cameras get a renderer of their
+  own, and its copy of the feature stays unseen as it is now.
+- **Anti-aliasing:** SMAA and 4× MSAA, compared by eye and by cost. Not TAA for now: it reuses the last frame, so
+  it needs motion vectors for everything the wind moves, and a rebase moves the whole world between two frames.
+
+#### H1 — A tuft belongs to a cell of the world
+
+A grass cell is a node of the depth whose width is nearest under 0.36 m: 0.30 on the planets and the wide ring,
+0.36 on the narrow ring, 0.23 in the terrarium. It holds at most one tuft. Whether it stands, where, which way
+round, how tall and what kind all come from a hash of the cell's own `NodeId`, computed in the shader, as with
+rocks and trees. So a tuft is the same one through every swap, rebase and visit.
+
+- **The chance** is 7.5 tufts a square metre times the grass density there. At 16 blades a tuft, full grassland
+  has about 120 blades a square metre close up.
+- **The density is `CoverFields`' grass,** worked out on the GPU from the climate, forest and height the chunk
+  already carries, and the drawn ground's slope. The biome classifier is already shared (`SonomaBiomes.hlsl`).
+  The slope differs a little from the cover's own, which nothing else depends on here.
+- **Plants share the cell.** A second threshold above the grass's gives a low broad-leaved plant, commoner in
+  forest and on wet ground, where grass is thin. That is the undergrowth.
+- **None** in the sea, on a beach or inside a boulder's or rock's base. The first two come from the cover. Rocks
+  are drawn over what stands in them, so the third needs nothing.
+
+#### H2 — The ground it stands on
+
+`ScatterPlaceJob` gets a third output, for the finest depths alone: the chunk's 33 × 33 vertices at 32 bytes each.
+Each has the position, the rise to the parent's ground there, the elevation, the normal, the climate, the forest
+and the wetness. It is a copy of samples the job already has, 34 KB a chunk, into one buffer with ranges, as
+the rocks' is.
+
+A tuft's foot is on the triangle its chunk draws, and moves to the parent's by `SonomaMorphFactorAt`, like
+everything else that stands on the ground (C4). Its colour's inputs come from the same three vertices.
+
+#### H3 — Placing and drawing
+
+1. The main thread picks the drawn chunks within reach and in view, about 90 on Earth and 240 on the narrow
+   ring before the view's cut, with `ScatterCullJob`'s planes.
+2. One indirect dispatch tests their cells: 60,000 to 150,000 in view, by scene. Those that stand are appended
+   to three lists by distance.
+3. Three indirect draws, one a level.
+
+| level | distance | triangles a blade |
+|---|---|---|
+| near | 0–12 m | 5 |
+| middle | 12–35 m | 3 |
+| far | 35–100 m | 1 |
+
+- **A blade is never thinner than 1.5 pixels,** or it would shimmer. Anti-aliasing (H0) may let that
+  come down. Past 7.5 m blades widen with distance, and their number falls to match, so they hide the same ground.
+  Full grassland then has about 140,000 blades and 250,000 triangles in view, by calculation.
+- **Which blades go** is by each one's own hash, a little at a time, so no ring shows where a level changes.
+- **Between 60 and 100 m** each tuft sinks into the ground at its own distance.
+- **One pass,** if occlusion goes the cheap way (H0). It is opaque, drawn after the terrain, and its depth goes into
+  the depth texture with the rest, so occlusion sees it.
+
+#### H4 — Plants and soil average to the ground's colour
+
+The biome's colour is what the ground looks like from further off, which is plants and soil together. So close up
+it is taken apart, and it has to add up again. This is what M7e does for forests (its F5 and F6), for something
+smaller.
+
+- **Plants have their own colour,** set by biome in `GrassSettings`: grass and undergrowth each, varied from tuft to
+  tuft and from dark root to light tip about that colour.
+- **The soil is worked out, not set.** Where vegetation hides a share C of the ground seen from above, the soil is
+  `(biome − C × plants) / (1 − C)`, in linear light. C comes from the density at that point, so bare ground keeps
+  the biome's colour and only the ground between plants turns to soil. The inspector shows the soil each biome
+  gets, and refuses a plant colour that would need an impossible one.
+- **How much is hidden depends on the angle.** From above, a good deal of soil shows. Along the ground, only plants
+  do. A small table baked from the tufts, by density and elevation, gives C, as the canopy's does.
+- **So the ground past 100 m depends on the angle too.** It is drawn as `C × plants + (1 − C) × soil` with the C of
+  the view there, darkened as the tufts darken each other. That is the biome's colour looking down, and nearer
+  the plants' towards the horizon, as real grassland is. It goes back to the plain biome colour by 5 km, as the
+  ground textures do, so the view from the air and from orbit does not change.
+- **Through the fade,** as tufts sink away between 60 and 100 m, the ground takes the plants' colour over the share
+  they no longer hide, so the mean holds all the way.
+- **Lit the same:** the ground's normal, bent a little by the blade's own, and the same sun, forest shade, ambient
+  and haze. Rocks settle with distance into this combined colour and not the soil's.
+- **Occlusion darkens the near ground alone,** since it ends at 100 m. The match is therefore made with it on.
+
+M7e found that the eye catches where the grain stops even when the mean is right, which is why the fade is 40 m
+long. A tuft's height and the share of plants are the biome's too: tall in savanna and grassland, short in tundra.
+`BiomeDefinition`'s grass density stays as it is.
+
+#### H5 — One wind
+
+`SonomaWind.hlsl` gives a wind at a point and a time, and grass and trees both read it.
+
+- **The gusts** are four sines travelling downwind, 30 to 200 m long. Each repeats within 1,024 m exactly, so
+  they take `_SonomaTextureOrigin` and a rebase moves none of them. The time's part is computed on the CPU in
+  double and wrapped, as the waves' is.
+- **The direction** is one world direction, the waves' own, laid flat on the ground's plane. On a planet it dies
+  away at the two points it is square to, so there is no seam and no spinning.
+- **Grass** bends from the root, by the square of the height, and keeps its length.
+- **Trees** lean by the square of the height, about 0.2 m at the top in a gust, each with its own time, and near
+  ones stir their branches a little. The foot does not move, so nothing leaves its collider. It fades out between
+  200 and 400 m, where 0.2 m is under a pixel.
+- **All of a tree's passes lean alike,** through the one function that places a tree. The culling spheres grow by
+  the lean.
+- **Zero strength is today's picture to the bit.** `TerrainRoot.WaveTimeOverride` stops this clock too, so tests
+  and captures hold still.
+
+#### H6 — What collides
+
+- **At landing,** a chunk at a collider depth keeps a short list on the CPU: each trunk's foot, up, radius and
+  height, and each rock's place, size, turn and variant. Stones, under 0.6 m, are left out.
+- **When it comes within 96 m of the camera,** a job turns the list into one mesh. A trunk is an eight-sided cone
+  to 0.6 of the tree's height. A boulder is its 320-triangle level and a rock its 80. A finest chunk on Earth
+  has at most 16 trees, so that is some hundreds of triangles, up to about as many as its ground.
+  `ColliderBakeJob` cooks it.
+- **It is attached** to one of 192 pooled colliders, a child of the chunk, one a frame at most. The chunk never
+  waits for it. It goes when the chunk is hidden or passes 110 m.
+- **In fast flight** the cap keeps the cost small, and some trunks near the camera are then not yet solid.
+- **What was hit** can be told: the triangle's number gives the entry in the list, so a game can ask which tree.
+- **Trunk radii** are measured by the canopy bake, one for each of the tile's 64 trees, and kept in its table.
+
+96 m is the NavMesh's reach. Past 59 m a tree can stand off its collider by what the ground morphs, at most about
+half a metre (Collision, `CLAUDE.md`).
+
+#### H7 — The NavMesh
+
+`CollectNavMeshSources` adds each attached mesh as a second source, marked not walkable, so agents go round
+trunks and do not climb boulders. Attaching or dropping one moves `TerrainChunk.ColliderVersion`, which already
+starts a rebuild. A build has more to voxelise, so its time is measured. The unexplained 0.3 s frames of M6d's
+NavMesh drives are looked at again here with the Profiler, since this adds to the same work.
+
+#### H8 — Walking
+
+F6 puts the fly camera on foot: 1.7 m up, 1.5 m/s, faster with shift, space to jump. It moves a capsule by
+casts against the colliders. Unity's `CharacterController` always stands along world Y, which is up only at a
+planet's pole. Gravity is along the surface's up, and the physics step stays off.
+
+#### H9 — The finish
+
+- **Rock placing.** Turn a stone away on its cheap bound before reading the patch noise: the same rocks to the
+  bit. If the narrow ring is still over 0.5 ms a chunk, read the patches from a world lattice of a few metres
+  instead, which moves some stones.
+- **The camera's speed (K8).** Within 500 m of the ground the fly camera's top speed falls as wanted chunks near
+  it go missing, and returns as they land. It starts from the measured 200 m/s, 150 on the narrow ring. The wheel
+  and shift cannot pass it, and a setting turns it off.
+- **Tuning.** Each of the other four scenes is looked at in five places: a coast, grassland, forest, a mountain
+  and a desert or tundra. Biomes and cover are shared, so a change is checked in all five.
+- **The allocation test that sometimes fails.** `GenerationScheduler`'s two bake lists start empty and grow when
+  many bakes land at once. They get their room at the start.
+
+### Settings
+
+`GrassSettings` (`Assets/Settings/Grass.asset`) and `WindSettings` (`Wind.asset`), named by `MacroLayerSettings`
+beside the forest, null for none. `ScatterSettings` gets the collider range, and `ForestSettings` a switch for
+solid trunks. `SampleScene` has none of them and stays as it is.
+
+### Budgets
+
+| | limit | expected |
+|---|---|---|
+| Main thread, all content, settled, median | 0.5 ms | 0.12–0.26 now; grass and colliders to add under 0.1 |
+| Main thread, all content, 200 m/s at 50 m, median | 0.5 ms | 0.17–0.28 now; the ground copies' upload to add a few hundredths |
+| Placing at 200 m/s, a chunk | 0.5 ms | 0.27–0.87 before M7g; about a quarter less on the narrow ring since step 1 (amendment 4), and the copy adds about 0.01 |
+| Chunks a second at 200 m/s | within 10% of none placed | −17% and −20% on the rings now |
+| GPU at 1080p, open grassland, grass alone | 1.5 ms (K3) | not known |
+| GPU at 1080p, worst forest, with grass and wind | 7 ms | 6.8 since step 1, with occlusion and anti-aliasing on (amendment 3), so 0.2 is left |
+| GPU at 1080p, occlusion and anti-aliasing | 1.0 ms over neither, set at step 1 | 0.6–1.0 (amendment 3) |
+| Memory, grass | 24 MB | 34 KB a chunk, so about 700 chunks |
+
+All in an IL2CPP development build. If grass is over, the levers are the 100 m, then the blades a tuft. If the
+forest is over, it is the grass density under trees, then the trees' level distances.
+
+### Steps
+
+Each leaves the project working and the suite green.
+
+0. **The rings' far camera** (H0): rebased onto main, checked with rocks and trees, the suite run, and the user's look
+   in motion. Its own pull request.
+1. **Occlusion and anti-aliasing** (H0), with the stones' cheap bound and the bake lists' room. A first look for the
+   user, on Earth. Measured in a build before and after, since K3 rests on it.
+2. **Grass on the ground:** the meshes, the settings, the ground copies, the compute shader and the draws, still
+   air. A second look.
+3. **Wind,** on grass and then trees. A third look.
+4. **Colliders,** the walk mode and the NavMesh. The user walks through a forest.
+5. **The other four scenes tuned,** and the camera's speed.
+6. **The measuring pass** in a build over all five scenes, and the docs. Then the user's judgement in play.
+
+### Tests
+
+- **Grass placement:** the shader's hash, density and tufts against a C# twin, through a probe on the GPU; the same
+  tufts whichever chunk carries them, on three topologies; none in the sea, on a beach or past the treeline.
+- **On the ground:** each foot within 1 cm of the drawn triangles, at any morph factor.
+- **The colour:** plants and soil together against the ground as it is drawn past 100 m, at 5°, 20°, 45° and 90° down,
+  in every grassy biome, within 3 levels of 255 on average, occlusion on. The mutation is grass over ground left
+  in the biome's colour. Bare ground, and all ground past 5 km, keep today's colour to the bit.
+- **The soil:** the C# against the shader, and every shipped biome's within range.
+- **Levels:** over a sweep of distances the ground hidden is constant to a few percent.
+- **Wind:** the same at a fixed point through a thousand rebases, with the float origin as the mutation; the foot of
+  a tree still; and zero strength the old picture to the bit.
+- **Colliders:** a ray at a trunk and at a boulder lands within 5 cm and 5% of its size of what is drawn; a ray
+  between trees reaches the ground; everything still true after a rebase; nothing left behind when a chunk goes;
+  and trunk radii against the tile.
+- **The NavMesh:** a path through a stand goes round every trunk, and without the second source it goes through one.
+- **Stones:** the same instances to the byte before and after the cheap bound.
+- **A warm frame allocates nothing,** with grass, wind and colliders on.
+
+New Burst jobs can change how others compile, so the whole suite runs after each (M7e, amendment 22).
+
+### What to watch
+
+- **Shimmer.** Thin bright things in motion, whatever the anti-aliasing. The 1.5 pixels is a guess to settle by eye.
+- **Occlusion on grass** can turn to noise, since a blade is thinner than what it samples.
+- **Grass on steep ground** seen side on can hide the slope's own shading.
+- **Two cameras.** Grass is placed for the terrain's camera, so the Scene view shows that camera's grass, as it
+  does the trees.
+- **The first compute shader.** If it does not run on some target, the scene must come up without grass and say so
+  once, not fail.
+
+**Done when** a walk through a forest collides and navigates, grass meets the ground with no edge the user notices,
+every stress scene has its content, and the performance figures in `CLAUDE.md` are current.
+
+### Amendments from building M7g
+
+**Step 1, 2026-12-31.** Figures are medians from an IL2CPP development build at 1080p on an RTX 3060 Ti.
+
+1. **Occlusion went the cheap way:** depth source, drawn after the opaque pass, radius 0.8 m, strength 1, on
+   `PC_StressRenderer`, renderer 2 of the pipeline asset, which the five stress scenes and `ContinentSandbox`
+   use. Six settings were compared in pictures: 0.3 m draws only thin lines, 2 m darkens the whole forest, and
+   strength 2 leaves black smears in the pines. The user judged it right on Earth, 2026-12-31.
+2. **URP's default pattern shimmers.** Blue noise changes every frame, for TAA to average, and we have none. With
+   the camera still, up to 20% of the pixels changed from one frame to the next, by up to 175 levels. The fixed
+   pattern (`AOMethod` 1) changes none and costs the same.
+3. **4× MSAA, not SMAA.** It was the nearest to a 32-sample picture in all nine views, and among rocks on Earth and
+   the narrow ring SMAA was further from it than no anti-aliasing at all. It costs up to 0.4 ms more than SMAA.
+   Occlusion and MSAA together cost 0.6–1.0 ms over neither. The depth-normals prepass they replace cost more than
+   that in a forest, and on three scenes less in the open:
+
+   | GPU, ms | Earth | small planet | ring | narrow ring | terrarium |
+   |---|---|---|---|---|---|
+   | in a forest, before | 8.27 | 6.95 | 6.67 | 9.03 | 6.64 |
+   | in a forest, now | 6.55 | 5.66 | 5.26 | 6.82 | 5.23 |
+   | open rocky ground, before | 3.88 | 3.74 | 4.43 | 5.17 | 4.40 |
+   | open rocky ground, now | 3.70 | 4.25 | 5.34 | 6.25 | 4.38 |
+
+   "Before" is main, whose occlusion was computed and never seen. **So three scenes pay 0.5–1.1 ms more in the
+   open,** which is where grass goes, and the narrow ring's forest has 0.2 ms left of its 7: K3 holds only just.
+4. **Stones are settled early** (`ScatterPlacement.Stands`): the patch noise is read only where it could change
+   the answer, and the same stones stand, to the bit. At 200 m/s a chunk's placing went from 0.220 to 0.194 ms on
+   Earth, 0.544 to 0.399 on the narrow ring and 0.257 to 0.203 in the terrarium, two flights each way. **That does
+   not yet show the rings under 0.5.** M7e's flights measured the narrow ring at 0.87 and the wide one at 0.53, on
+   other routes, and the wide ring was not flown here. Step 6 repeats M7e's flights.
+5. **The bake lists have room for 256 from the start,** so they do not grow in a warm frame.
+6. **The Mobile level lists its one renderer three times,** because a camera asking for a renderer the pipeline has
+   not got logs a warning every frame. It draws as before.
+7. **`SampleScene` keeps its look:** `PC_Renderer` unchanged, and MSAA off on its camera, since the pipeline's
+   sample count is every camera's.
+8. **No shader of ours reads URP's copy of the opaque picture** (`m_RequireOpaqueTexture`). Leaving it out changes
+   no pixel and saved at most 0.3 ms, mostly under 0.1, so it is left on.
+
+## M7h — The look as a whole
+
+In outline, from the user's notes of 2026-12-31: the picture looks flat; and from space the day side looks washed out
+and the night side oversaturated, where it should look more like Earth. It comes after M7g because it is judged on
+finished scenes. In this order, since each changes what the next is tuned on.
+
+**1. Relief in the ground's light.** Valleys are lit like ridges. Screen-space occlusion sees 0.3 m and cannot help
+there. The tint planned in `Docs/Atmosphere_Plan.md` ("Separate task — an ambient-occlusion tint on the ground") can.
+
+**2. Earth from space.** Both faults show in a rough calculation from Earth's shipped settings, looking straight
+down through the air, before tonemapping. It has single scattering only, and was not checked against a picture.
+Saturation is 0 for grey and 1 for a pure colour:
+
+| ground | its own | by day, sun overhead | by night |
+|---|---|---|---|
+| grassland | 0.42 | **0.15** | 0.50 |
+| desert | 0.45 | 0.21 | 0.55 |
+| rainforest | 0.48 | 0.55, but blue | 0.67 |
+
+- **By day the haze is too strong.** By itself it is a (0.18, 0.38, 0.63) sky blue over everything. The settings
+  scatter 1.5 times as much blue as the real air, and `SkyIntensity` multiplies that by 1.37. Both were tuned for a
+  blue sky from the ground, where they look right. Setting `SkyIntensity` to 1 barely helps.
+- **By night nothing takes the colour away.** The night ambient lights the ground evenly in full colour, with no haze
+  over it. It is there so that one can see at night on the ground, and from space it should hardly show.
+- **So both want to change with the camera's height,** and not everywhere: the sky seen from the ground, tuned by eye
+  with the user, stays as it is. Levers, to be tried on pictures side by side with photographs of Earth:
+  - the strength of the haze as seen from above the air;
+  - the night ambient, fading as the camera climbs, and greyer where it is dim, as eyes see;
+  - exposure and contrast by height, since one exposure now serves the ground at noon and a whole planet.
+- **The biomes' colours come last,** if the rest is not enough. M7g works its soil out from them, so a change there
+  carries through, but the plants' own colours would want another look.
+- **What this cannot give is clouds,** which cover about two thirds of the real Earth and are much of how it looks
+  from space. They would be a part of their own, and are not planned.
+- **All the worlds share the model.** Each has its own settings, so Earth is tuned first and the others are checked.
+  The tests that hold the shader to `AtmosphereModel` have to hold with whatever is added.
+
+**3. Post effects.** Colour grading, exposure, light shafts and depth of field, tuned once, from the ground and from
+orbit.
+
+**Done when** the user judges Earth from orbit, by day and by night, to look like Earth, the view from the ground has
+lost nothing, and hills read as hills at noon.
 
 ---
 
@@ -1494,9 +1870,9 @@ performance figures in `CLAUDE.md` are current.
 |---|---|---|
 | R1 tree identity, R2 trunk sink | M7a | done |
 | R5 a library of (key, seed) pairs at a set cell size | — | not needed: M7e places, turns and sizes each tree itself (F2) |
-| R4 far-field curves over density | M7f | backlog. M7e bakes the cover and colour itself (F5); the silhouette's height is still wanted |
+| R4 far-field curves over density | M7f | not needed while M7f is skipped. M7e bakes the cover and colour itself (F5) |
 | R6 trees jittered past the cell's and the tile's edge, to hide the grid | — | not needed, for the same reason; never sent |
-| R3 a sidecar per tile | M7g | backlog |
+| R3 a sidecar per tile | — | not needed: M7g measures the trunks from the tile itself (H6) |
 
 ## Risks
 
