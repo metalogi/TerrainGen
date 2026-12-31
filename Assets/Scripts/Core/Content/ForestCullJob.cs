@@ -8,8 +8,10 @@ namespace Sonoma.Core.Content
 {
     // Picks the tiles of trees that are drawn this frame, each at every level that one of its trees may be at:
     // a tree changes level at its own distance, and the shader keeps it at the one level that is its own
-    // (Docs/M7_Content_Plan.md, M7e, F7 and F8). Those near enough to cast a shadow into view go into a second
-    // set of groups, whichever way the camera faces, as the rocks do (ScatterCullJob).
+    // (Docs/M7_Content_Plan.md, M7e, F7 and F8). There are two sets of groups. The first is the trees near enough to
+    // cast a shadow into view, whichever way the camera faces, for the shadow map alone, and at CastFrom at the
+    // finest: a shadow does not show what the finest level has over the next, and every cascade draws them all.
+    // The second is the trees in view, for the picture. So a near tree in view is in both.
     //
     // Visible is the tiles' indices, group by group, with the chunk's sixteenths to draw in the top bits.
     [BurstCompile(CompileSynchronously = true)]
@@ -21,7 +23,7 @@ namespace Sonoma.Core.Content
         public float  Range;         // no tile that is further whole is drawn
         public float  ShadowReach;
         public float4 LodDistances;  // where each level ends; huge past the last
-        public int    Drawn, Levels;
+        public int    Drawn, Levels, CastFrom;
         [ReadOnly] public NativeArray<float4>         Planes;      // six, inward
         [ReadOnly] public NativeArray<int>            DrawnSlots;
         [ReadOnly] public NativeArray<float4>         Positions;   // chunks', render space, by slot
@@ -57,19 +59,18 @@ namespace Sonoma.Core.Content
                     float  distance = math.distance(at, Camera);
                     if ((t.Regions & part) == 0u || distance - t.Radius > Range) continue;
                     bool casts = distance - t.Radius < ShadowReach;
-                    if (!casts && !Inside(at, t.Radius)) continue;
+                    bool seen  = Inside(at, t.Radius);
+                    if (!casts && !seen) continue;
 
                     // From the level its nearest tree may still be at to the one its furthest may have reached.
                     int first = math.csum(math.select(int4.zero, new int4(1), distance - t.Radius > LodDistances));
                     int last  = math.csum(math.select(int4.zero, new int4(1), distance + t.Radius > LodDistances * (1f - ForestParams.SwapBand)));
-                    for (int level = first; level <= math.min(last, Levels - 1) && picked < Picked.Length; level++)
-                    {
-                        int group = level + (casts ? 0 : Levels);
-                        Picked[picked]      = (uint)i | part << IndexBits;
-                        PickedGroup[picked] = (byte)group;
-                        picked++;
-                        var a = Args[group]; a.instanceCount++; Args[group] = a;
-                    }
+                    last = math.min(last, Levels - 1);
+                    uint tile = (uint)i | part << IndexBits;
+                    if (casts)
+                        for (int level = math.max(first, CastFrom); level <= math.max(last, CastFrom); level++) Pick(tile, level, ref picked);
+                    if (seen)
+                        for (int level = first; level <= last; level++) Pick(tile, level + Levels, ref picked);
                 }
             }
 
@@ -90,6 +91,15 @@ namespace Sonoma.Core.Content
                 Args[PickedGroup[k]] = a;
             }
             Total[0] = picked;
+        }
+
+        void Pick(uint tile, int group, ref int picked)
+        {
+            if (picked >= Picked.Length) return;
+            Picked[picked]      = tile;
+            PickedGroup[picked] = (byte)group;
+            picked++;
+            var a = Args[group]; a.instanceCount++; Args[group] = a;
         }
 
         bool Inside(float3 centre, float radius)

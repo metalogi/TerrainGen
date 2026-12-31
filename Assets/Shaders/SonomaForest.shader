@@ -1,5 +1,5 @@
 // The forests' trees (Docs/M7_Content_Plan.md, M7e). TerrainForest draws every level of detail with one
-// indirect call for the tiles that cast shadows and one for the rest.
+// indirect call for the shadow map and one for the picture.
 //
 // Every pass places each tree through SonomaPlaceTree, on the ground its chunk draws, morphing with it. A
 // tree that does not stand, or stands in a part of the chunk that something else draws, is put outside the
@@ -49,11 +49,11 @@ Shader "Sonoma/Forest"
             float  density;
         };
 
-        Stood Stand(Attributes i)
+        Stood Stand(Attributes i, uint finest = 0u)
         {
             InitIndirectDrawArgs(0);
             uint id = (uint)(i.tree.x + 0.5);
-            SonomaTree t = SonomaPlaceTree(_ForestVisible[GetIndirectInstanceID_Base(i.instance)], id & 63u, id >> 6);
+            SonomaTree t = SonomaPlaceTree(_ForestVisible[GetIndirectInstanceID_Base(i.instance)], id & 63u, id >> 6, finest);
             Stood o;
             o.stands     = t.stands;
             o.up         = t.up;
@@ -89,10 +89,10 @@ Shader "Sonoma/Forest"
                 float3 positionWS : TEXCOORD0;
                 half3  sun        : TEXCOORD1;      // what the shadow map may take away
                 half3  rest       : TEXCOORD2;      // the ambient, and the haze's own light
-                // For the forest's own shade, where there is no shadow map: the density that shades, the height up the tree and
-                // the sun's sine. The one part taken at the fragment: a crown has a vertex at its foot and one at
+                // For the forest's own shade, where there is no shadow map: the density, the height up the tree, the
+                // sun's sine and how much of the shade is seen. The one part taken at the fragment: a crown has a vertex at its foot and one at
                 // its top, and the shade is no straight line between them.
-                float3 shade      : TEXCOORD3;
+                float4 shade      : TEXCOORD3;
             };
 
             Varyings Vert(Attributes i)
@@ -113,7 +113,7 @@ Shader "Sonoma/Forest"
                                              dist, SONOMA_FRAGMENT_STEPS, T);
                 float3 toLight = SonomaLightDirection(at, ml.direction);
                 float  facing  = saturate(dot(s.normalWS, toLight));
-                o.shade = float3(s.density * SonomaForestShadeSeen(-ray / max(dist, 1e-6), toLight), i.tree.y, SonomaCanopySine(toLight, s.up, s.ground));
+                o.shade = float4(s.density, i.tree.y, SonomaCanopySine(toLight, s.up, s.ground), SonomaForestShadeSeen(-ray / max(dist, 1e-6), toLight));
                 o.sun  = albedo * ml.color * SonomaSunLight(at, s.up, ml.direction) * T * facing;
                 o.rest = albedo * ml.color * SonomaAmbient(s.normalWS, s.up, at, ml.direction) * T
                        + (air + (1.0 - T) * _SonomaAirNight.rgb) * ml.color;
@@ -128,8 +128,8 @@ Shader "Sonoma/Forest"
                     float4 shadowCoord = float4(0, 0, 0, 0);
                 #endif
                 Light ml = GetMainLight(shadowCoord, i.positionWS, half4(1, 1, 1, 1));
-                float sunlit = SonomaHasForest() ? SonomaForestTreeSun(i.shade.x, saturate(i.shade.y), i.shade.z) : 1.0;
-                return half4(i.sun * SonomaForestShadow(ml.shadowAttenuation, i.positionWS, sunlit) + i.rest, 1);
+                float sunlit = SonomaHasForest() ? SonomaForestTreeSun(i.shade.x, i.shade.w, saturate(i.shade.y), i.shade.z) : 1.0;
+                return half4(i.sun * SonomaForestSoften(SonomaForestShadow(ml.shadowAttenuation, i.positionWS, sunlit)) + i.rest, 1);
             }
             ENDHLSL
         }
@@ -152,7 +152,7 @@ Shader "Sonoma/Forest"
 
             float4 ShadowVert(Attributes i) : SV_POSITION
             {
-                Stood s = Stand(i);
+                Stood s = Stand(i, (uint)(_ForestCastFrom + 0.5));
                 #if _CASTING_PUNCTUAL_LIGHT_SHADOW
                     float3 lightDir = normalize(_LightPosition - s.positionWS);
                 #else

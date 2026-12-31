@@ -55,6 +55,22 @@ namespace Sonoma.Systems.Configuration
         [Tooltip("How far past the shadow distance (ScatterSettings) trees still cast shadows, in metres, for a low sun.")]
         [Min(0f)]
         public float ShadowMargin = 40f;
+        [Tooltip("The finest level that casts shadows: a finer tree casts this one's. 0 for its own. Every cascade of the " +
+                 "shadow map draws all the near trees, so the finest level is dear there and shows the least.")]
+        [Range(0, 4)]
+        public int ShadowLevel = 0;
+        [Tooltip("The share of a tree's sunlight that its own branches take, for where there is no shadow map to say. " +
+                 "0 for a tree that is one cone. The tile's own: WhitePineTests.TheTreesShadeThemselves measures it.")]
+        [Range(0f, 1f)]
+        public float OwnShade = 0f;
+        [Tooltip("How dark the shadows on the trees are, near and far alike: 1 for the sun wholly blocked, 0 for none. " +
+                 "The ground under them and everything else keep theirs.")]
+        [Range(0f, 1f)]
+        public float ShadowStrength = 1f;
+        [Tooltip("The last share of the shadow distance over which a forest's shadows blend into its mean shade. " +
+                 "0 for the pipeline's own fade.")]
+        [Range(0f, 1f)]
+        public float ShadowBlend = 0f;
         [Tooltip("Room for this many tiles on the resident chunks, 1.1 KB each. Rounded up to a power of two. Past it, " +
                  "chunks come up bare and a warning says so; the peak is logged when the terrain shuts down.")]
         [Range(64, 65536)]

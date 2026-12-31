@@ -168,10 +168,11 @@ namespace Sonoma.Tests
         static int LevelOf(float away, float own, float4 lods) => math.csum(math.select(int4.zero, new int4(1), away >= lods * (1f - ForestParams.SwapBand * own)));
 
         // The culling against the plain rule, tile by tile: each tile that is to be drawn, at every level one of
-        // its trees may be at and no other, once each, with its chunk's share, and in the half that casts shadows
-        // or the half that does not; over a sweep of distances from the camera to past the range.
+        // its trees may be at and no other, once each, with its chunk's share: in the half for the picture if it is
+        // in view, and in the half for the shadow map if it is near, there at castFrom at the finest; over a sweep of
+        // distances from the camera to past the range.
         [Test]
-        public void EveryTileIsDrawnAtItsTreesLevels()
+        public void EveryTileIsDrawnAtItsTreesLevels([Values(0, 1)] int castFrom)
         {
             const int Slots = 60, PerSlot = 16, N = Slots * PerSlot, Levels = 5;
             const float Range = 1270f, Reach = 90f;
@@ -185,14 +186,14 @@ namespace Sonoma.Tests
             using var regions = new NativeArray<uint>(Enumerable.Range(0, Slots).Select(s => s % 3 == 0 ? 0x0033u : ForestPlacement.AllRegions).ToArray(), Allocator.TempJob);
             using var tiles   = new NativeArray<ForestCullTile>(Enumerable.Range(0, N).Select(i => new ForestCullTile
                 { Centre = rng.NextFloat3(-80f, 80f), Radius = 30f, Regions = 1u << i % 16 }).ToArray(), Allocator.TempJob);
-            using var picked  = new NativeArray<uint>(2 * N, Allocator.TempJob);
-            using var group   = new NativeArray<byte>(2 * N, Allocator.TempJob);
-            using var visible = new NativeArray<uint>(2 * N, Allocator.TempJob);
+            using var picked  = new NativeArray<uint>(4 * N, Allocator.TempJob);
+            using var group   = new NativeArray<byte>(4 * N, Allocator.TempJob);
+            using var visible = new NativeArray<uint>(4 * N, Allocator.TempJob);
             using var args    = new NativeArray<GraphicsBuffer.IndirectDrawIndexedArgs>(2 * Levels, Allocator.TempJob);
             using var total   = new NativeArray<int>(1, Allocator.TempJob);
             new ForestCullJob
             {
-                Camera = 0f, Range = Range, ShadowReach = Reach, LodDistances = lods, Drawn = drawn.Length, Levels = Levels, Planes = planes, DrawnSlots = drawn,
+                Camera = 0f, Range = Range, ShadowReach = Reach, LodDistances = lods, Drawn = drawn.Length, Levels = Levels, CastFrom = castFrom, Planes = planes, DrawnSlots = drawn,
                 Positions = where, Ranges = ranges, Regions = regions, Tiles = tiles, Picked = picked, PickedGroup = group, Visible = visible, Args = args, Total = total,
             }.Run();
 
@@ -223,15 +224,15 @@ namespace Sonoma.Tests
                             levels.Add(LevelOf(math.max(d - 30f + 0.1f * k, 0f), own, lods));
                 for (int g = 0; g < 2 * Levels; g++)
                 {
-                    bool here = levels.Contains(g % Levels) && casts == g < Levels;
-                    Assert.AreEqual(here, got.Contains((i, g)), $"tile {i}, {d} m off, level {g % Levels}");
+                    bool here = g < Levels ? casts && levels.Any(l => math.max(l, castFrom) == g) : inside && levels.Contains(g - Levels);
+                    Assert.AreEqual(here, got.Contains((i, g)), $"tile {i}, {d} m off, level {g % Levels}, {(g < Levels ? "shadow" : "picture")}");
                     if (here) seen[g]++;
                 }
                 if (levels.Count > 1) twice++;
             }
             Assert.Greater(twice, 0);
-            // Whatever is near enough for the first level is near enough to cast.
-            Assert.Greater(seen[0], 0); for (int l = 1; l < Levels; l++) Assert.Greater(seen[Levels + l], 0, $"nothing at level {l}");
+            Assert.Greater(seen[castFrom], 0); for (int l = 0; l < castFrom; l++) Assert.AreEqual(0, seen[l]);
+            for (int l = 0; l < Levels; l++) Assert.Greater(seen[Levels + l], 0, $"nothing at level {l}");
             Assert.Greater(beyond, 0); Assert.Greater(elsewhere, 0);
         }
 
@@ -449,8 +450,7 @@ namespace Sonoma.Tests
             Assert.AreEqual(0, forest.DrawnTrees().Count); Assert.AreEqual(0, forest.Resident); Assert.AreEqual(0, forest.Trees); Assert.AreEqual(0, forest.BufferUsed);
         }
 
-        // Through the camera: trees change the picture, and the same trees whichever half of the groups draws
-        // them, but for their shadows.
+        // Through the camera: trees change the picture, and the same trees whether or not they cast shadows.
         [Test]
         public void TheTreesAreDrawn()
         {
@@ -467,9 +467,9 @@ namespace Sonoma.Tests
                 tree++;
                 if (ScatterJobTests.Distance(near[i], bare[i]) <= 4) missing++;
             }
-            TestContext.WriteLine($"{w.Root.Scatter.Forest.Trees} trees on {tree} pixels of {far.Length}; {missing} missing from the half that casts");
+            TestContext.WriteLine($"{w.Root.Scatter.Forest.Trees} trees on {tree} pixels of {far.Length}; {missing} missing when all cast");
             Assert.Greater(tree, far.Length / 50, "no trees in the picture");
-            Assert.Less(missing, tree / 20, "the two halves draw different trees");
+            Assert.Less(missing, tree / 20, "casting a shadow takes trees out of the picture");
         }
 
         // No room is one warning and bare chunks, and settings that cannot be used an error, with the rocks as
@@ -493,12 +493,12 @@ namespace Sonoma.Tests
             }
         }
 
-        // The stress scenes and their sandbox share one forest, at the depths and ranges the plan gives (E2),
+        // The stress scenes and their sandbox share one forest, the white pines, at the depths and ranges the plan gives (E2),
         // whose levels change inside the range. SampleScene has none.
         [Test]
         public void TheStressScenesHaveTheirForest()
         {
-            var forest = Shipped;
+            var forest = AssetDatabase.LoadAssetAtPath<ForestSettings>("Assets/Settings/ForestBoreal.asset");
             foreach (string scene in new[] { "Earth", "SmallPlanet", "Ringworld", "NarrowRing", "Terrarium", "Sandbox" })
                 Assert.AreSame(forest, AssetDatabase.LoadAssetAtPath<MacroLayerSettings>($"Assets/Settings/{scene}Macro.asset").Forest, scene);
             Assert.IsNull(AssetDatabase.LoadAssetAtPath<TerrainSettings>("Assets/Settings/TerrainSettings.asset").Macro, "SampleScene has a macro layer");

@@ -32,6 +32,9 @@ TEXTURE3D(_SonomaForestCrowns);                     // how high the forest stand
 float4 _SonomaForestParams;                         // (the table's density of a full forest, where the far band starts,
                                                     //  1 / its width, how far up the crowns' sides face)
 float4 _SonomaForestEye;                            // the camera the trees are culled for, render space
+float4 _SonomaForestShade;                          // (the share of a tree's sunlight that its own branches take,
+                                                    //  the last share of the shadow distance that its shadows blend out over,
+                                                    //  how much of the shadow on a tree is left out)
 float4 _SonomaForestCrown[SONOMA_CROWN_STEPS];      // the crowns' colour, foot to top, linear
 float4 _SonomaForestBiomes[8];                      // by biome slot, the trees' tint and size
 
@@ -63,9 +66,13 @@ float SonomaForestSun(float density, float height, float sine)
 // 0.65 of the density it takes is a compromise and not a fit. Against the shadow map's own pictures less is
 // better (0.5 leaves the forest 2.5% too dark, 0.65 3.7%, 1.15 7.2%), where a ray trace of the tile asks for
 // about 1.15. Why the two differ is not known (Docs/M7_Content_Plan.md, M7e, amendment 13).
-float SonomaForestTreeSun(float density, float height, float sine)
+//
+// A tree of stacked plates does stand in its own shade, whatever stands round it, and _SonomaForestShade.x is
+// the share of its sunlight that takes (ForestSettings.OwnShade). `seen` is SonomaForestShadeSeen's, which goes for
+// that shade too, and which the density here is not yet times.
+float SonomaForestTreeSun(float density, float seen, float height, float sine)
 {
-    return SonomaForestSun(density * 0.65, height, sine);
+    return SonomaForestSun(density * seen * 0.65, height, sine) * (1.0 - _SonomaForestShade.x * seen);
 }
 
 // What is left of the shade for an eye that looks along the sunbeams, times the density: whatever hides the
@@ -75,6 +82,10 @@ float SonomaForestShadeSeen(float3 toEye, float3 toLight)
 {
     return 1.0 - exp(-2.6 * distance(toEye, toLight));
 }
+
+// The shadow on a tree as it is drawn, from the shadow map or the rule above alike, so that near and far stay
+// one tone (ForestSettings.ShadowStrength). Not for the ground under it.
+float SonomaForestSoften(float shadow) { return lerp(shadow, 1.0, _SonomaForestShade.z); }
 
 // How far through the far band a point is, 0..1, from the eye the trees are culled for: not the camera of
 // the pass, which a shadow pass may not have, and which in the Scene view is another. And what is left there
@@ -102,11 +113,23 @@ float SonomaForestLeft(float band)
 
 #if defined(_SONOMA_SKY) && defined(SONOMA_SKY_INCLUDED)
     // The main light's shadow in a forest: the shadow map's, and as URP fades that out the forest's own,
-    // which is its mean. `shadow` is GetMainLight's, already 1 where it has faded.
+    // which is its mean. `shadow` is GetMainLight's, already 1 where it has faded. URP's fade is a few metres
+    // wide, over which a forest's hard shadows go flat in a line, so it can start earlier here
+    // (ForestSettings.ShadowBlend), as far as there is shade to go over to: open ground keeps URP's.
     float SonomaForestShadow(float shadow, float3 positionWS, float sunlit)
     {
         #if defined(MAIN_LIGHT_CALCULATE_SHADOWS)
-            return max(shadow - GetMainLightShadowFade(positionWS) * (1.0 - sunlit), 0.0);
+            float fade = GetMainLightShadowFade(positionWS), lit = max(shadow - fade * (1.0 - sunlit), 0.0);
+            [branch] if (_SonomaForestShade.y > 0.0)
+            {
+                // How far through the shadow distance: the fade is d^2 z + w, and 1 at its end.
+                float3 away  = positionWS - _WorldSpaceCameraPos;
+                float  share = sqrt(dot(away, away) * _MainLightShadowParams.z / max(1.0 - _MainLightShadowParams.w, 1e-6));
+                float  early = smoothstep(1.0 - _SonomaForestShade.y, 1.0, share) * saturate(4.0 * (1.0 - sunlit));
+                float  map   = saturate((shadow - fade) / max(1.0 - fade, 1e-3));
+                lit = lerp(map, sunlit, max(early, fade));
+            }
+            return lit;
         #else
             return shadow * sunlit;
         #endif
@@ -219,7 +242,7 @@ float SonomaForestLeft(float band)
         float  pixel = distance(positionWS, _WorldSpaceCameraPos) * max(2.0 / (abs(UNITY_MATRIX_P._m11) * _ScreenParams.y), 0.0009);
         float3 grain = crowns ? SonomaForestCrowns(wood.density, all, pixel, positionWS, up, ground, toEye, toLight) : (float3)0.0;
         crown *= max(1.0 + grain.y, 0.0);
-        float  sunlit = SonomaForestTreeSun(wood.density * SonomaForestShadeSeen(toEye, toLight), all.y, SonomaCanopySine(toLight, up, ground));
+        float  sunlit = SonomaForestSoften(SonomaForestTreeSun(wood.density, SonomaForestShadeSeen(toEye, toLight), all.y, SonomaCanopySine(toLight, up, ground)));
         return float4(crown * (sun * (facing * sunlit * max(1.0 + grain.x, 0.0)) + light * SonomaAmbient(up * _SonomaForestParams.w, up, at, toSun)),
                       saturate((all.x - left) / max(1.0 - left, 1e-3) * (1.0 + grain.z)));
     }
@@ -256,6 +279,7 @@ StructuredBuffer<ForestTile> _ForestTiles;
 StructuredBuffer<uint>       _ForestVisible;    // tile 16 bits, the chunk's sixteenths to draw 16
 StructuredBuffer<float4>     _ForestChunks;     // the chunk in render space, and its depth
 float4 _ForestLods;                             // where each level ends, metres
+float  _ForestCastFrom;                         // the finest level that casts shadows (ForestSettings.ShadowLevel)
 float4 _ForestWiden;                            // how much wider levels 1 to 4 are, seen from overhead
 
 float SonomaForestMetres(uint packed) { return ((int)(packed & 0xFFFFu) - 32768) * 0.002; }
@@ -282,7 +306,8 @@ uint SonomaTreeLevel(float away, float own)
 // The one place that says where a tree is. Its ground morphs, from its chunk's own surface to the
 // chunk's parent's, by the chunk's own factor there. In the far band it shrinks away. A tile is drawn at
 // every level that one of its trees is at (ForestCullJob), and a tree stands in only the one that is its own.
-SonomaTree SonomaPlaceTree(uint entry, uint tree, uint level)
+// `finest` is for the shadow map, where a tree of a finer level stands as that one.
+SonomaTree SonomaPlaceTree(uint entry, uint tree, uint level, uint finest = 0u)
 {
     uint       index  = entry & 0xFFFFu;
     ForestTile t      = _ForestTiles[index];
@@ -308,7 +333,7 @@ SonomaTree SonomaPlaceTree(uint entry, uint tree, uint level)
     float standing = SonomaForestStanding(own, SonomaForestBand(o.at));
     float3 toEye  = _SonomaForestEye.xyz - o.at;
     float  away   = length(toEye), sine = dot(toEye, t.up) / max(away, 1e-3);
-    o.stands = o.stands && standing > 0.0 && SonomaTreeLevel(away, other) == level;
+    o.stands = o.stands && standing > 0.0 && max(SonomaTreeLevel(away, other), finest) == level;
     o.wide   = 1.0 + (level > 0u ? _ForestWiden[(level - 1u) & 3u] : 0.0) * sine * sine;
     o.size = ((r.look >> 8) & 255u) / 100.0 * standing;
     o.tint = float3(r.ground & 127u, (r.ground >> 7) & 127u, (r.ground >> 14) & 63u) * (2.0 / float3(127.0, 127.0, 63.0));

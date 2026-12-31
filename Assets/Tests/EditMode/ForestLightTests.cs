@@ -193,7 +193,7 @@ namespace Sonoma.Tests
         static float Levels(float3 a, float3 b) => math.csum(math.abs(a - b)) / 3f;
 
         // Looking at the wood from so far off and so many degrees down.
-        static void Look(ScatterJobTests.World w, double wood, double distance, double down, bool sunBehind)
+        internal static void Look(ScatterJobTests.World w, double wood, double distance, double down, bool sunBehind)
         {
             double a = math.radians(down);
             w.Stand(wood, distance * math.sin(a), 0.0);
