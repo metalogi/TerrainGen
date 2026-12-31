@@ -120,8 +120,11 @@ namespace Sonoma.Core.Quadtree
             public float        MinHeight, MaxHeight;
         }
 
-        readonly Dictionary<NodeId, Baking> _baking      = new Dictionary<NodeId, Baking>();
-        readonly List<NodeId>               _bakesLanded = new List<NodeId>();
+        // Room from the start: grown on demand, a frame long after start-up allocates when more bakes
+        // wait or land at once than ever before.
+        const int BakeRoom = 256;
+        readonly Dictionary<NodeId, Baking> _baking      = new Dictionary<NodeId, Baking>(BakeRoom);
+        readonly List<NodeId>               _bakesLanded = new List<NodeId>(BakeRoom);
 
         readonly List<Request>                _heap     = new List<Request>();
         // Where each queued node sits in _heap, maintained by every swap. It is what makes

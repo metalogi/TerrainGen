@@ -231,7 +231,7 @@ MonoBehaviour:
   m_RequiresOpaqueTextureOption: 2
   m_CameraType: 0
   m_Cameras: []
-  m_RendererIndex: -1
+  m_RendererIndex: 2
   m_VolumeLayerMask:
     serializedVersion: 2
     m_Bits: 1
@@ -296,6 +296,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Sonoma.Core::Sonoma.Core.Rendering.FarCameraStack
   Terrain: {fileID: 1981064310}
+  RendererIndex: 1
 --- !u!1 &410087039
 GameObject:
   m_ObjectHideFlags: 0

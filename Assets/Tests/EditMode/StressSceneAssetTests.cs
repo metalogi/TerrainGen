@@ -1,6 +1,7 @@
 using System.Globalization;
 using NUnit.Framework;
 using UnityEditor;
+using UnityEngine.Rendering.Universal;
 using Sonoma.Core.Surface;
 using Sonoma.Systems.Configuration;
 using static Sonoma.Tests.StressSceneTests;
@@ -194,6 +195,42 @@ namespace Sonoma.Tests
                     Assert.IsFalse(scene.Contains($"\n{body}:"), $"{path} has a {body}, which needs the physics step");
             }
             Assert.Greater(scenes, 5, "the scenes were not found");
+        }
+
+        // Occlusion and anti-aliasing (M7g, step 1). The stress scenes draw with PC_StressRenderer, whose
+        // occlusion is drawn onto the finished picture from its depth: no shader of ours reads it, so the
+        // other way is unseen, and taking it from normals draws the world a second time. Its pattern is the
+        // fixed one, because the other changes every frame and shimmers. 4x MSAA comes from the pipeline.
+        // SampleScene keeps its look: PC_Renderer as it was, and no MSAA.
+        [Test]
+        public void TheStressScenesShowTheirOcclusion()
+        {
+            const string PC = "Assets/Settings/PC_RPAsset.asset", Mobile = "Assets/Settings/Mobile_RPAsset.asset";
+            var pc = AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>(PC);
+            Assert.AreEqual(4, pc.msaaSampleCount);
+            Assert.AreEqual("PC_Renderer", pc.rendererDataList[0].name);
+            Assert.AreEqual("PC_StressRenderer", pc.rendererDataList[2].name);
+            // A camera asking for a renderer the pipeline has not got logs a warning every frame.
+            Assert.AreEqual(pc.rendererDataList.Length, AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>(Mobile).rendererDataList.Length);
+
+            SerializedProperty Occlusion(int renderer, string field)
+            {
+                Assert.AreEqual(1, pc.rendererDataList[renderer].rendererFeatures.Count);
+                return new SerializedObject(pc.rendererDataList[renderer].rendererFeatures[0]).FindProperty("m_Settings." + field);
+            }
+            Assert.IsTrue(Occlusion(2, "AfterOpaque").boolValue, "occlusion no shader reads");
+            Assert.AreEqual(0, Occlusion(2, "Source").intValue, "occlusion from normals, which draws the world twice");
+            Assert.AreEqual(1, Occlusion(2, "AOMethod").intValue, "a pattern that changes every frame");
+            Assert.Greater(Occlusion(2, "Intensity").floatValue, 0f);
+            Assert.IsFalse(Occlusion(0, "AfterOpaque").boolValue, "SampleScene's look has changed");
+
+            foreach (string scene in new[] { "EarthStress", "SmallPlanetStress", "RingworldStress", "NarrowRingStress", "TerrariumStress", "ContinentSandbox", "SampleScene" })
+            {
+                bool sample = scene == "SampleScene";
+                string data = System.IO.File.ReadAllText($"Assets/Scenes/{scene}.unity");
+                Assert.AreEqual(sample ? "-1" : "2", SceneConfig.Field(data, "m_RendererIndex", @"(-?\d+)"), scene);
+                Assert.AreEqual(sample ? "0" : "1", SceneConfig.Field(SceneConfig.Camera(scene), "m_AllowMSAA", @"(\d)"), scene);
+            }
         }
     }
 }

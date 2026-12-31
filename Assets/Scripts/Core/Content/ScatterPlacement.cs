@@ -135,14 +135,36 @@ namespace Sonoma.Core.Content
         // 0..1), which is there because that is. A steep slope sheds both.
         public static double Chance(in ScatterLayer layer, in ScatterLattice lattice, in ScatterSite site, in double3 surfacePoint, float near)
         {
-            double cover = math.saturate(site.Cover[layer.Field]);
-            double holds = 1.0 - math.smoothstep(layer.SlopeStart, layer.SlopeEnd, site.Slope);
-            if (near >= Buried || !(cover * holds > 0.0)) return 0.0;
-            double alone = cover * math.exp2((double)layer.ValleyDensity * site.Valley);
-            if (layer.PatchStrength > 0f && lattice.PatchOctaves > 0)
-                alone *= math.lerp(1.0 - layer.PatchStrength, 1.0, Patch(lattice, surfacePoint));
-            return layer.Chance * holds * (alone + (double)layer.GroupDensity * near);
+            if (!Terms(layer, site, near, out double holds, out double alone)) return 0.0;
+            return ChanceIn(layer, holds, alone, near, Patched(layer, lattice) ? Patch(lattice, surfacePoint) : 1.0);
         }
+
+        // Whether the candidate stands: Threshold < Chance to the bit, without the patch noise wherever
+        // the thick of a patch would not carry it or the ground between patches already does. The noise is
+        // most of a stone's cost. Each step from the patch to the chance only rises with it, rounding
+        // included, so the two ends bound every value between.
+        public static bool Stands(in ScatterLayer layer, in ScatterLattice lattice, in ScatterSite site, in double3 surfacePoint, float near, double threshold)
+        {
+            if (!Terms(layer, site, near, out double holds, out double alone)) return threshold < 0.0;
+            if (threshold >= ChanceIn(layer, holds, alone, near, 1.0)) return false;
+            if (!Patched(layer, lattice) || threshold < ChanceIn(layer, holds, alone, near, 0.0)) return true;
+            return threshold < ChanceIn(layer, holds, alone, near, Patch(lattice, surfacePoint));
+        }
+
+        static bool Patched(in ScatterLayer layer, in ScatterLattice lattice) => layer.PatchStrength > 0f && lattice.PatchOctaves > 0;
+
+        static bool Terms(in ScatterLayer layer, in ScatterSite site, float near, out double holds, out double alone)
+        {
+            double cover = math.saturate(site.Cover[layer.Field]);
+            holds = 1.0 - math.smoothstep(layer.SlopeStart, layer.SlopeEnd, site.Slope);
+            alone = 0.0;
+            if (near >= Buried || !(cover * holds > 0.0)) return false;
+            alone = cover * math.exp2((double)layer.ValleyDensity * site.Valley);
+            return true;
+        }
+
+        static double ChanceIn(in ScatterLayer layer, double holds, double alone, float near, double patch) =>
+            layer.Chance * holds * (alone * math.lerp(1.0 - layer.PatchStrength, 1.0, patch) + (double)layer.GroupDensity * near);
 
         // 1 in the thick of a patch and 0 between them: the same patches for every layer, so that where
         // one has gathered they all have.
