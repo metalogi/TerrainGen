@@ -19,7 +19,7 @@ namespace Sonoma.Core.Content
         public long   Ticks;         // the job's own time (ProfilerUnsafeUtility.Timestamp)
     }
 
-    // Stands every layer's rocks on one chunk (Docs/M7_Content_Plan.md, M7d). It runs after the chunk is
+    // Stands every layer's rocks on one chunk (Docs/M7_Content_Plan.md, M7d), and then its trees (M7e). It runs after the chunk is
     // uploaded, over the samples the chunk was built from, so it never holds the chunk back.
     [BurstCompile(CompileSynchronously = true)]
     public struct ScatterPlaceJob : IJob
@@ -52,6 +52,13 @@ namespace Sonoma.Core.Content
         public NativeArray<ScatterCullInstance> Cull;
         [WriteOnly] public NativeArray<ScatterPlaced>       Placed;
 
+        // The trees, with room for Forest.Tiles of them. Nothing is read or written without a forest.
+        public ForestParams                            Forest;
+        public NativeArray<ForestTree>                 Trees;       // 64 to a tile, by the mesh's own number
+        public NativeArray<ForestTile>                 Tiles;
+        public NativeArray<ForestCullTile>             TileCull;
+        [WriteOnly] public NativeArray<ForestPlaced>   Planted;
+
         // What one layer has to be known over, for the chunk's own things and for the company of those that
         // reach into it from outside.
         struct Need
@@ -59,7 +66,7 @@ namespace Sonoma.Core.Content
             public bool    Carried, Any;       // whether the chunk carries the layer; whether it is wanted at all
             public double4 Box;                // (u, v) from, then to, on the chunk's quad and past its edges
             public bool    Centres;            // whether another layer gathers round it,
-            public float   Reach;              // how many sizes away at most,
+            public float   Reach;              // how many sizes away at most it tells,
             public double4 Serves;             // and where that one has to be known
             public int     First, Count;       // its standing things, among the centres
         }
@@ -152,7 +159,7 @@ namespace Sonoma.Core.Content
                         Fine = fine, Elevation = elevation, Coarse = coarse, Size = across,
                         FineNormal = ScatterPlacement.PackNormal(fineNormal), CoarseNormal = ScatterPlacement.PackNormal(coarseNormal),
                         Climate = Biomes.PackClimate(site.Climate.x, site.Climate.y),
-                        Bits = ScatterInstance.Pack(Slot, l, c.Turn),
+                        Bits = ScatterInstance.Pack(Slot, l, c.Turn, Forest.Enabled ? site.Cover.x : 0f),
                     };
                     float3 centre = 0.5f * (fine + coarse);
                     // A mesh is about a unit across; its furthest point is within 1.5 of its base, sunk
@@ -176,6 +183,7 @@ namespace Sonoma.Core.Content
                 Count = count, Centre = count > 0 ? 0.5f * (lo + hi) : 0f, Radius = count > 0 ? 0.5f * math.distance(lo, hi) : 0f,
                 Ticks = ProfilerUnsafeUtility.Timestamp - started,
             };
+            if (Forest.Enabled) Planted[0] = Plant(ref sites, needs, centres.AsArray());
         }
 
         // How far round the chunk each layer has to be known. A stone stands because of a rock that may lie
@@ -187,9 +195,14 @@ namespace Sonoma.Core.Content
             var needs = new NativeArray<Need>(Layers.Length, Allocator.Temp);
             double2 middle = 0.5 * new double2(Node.UMin + Node.UMax, Node.VMin + Node.VMax);
             SurfaceMath.SurfaceTangents(Surface, Node.Quad, SurfaceMath.SurfacePoint(Surface, Roots[Node.Quad], middle.x, middle.y), out du, out dv);
+            bool trees = Forest.Tiles(Node.Depth) > 0;
             for (int l = Layers.Length - 1; l >= 0; l--)
             {
                 var layer = Layers[l];
+                // No tree stands in a boulder, which may lie on the next chunk.
+                if (trees && layer.SizeMax > Forest.ClearOf)
+                    needs[l] = Known(needs[l], new double4(Node.UMin, Node.VMin, Node.UMax, Node.VMax), ScatterPlacement.BuriedWithin,
+                                     ScatterPlacement.BuriedWithin * layer.SizeMax, du, dv);
                 var need  = needs[l];
                 need.Carried = Node.Depth >= layer.MinDepth;
                 if (need.Carried)
@@ -201,17 +214,26 @@ namespace Sonoma.Core.Content
                 needs[l] = need;
                 if (!need.Any || layer.Around < 0) continue;
 
-                var centre = needs[layer.Around];
-                // A tenth over, for how the grid's scale changes from the chunk's middle to its edge.
-                double2 out2 = 1.1 * ScatterPlacement.Extent(du, dv, ScatterPlacement.Reach(layer, Layers[layer.Around].SizeMax, 1f));
-                var box = new double4(need.Box.xy - out2, need.Box.zw + out2);
-                centre.Box     = centre.Any     ? Union(centre.Box, box)         : box;
-                centre.Serves  = centre.Centres ? Union(centre.Serves, need.Box) : need.Box;
-                centre.Reach   = math.max(centre.Reach, layer.GroupReach);
-                centre.Any     = centre.Centres = true;
-                needs[layer.Around] = centre;
+                // As far as company goes, or as far as a rock buries what is under it if that is further.
+                float  most  = Layers[layer.Around].SizeMax;
+                double reach = math.max(ScatterPlacement.Reach(layer, most, 1f), (double)ScatterPlacement.BuriedWithin * most);
+                needs[layer.Around] = Known(needs[layer.Around], need.Box, math.max(layer.GroupReach, ScatterPlacement.BuriedWithin), reach, du, dv);
             }
             return needs;
+        }
+
+        // The need of a layer that something over this box asks after, from metres away at most, which is
+        // that many of the largest one's sizes. A tenth over, for how the grid's scale changes from the
+        // chunk's middle to its edge.
+        static Need Known(Need centre, double4 over, float sizes, double metres, in double3 du, in double3 dv)
+        {
+            double2 out2 = 1.1 * ScatterPlacement.Extent(du, dv, metres);
+            var box = new double4(over.xy - out2, over.zw + out2);
+            centre.Box    = centre.Any     ? Union(centre.Box, box)     : box;
+            centre.Serves = centre.Centres ? Union(centre.Serves, over) : over;
+            centre.Reach  = math.max(centre.Reach, sizes);
+            centre.Any    = centre.Centres = true;
+            return centre;
         }
 
         static double4 Union(double4 a, double4 b) => new double4(math.min(a.xy, b.xy), math.max(a.zw, b.zw));
@@ -252,7 +274,8 @@ namespace Sonoma.Core.Content
             {
                 var c = centres[g];
                 if (c.Quad != Node.Quad) { across = true; continue; }
-                double2 reach = 1.01 * ScatterPlacement.Extent(c.Du, c.Dv, math.max(ScatterPlacement.Reach(layer, c.Size, c.Company), 0.35 * c.Size));
+                double2 reach = 1.01 * ScatterPlacement.Extent(c.Du, c.Dv, math.max(ScatterPlacement.Reach(layer, c.Size, c.Company),
+                                                                                      (double)ScatterPlacement.BuriedWithin * c.Size));
                 int2 lo = math.max((int2)math.floor((new double2(c.U, c.V) - reach) * span) - at, 0);
                 int2 hi = math.min((int2)math.floor((new double2(c.U, c.V) + reach) * span) - at, size - 1);
                 for (int y = lo.y; y <= hi.y; y++)
@@ -278,6 +301,204 @@ namespace Sonoma.Core.Content
                                                  ScatterPlacement.Distance(centres[g], cell.Quad, cell.Thing.U, cell.Thing.V, point)));
                 cells[k] = cell;
             }
+        }
+
+        // -- The trees -------------------------------------------------------
+
+        // Stands the chunk's trees, a tile at a time (ForestPlacement). A chunk of the tile's depth or
+        // above holds whole tiles; a deeper one holds its own cells of one.
+        ForestPlaced Plant(ref Sites sites, NativeArray<Need> needs, NativeArray<ScatterCentre> centres)
+        {
+            long started = ProfilerUnsafeUtility.Timestamp;
+            var  planted = new ForestPlaced();
+            if (Forest.Tiles(Node.Depth) == 0 || !MayHoldTrees(ref sites)) { planted.Ticks = ProfilerUnsafeUtility.Timestamp - started; return planted; }
+
+            // The chunk's cells, and the corners of the blocks of 4 x 4 that the stands are read at.
+            int down  = Forest.CellDepth - Node.Depth, side = down >= 0 ? 1 << down : 1;
+            var first = down >= 0 ? new int2(Node.X, Node.Y) << down : new int2(Node.X, Node.Y) >> -down;
+            int2 block = first >> 2;
+            int  blocks = math.max(side >> 2, 1);
+            var stands = new NativeArray<double>((blocks + 1) * (blocks + 1), Allocator.Temp, NativeArrayOptions.UninitializedMemory);
+            for (int k = 0; k < stands.Length; k++) stands[k] = double.NaN;
+            var buried = Buried(needs, centres, first, side);
+
+            float3 lo = float.MaxValue, hi = float.MinValue;
+            int2 fromTile = first >> 3, toTile = (first + side - 1) >> 3;
+            for (int ty = fromTile.y; ty <= toTile.y; ty++)
+            for (int tx = fromTile.x; tx <= toTile.x; tx++)
+            {
+                var tile = new NodeId(Node.Quad, Forest.TileDepth, tx, ty);
+                int stood = PlantTile(ref sites, tile, first, side, block, blocks, stands, buried, planted.Tiles);
+                if (stood == 0) continue;
+                var c = TileCull[planted.Tiles];
+                lo = math.min(lo, c.Centre - c.Radius);
+                hi = math.max(hi, c.Centre + c.Radius);
+                planted.Trees += stood;
+                planted.Tiles++;
+            }
+            if (planted.Tiles > 0) { planted.Centre = 0.5f * (lo + hi); planted.Radius = 0.5f * math.distance(lo, hi); }
+            planted.Ticks = ProfilerUnsafeUtility.Timestamp - started;
+            return planted;
+        }
+
+        // Whether any lattice point under the chunk has forest, or lies where a tree looks for itself.
+        bool MayHoldTrees(ref Sites sites)
+        {
+            float low = float.MaxValue, high = float.MinValue;
+            for (int y = 0; y <= sites.Side; y++)
+            for (int x = 0; x <= sites.Side; x++)
+            {
+                var s = Point(ref sites, Node.Quad, sites.X0 + x, sites.Y0 + y);
+                if (s.Cover.x > 0f) return true;
+                low  = math.min(low, s.Height);
+                high = math.max(high, s.Height);
+            }
+            ShoreBand(out double from, out double to);
+            return high > from && low < to;
+        }
+
+        // The heights between which the lattice, wider apart than a beach, cannot say what grows.
+        void ShoreBand(out double from, out double to)
+        {
+            from = Macro.Cover.SeaLevel + Macro.Cover.ForestShoreClear - Forest.ShoreBand;
+            to   = Macro.Cover.SeaLevel + Macro.Cover.ForestShoreFull  + Forest.ShoreBand;
+        }
+
+        int PlantTile(ref Sites sites, in NodeId tile, int2 first, int side, int2 block, int blocks, NativeArray<double> stands,
+                      NativeArray<bool> buried, int index)
+        {
+            var root = Roots[Node.Quad];
+            int from = index * ForestTile.Trees;
+            for (int k = 0; k < ForestTile.Trees; k++) Trees[from + k] = default;
+
+            // About the middle of what the chunk has of it.
+            double2 a = math.max(new double2(tile.UMin, tile.VMin), new double2(Node.UMin, Node.VMin));
+            double2 b = math.min(new double2(tile.UMax, tile.VMax), new double2(Node.UMax, Node.VMax));
+            double2 mid = 0.5 * (a + b);
+            SurfaceMath.SurfaceFrame(Surface, root, mid.x, mid.y, out double3 middle, out float3 up);
+            SurfaceMath.SurfaceTangents(Surface, Node.Quad, middle, out double3 du, out _);
+            float3 along = (float3)math.normalize(du);
+            var header = new ForestTile { Up = up, East = math.normalize(along - up * math.dot(along, up)), Slot = (uint)Slot };
+            Ground(mid.x, mid.y, out header.Origin, out header.Elevation, out _, out _);
+            float3 north = header.North;
+            double area  = ForestPlacement.TileArea(Surface, root, tile, Forest);
+            ShoreBand(out double shoreFrom, out double shoreTo);
+
+            int    stood = 0;
+            uint   regions = 0u;
+            float  largest = 0f;
+            float3 lo = float.MaxValue, hi = float.MinValue;
+            int2 c0 = math.max(new int2(tile.X, tile.Y) << 3, first), c1 = math.min(new int2(tile.X + 1, tile.Y + 1) << 3, first + side);
+            for (int y = c0.y; y < c1.y; y++)
+            for (int x = c0.x; x < c1.x; x++)
+            {
+                if (buried[(y - first.y) * side + x - first.x]) continue;
+                var t = ForestPlacement.Candidate(new NodeId(Node.Quad, Forest.CellDepth, x, y), Forest);
+                if (side == 1 && !(t.U >= Node.UMin && t.U < Node.UMax && t.V >= Node.VMin && t.V < Node.VMax)) continue;
+
+                var   site    = SiteAt(ref sites, Node.Quad, t.U, t.V);
+                float density = site.Cover.x;
+                if (site.Height <= shoreFrom) continue;
+                if (site.Height < shoreTo)
+                {
+                    // By the sea a tree goes by its own ground. First what could stand here at the most.
+                    double most = math.saturate(Biomes.Classify(site.Climate.x, site.Climate.y, Macro).Blend(Macro.Cover.Forest) * (1.0 + Macro.Cover.WetForest));
+                    if (!(most > 0.0) || t.Threshold >= area * math.saturate(most + Forest.StandStrength + Macro.Cover.ClearingStrength)) continue;
+                    var own = SurfaceSite.At(new MacroMapReader(MacroTexels, MacroDrainage), Macro, Params, Node.Quad, t.U, t.V,
+                                             SurfaceMath.SurfacePoint(Surface, root, t.U, t.V), Forest.MaxDepth, Params.MaxOctave(Forest.MaxDepth), false);
+                    density = own.Cover.x;
+                }
+                if (!(density > 0f) || t.Threshold >= ForestPlacement.MostChance(density, area, Forest)) continue;
+                double noise = Forest.StandOctaves > 0 ? Stand(root, x, y, t, block, blocks, stands) : 0.0;
+                if (t.Threshold >= ForestPlacement.Chance(density, noise, area, Forest)) continue;
+
+                Ground(t.U, t.V, out float3 fine, out _, out float3 normal, out float3 coarse);
+                float3 away  = fine - header.Origin, n = new float3(math.dot(normal, header.East), math.dot(normal, north), math.dot(normal, up));
+                float3 at    = new float3(math.dot(away, header.East), math.dot(away, north), math.dot(away, up));
+                float  rise  = math.dot(coarse - fine, up);
+                float4 look  = Forest.Look(Biomes.Classify(site.Climate.x, site.Climate.y, Macro));
+                float  size  = math.min(t.Size * look.w, ForestTree.MostSize);
+                int    region = ForestPlacement.Region(Node, t.U, t.V);
+                Trees[from + ForestPlacement.MeshTree(tile, x, y, Forest)] =
+                    ForestTree.Pack(at, rise, t.Turn, size, Forest.CanopyDensity(density, look.w), region, look.xyz * (1f + Forest.Vary * (2f * t.Shade - 1f)), -n.xy / math.max(n.z, 0.2f));
+                regions |= 1u << region;
+                largest  = math.max(largest, size);
+                lo = math.min(lo, new float3(at.xy, at.z + math.min(rise, 0f)));
+                hi = math.max(hi, new float3(at.xy, at.z + math.max(rise, 0f)));
+                stood++;
+            }
+            if (stood == 0) return 0;
+
+            Tiles[index] = header;
+            float half = 0.5f * Forest.Top * largest;
+            TileCull[index] = new ForestCullTile
+            {
+                Centre = header.Local(0.5f * (lo + hi) + new float3(0f, 0f, half)), Regions = regions,
+                Radius = 0.5f * math.distance(lo, hi) + math.length(new float2(Forest.Reach * largest, half)),
+            };
+            return stood;
+        }
+
+        // The stands' noise at a tree, between the corners of its block of cells.
+        double Stand(in RootQuad root, int x, int y, in ForestCandidate t, int2 block, int blocks, NativeArray<double> stands)
+        {
+            double  span = 1L << (Forest.CellDepth - 2);
+            int2    at   = new int2(x, y) >> 2, i = at - block;
+            double2 f    = new double2(t.U, t.V) * span - at;
+            double  s    = math.lerp(Corner(root, at, i, blocks, stands),                  Corner(root, at + new int2(1, 0), i + new int2(1, 0), blocks, stands), f.x);
+            double  n    = math.lerp(Corner(root, at + new int2(0, 1), i + new int2(0, 1), blocks, stands), Corner(root, at + 1, i + 1, blocks, stands), f.x);
+            return math.lerp(s, n, f.y);
+        }
+
+        double Corner(in RootQuad root, int2 at, int2 i, int blocks, NativeArray<double> stands)
+        {
+            int k = i.y * (blocks + 1) + i.x;
+            if (double.IsNaN(stands[k]))
+            {
+                double span = 1L << (Forest.CellDepth - 2);
+                stands[k] = ForestPlacement.Stands(SurfaceMath.SurfacePoint(Surface, root, at.x / span, at.y / span), Forest);
+            }
+            return stands[k];
+        }
+
+        // Which of the chunk's cells have their tree in a boulder.
+        NativeArray<bool> Buried(NativeArray<Need> needs, NativeArray<ScatterCentre> centres, int2 first, int side)
+        {
+            var    buried = new NativeArray<bool>(side * side, Allocator.Temp);
+            double span   = 1L << Forest.CellDepth;
+            for (int l = 0; l < Layers.Length; l++)
+            {
+                if (!(Layers[l].SizeMax > Forest.ClearOf)) continue;
+                for (int g = needs[l].First; g < needs[l].First + needs[l].Count; g++)
+                {
+                    var    c      = centres[g];
+                    double within = (double)ScatterPlacement.BuriedWithin * c.Size;
+                    int2   lo = 0, hi = side - 1;
+                    if (c.Quad == Node.Quad)
+                    {
+                        double2 reach = 1.01 * ScatterPlacement.Extent(c.Du, c.Dv, within), at = new double2(c.U, c.V);
+                        lo = math.max((int2)math.floor((at - reach) * span) - first, 0);
+                        hi = math.min((int2)math.floor((at + reach) * span) - first, side - 1);
+                    }
+                    for (int y = lo.y; y <= hi.y; y++)
+                    for (int x = lo.x; x <= hi.x; x++)
+                    {
+                        var t = ForestPlacement.Candidate(new NodeId(Node.Quad, Forest.CellDepth, first.x + x, first.y + y), Forest);
+                        double3 point = c.Quad == Node.Quad ? default : SurfaceMath.SurfacePoint(Surface, Roots[Node.Quad], t.U, t.V);
+                        if (ScatterPlacement.Distance(c, Node.Quad, t.U, t.V, point) < within) buried[y * side + x] = true;
+                    }
+                }
+            }
+            return buried;
+        }
+
+        // The ground this chunk draws at a place, and what its parent does.
+        void Ground(double u, double v, out float3 fine, out float elevation, out float3 normal, out float3 coarse)
+        {
+            double gx = (u * Node.Span - Node.X) * (Resolution - 1), gy = (v * Node.Span - Node.Y) * (Resolution - 1);
+            ScatterPlacement.Ground(BasePoints, BaseNormals, Heights, Anchor, Resolution + 2, gx, gy, out fine, out elevation, out normal);
+            ScatterPlacement.Ground(CoarsePoints, CoarseNormals, CoarseHeights, Anchor, ChunkMeshLayout.CoarseGridSize(Resolution),
+                                    0.5 * gx, 0.5 * gy, out coarse, out _, out _);
         }
 
         // How far off a thing is still drawn, and where it is in the arrays. Furthest first, and in the

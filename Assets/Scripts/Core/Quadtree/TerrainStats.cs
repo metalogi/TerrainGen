@@ -31,6 +31,14 @@ namespace Sonoma.Core.Quadtree
         public double ScatterPlaceMs;
         public float  ScatterMs;
 
+        // The forest (M7e): tiles and trees on resident chunks and tiles drawn, the buffer's use and size in
+        // tiles, 0 for no forest, the chunks planted with the workers' time in them, and the main thread's
+        // time last frame, which is part of the scatter's.
+        public int    ForestTiles, ForestTrees, ForestDrawn, ForestUsed, ForestCapacity;
+        public long   ForestPlaced;
+        public double ForestPlaceMs;
+        public float  ForestMs;
+
         // Rebases of the world origin this session, from the scene's WorldOriginSystem.
         public int Rebases;
 

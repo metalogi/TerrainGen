@@ -22,3 +22,5 @@ MonoBehaviour:
   Forest: 0
   Grass: 0.05
   Rock: 0.45
+  TreeTint: {r: 1.7, g: 1.35, b: 0.8, a: 1}
+  TreeSize: 0.6

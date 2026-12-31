@@ -311,41 +311,47 @@ namespace Sonoma.Core.Surface
                 throw new ArgumentOutOfRangeException(nameof(edge),
                     "SurfaceMath.CubeEdgeLink: edge must be South, East, North or West.");
 
-            return (face * 4 + (int)edge) switch
+            // Each link is one number, face, edge and reversed, because Burst got a switch of EdgeLinks wrong:
+            // with ForestCrownJob in the assembly (M7e) it read four of the reversed flags the wrong way round,
+            // in ErosionGraphJob, under safety checks. MacroMapsTests.ErosionGraphJobMatchesTheManagedGraph
+            // is what noticed.
+            const int Reversed = 32;
+            int link = (face * 4 + (int)edge) switch
             {
                 //                                     face 0 (+X)
-                0  => new EdgeLink(3, Edge.East,  true),
-                1  => new EdgeLink(5, Edge.West,  false),
-                2  => new EdgeLink(2, Edge.East,  false),
-                3  => new EdgeLink(4, Edge.East,  false),
+                0  => 3 | (int)Edge.East << 3 | Reversed,
+                1  => 5 | (int)Edge.West << 3,
+                2  => 2 | (int)Edge.East << 3,
+                3  => 4 | (int)Edge.East << 3,
                 //                                     face 1 (-X)
-                4  => new EdgeLink(3, Edge.West,  false),
-                5  => new EdgeLink(4, Edge.West,  false),
-                6  => new EdgeLink(2, Edge.West,  true),
-                7  => new EdgeLink(5, Edge.East,  false),
+                4  => 3 | (int)Edge.West << 3,
+                5  => 4 | (int)Edge.West << 3,
+                6  => 2 | (int)Edge.West << 3 | Reversed,
+                7  => 5 | (int)Edge.East << 3,
                 //                                     face 2 (+Y)
-                8  => new EdgeLink(4, Edge.North, false),
-                9  => new EdgeLink(0, Edge.North, false),
-                10 => new EdgeLink(5, Edge.North, true),
-                11 => new EdgeLink(1, Edge.North, true),
+                8  => 4 | (int)Edge.North << 3,
+                9  => 0 | (int)Edge.North << 3,
+                10 => 5 | (int)Edge.North << 3 | Reversed,
+                11 => 1 | (int)Edge.North << 3 | Reversed,
                 //                                     face 3 (-Y)
-                12 => new EdgeLink(5, Edge.South, true),
-                13 => new EdgeLink(0, Edge.South, true),
-                14 => new EdgeLink(4, Edge.South, false),
-                15 => new EdgeLink(1, Edge.South, false),
+                12 => 5 | (int)Edge.South << 3 | Reversed,
+                13 => 0 | (int)Edge.South << 3 | Reversed,
+                14 => 4 | (int)Edge.South << 3,
+                15 => 1 | (int)Edge.South << 3,
                 //                                     face 4 (+Z)
-                16 => new EdgeLink(3, Edge.North, false),
-                17 => new EdgeLink(0, Edge.West,  false),
-                18 => new EdgeLink(2, Edge.South, false),
-                19 => new EdgeLink(1, Edge.East,  false),
+                16 => 3 | (int)Edge.North << 3,
+                17 => 0 | (int)Edge.West << 3,
+                18 => 2 | (int)Edge.South << 3,
+                19 => 1 | (int)Edge.East << 3,
                 //                                     face 5 (-Z)
-                20 => new EdgeLink(3, Edge.South, true),
-                21 => new EdgeLink(1, Edge.West,  false),
-                22 => new EdgeLink(2, Edge.North, true),
-                23 => new EdgeLink(0, Edge.East,  false),
+                20 => 3 | (int)Edge.South << 3 | Reversed,
+                21 => 1 | (int)Edge.West << 3,
+                22 => 2 | (int)Edge.North << 3 | Reversed,
+                23 => 0 | (int)Edge.East << 3,
                 _  => throw new InvalidOperationException(
                           "SurfaceMath.CubeEdgeLink: unreachable; face and edge are validated above."),
             };
+            return new EdgeLink(link & 7, (Edge)(link >> 3 & 3), (link & Reversed) != 0);
         }
 
         public static Edge Opposite(Edge e) => (Edge)(((int)e + 2) & 3);

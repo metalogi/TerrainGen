@@ -9,13 +9,13 @@ M6 it is several pieces of work, so it lands in parts, each its own branch, in t
 | **M7b** | Biome library and cover fields | Decides what grows where. It moves the terrain and its pins, so it goes before anything is tuned to them |
 | **M7c** | Ground materials | Textures and detail normals per biome, with rock, beach and snow |
 | **M7d** | The scatter system, with rocks | The production form of the spike, proved on the simplest content |
-| **M7e** | Near forests | Tiles masked by the density field, with variants, tint and shadows |
+| **M7e** | Near forests | Trees by the density field, the light under them, and the far ground in their colour |
 | **M7f** | Far forests | The canopy as terrain, and the hand-over to it. The hardest visual problem in M7 |
 | **M7g** | Ground cover, collision, finish | Grass, colliders the NavMesh sees, the measuring pass, tuning by eye |
 
 M7c needs only M7b, so it can run beside M7d. M7f needs M7b and M7e.
 
-This document plans M7a in detail and the rest in outline. Each gets its full section when it starts.
+This document plans M7a to M7e in detail and the rest in outline. Each gets its full section when it starts.
 
 **Prerequisite.** Main at 6aca971 or later, which has all of M6. `ocean-c` changes the selector and the
 scheduler, as M7d does, so those two must not be open at once.
@@ -37,7 +37,7 @@ to be settled.
 | D3 | Textures | A CC0 library, not procedural | taken; Poly Haven, in M7c |
 | D4 | Scenes | Tune on `EarthStress`, then carry to the other four stress scenes. `SampleScene` keeps its look and its heights | taken |
 | D5 | What the vertex carries for biomes | The climate, not the weights (C1) | settled in M7b: 0.14 ms at 4K |
-| D6 | Where the forest hands over to the shell | 1.5–2 km | M7f, from M7a's figures |
+| D6 | Where the forest hands over to the far ground | 0.7–1.3 km by scene | proposed in M7e (E2); was 1.5–2 km |
 | D7 | Where rock meshes come from | Four, made by an Editor script (`RockMeshMaker`), so there is no licence to keep and they can be made again | settled in M7d |
 
 ## Ground rules
@@ -841,35 +841,521 @@ Built on branch `m7-scatter`, off main at 38f9208.
 
 ## M7e — Near forests
 
-**What lands**
+Written in full on 2026-12-29, before building it. Branch `m7-near-forests`, off main at 71472f8.
 
-1. **Masks** from forest density: each cell's bit is the density at the cell against a threshold hashed from
-   the tile. They are cached by tile and built in their own jobs (see item 5 above).
-2. **A library:** about a dozen seeds of the full key, turned by quarter turns. Request R5 lets one batch do
-   it at each scene's cell size.
-3. **Variation:** height, tint and lean by tree, with climate deciding the range. Trees shrink towards the
-   treeline, and carry snow in the tundra (the user's suggestion). Other species by biome come after M7f.
-4. **Tile depth per scene,** from the outline's table: 18 on Earth, 16, 15, 12 and 8.
-5. **Shadows** within the shadow distance, and a darker forest floor beyond it. The two have to blend: in
-   the spike the user saw shadows appear only close up.
-6. **The far edge's colour,** M7f's first item, brought forward: without it the forest pops in at the
-   cut-off (M7a, amendment 14). It has to be the average of the trees and ground it replaces, from above
-   as well as along the horizon, and in every biome (amendment 15).
-7. **The grid hidden.** The user suggests letting trees jitter a little past the tile's boundary. The
-   generator keeps each tree inside its cell, so this is a request to it (R6) or an offset by tree at
-   placement. Either way two tiles must not put trees on one spot.
-8. **Softer LOD transitions,** which the user could see in the spike.
+### What lands
 
-**Done when** forests follow the density image, tile edges cannot be found from the air, and the frame and
-throughput budgets hold in a 200 m/s flight over full forest.
+1. **Trees on all five stress scenes,** standing where the forest density says, out to 0.7–1.3 km by scene.
+2. **Light under and in the forest** that does not change where the shadow map ends.
+3. **The ground past the trees in the forest's own mean colour,** from any angle, out to orbit.
+4. **No visible grid, and softer LOD swaps.**
+
+The canopy's height past the trees is M7f. Colliders are M7g.
+
+### What was checked before writing this
+
+A script rasterised a forest of the real tile's trees, 32 × 32 of Earth's 5 m cells, along the view and along
+the sun. It is geometry only: no shader, no haze, one tile. The figures below come from it unless they say
+otherwise.
+
+- **From straight above, a full forest hides only 40–50% of its ground.** That is why the spike's edge showed
+  most from above: over half of what is seen there is floor, and the spike's floor was bare, unshaded ground.
+- **One table is enough.** The share of ground hidden, by density and by the view's elevation, serves three
+  uses. On a slope it is read at the angle whose tangent is `tan e − s`, with s the ground's rise towards
+  the viewer. That came within 0.045 on the slopes tried.
+- **The same table gives the light.** A sunbeam hits a crown exactly where a viewer in the sun would see one.
+  So the floor's sunlit share is `1 − cover(density, sun)`. At height h of a tree, 0 to 1, it is
+  `1 − cover(density × (1 − h)², sun)`, since that is the share of the crowns still above it. Side on to the
+  sun, against traced shadows, at density 0.8 and a sun 40° up:
+
+  | height in the tree | 0.1 | 0.3 | 0.5 | 0.7 | 0.9 | floor seen |
+  |---|---|---|---|---|---|---|
+  | traced | 0.57 | 0.63 | 0.80 | 0.92 | 0.98 | 0.32 |
+  | the rule | 0.43 | 0.62 | 0.79 | 0.93 | 0.99 | 0.34 |
+
+  It leaves out one thing: with the sun behind the viewer, shadows hide behind the trees that cast them, and
+  the forest is brighter than the rule says.
+- **The far colour then matches the trees,** over three densities, three slopes, two suns and five bearings.
+  Both sides use the rule above. Mean / worst difference in display levels of 255, before haze:
+
+  | view | bare ground, temperate | far colour, temperate | bare ground, tundra's | far colour, tundra's |
+  |---|---|---|---|---|
+  | 90° down | 10 / 20 | 0.6 / 1.8 | 20 / 38 | 0.5 / 1.3 |
+  | 60° | 11 / 28 | 0.8 / 5.0 | 23 / 50 | 0.8 / 2.8 |
+  | 35° | 13 / 39 | 1.4 / 8.7 | 30 / 78 | 1.4 / 8.0 |
+  | 20° | 16 / 41 | 3.2 / 21 | 37 / 84 | 3.7 / 19 |
+
+  The large errors are all on ground falling away from the viewer at nearly the angle of view. On level ground,
+  at 20° and 35°, the worst is 3.1.
+- **Snow on the tundra's trees has nothing to stand on any more.** The user suggested it when tundra was
+  near-white. Since M7b tundra is brown and has no forest, and wherever trees grow ice is at most 2% of the
+  ground's colour. Snowy trees would stand on brown ground (see E4).
+
+### Decisions
+
+Proposed here, to be taken with this design.
+
+| | decision | choice | why |
+|---|---|---|---|
+| E1 | How many tiles | One, the full tile at seed 0 that the spike used | Each tree is placed, turned and sized by itself (F2), so 64 trees do the work of a library. More are more draws and no new code |
+| E2 | How far trees reach | 1,270 m on the planets, 917 on the wide ring, 1,099 on the narrow one, 737 in the terrarium | Where the next depth of chunk takes over. One depth further doubles the range and holds four times the tiles: 28,000 on Earth against 7,200 |
+| E3 | Shadow distance | Stays 50 m | Past it the forest's shade is the rule above, which has the same mean. The setting is project-wide, `SampleScene` included. Try 100–150 m by eye once that is in |
+| E4 | Snow on trees | Not in M7e | See above. If wanted, first give tundra's coldest ground some snow, and then the trees by the same rule |
+| E5 | Pines outside the pine biomes | Kept (D2), with tint and size by biome | Savanna and rainforest get pines of another green and size until there are other trees |
+
+E2 replaces D6's 1.5–2 km. A 9 m tree at 1,270 m is 6.6 pixels tall at 1080p, and at 737 m 11.
+
+### How it works
+
+#### F1 — A cell holds one tree, and the cell is the world's
+
+A forest cell is a node three depths below the tile: 5 m on Earth. Whether its tree stands, where, which way
+round and how large come from a hash of the cell's own `NodeId`, as a rock's do.
+
+- **It stands if its threshold is under the density at it.** The density is `CoverFields`' forest, read on the
+  scatter's lattice, which the same job has already filled for the rocks. That settles the cost the outline
+  feared ("What has changed", item 5): there is no mask to cache.
+- **Trees gather in stands.** A noise of 120 m and 60 m moves the chance by `4 f (1 − f)`, so full forest and
+  bare ground are left alone and the mean stays the density, which is what the far ground draws. It is read
+  two depths above the cell, so one evaluation serves 16 trees.
+- **Trees are as dense everywhere on a cube face.** A node by a face's edge has down to 0.71 of the area of one
+  at its middle, so the chance is cut by the tile's own area against the nominal. Rocks could be a third denser
+  there and nobody would see it. A forest's far colour would.
+- **No tree stands in a boulder.** Boulders are placed first, reach further than trees everywhere, and `Near`
+  already says where one buries what is under it. This meets the scatter's known edge case, a reach under about
+  a third of the centre's size, over which chunks can disagree. `Needs` has to reach at least as far as `Near`
+  buries, and that is fixed first. Rocks, at most 2 m across, are left alone.
+- **No tree stands on a beach or in the sea.** `CoverSettings` gets a shore range for forest alone, 6 to 14 m
+  above the sea, since beach ends at 6. It moves no height, and grass and rock keep their range. The lattice's
+  points are 38 m apart on Earth, too far to follow a shoreline, so a cell whose lattice height is near the sea
+  reads its own full-detail height (`HeightAtPoint`), and only such a cell pays for it.
+
+#### F2 — A tile is a bag of 64 trees, and each is put where its own cell says
+
+The tile stays as the unit that is culled and drawn, because one draw of 64 trees costs far less than 64. But
+nothing in the mesh says where a tree stands. The shader takes each vertex about its tree's base, sizes it,
+turns it about the up by the tree's own angle, and sets it on the tree's own ground.
+
+- **The grid goes.** A tree is placed over the middle 0.9 of its cell, and not 0.44 of it as the generator
+  does. For evenly spread offsets the strength left at the grid's own spacing is
+  `(sin πj / πj)²`: 0.50 at the generator's 0.44, and 0.012 at 0.9. Tiles have no edge of their own left to
+  see. Trunks stay at least a tenth of a cell apart, so no two trees share a spot.
+- **The repeat goes.** Which of the mesh's 64 trees a cell gets is its bit XOR six bits of the tile's hash,
+  which is still one each. With its own turn and size, no tile looks like the next.
+- **R5 and R6 are not needed,** and are withdrawn (see "Requests").
+- **Trees that do not stand** collapse to a point, as in the spike. A tile with none is not kept.
+
+A tree is 16 bytes, against the spike's 32: its place from the tile's corner at 2 mm, the rise from its own
+chunk's ground to the parent's, turn, size, tint, density and the slope of the ground. A tile's header holds its
+corner, axes, elevation, depth, slot and quadrants. With 7,200 tiles resident on Earth that is 7.4 MB. Size and
+tint are the biomes' own, blended by the climate, times the tree's, so the trees' shader classifies nothing. The
+terrain's does already, for its ground colour.
+
+#### F3 — The job is the scatter's
+
+`ScatterPlaceJob` places the trees after the rocks, into a second output. It has everything they need: the
+chunk's samples, the lattice, the boulders and the slot. `TerrainScatter` keeps the slots, tickets, positions and
+rebase, and hands the forest's part to a new `TerrainForest`, which owns the tile buffers, the culling and the
+draws. So a chunk still has one content job and one owner of its samples.
+
+Chunks carry trees from two depths above the tile's down, up to 16 tiles and 1,024 trees. A chunk deeper than
+the tile carries the cells inside it, as in the spike.
+
+#### F4 — A forest never blinks at a swap
+
+At 200 m/s, 15–20% of chunks are shown before their rocks have landed (M7d, amendment 8). For rocks nobody
+has noticed. For trees it would bare a patch tens of metres wide for a frame or two at every split.
+
+So a parent's trees stay until its children's are ready. When a chunk is shown with its own still being placed,
+the nearest ancestor that has trees goes on drawing that quarter of them. This is right as well as cheap: at the
+swap the child is drawn fully morphed, which is its parent's ground. The parent's chunk is still resident, since
+the selector keeps a drawn node's ancestors. Tiles are stored by quadrant, so a quarter is one range, and for a
+chunk deeper than the tile it is a bit in the header. The chunk itself waits for nothing.
+
+#### F5 — One table, baked from the mesh
+
+`ForestCanopy` rasterises the farthest level as the script did, over densities to 2 and elevations from 5° to
+90°, and writes a small texture: the share hidden, and the mean height of what is seen, which picks the crown's
+colour. It runs in the Editor (Tools → Sonoma → Bake Forest Canopy), and the result is an asset beside the tile.
+It stands in for the generator's R4 as far as colour goes.
+
+The table is by trees to an area, and scenes have cells of 3.8 to 5.7 m for trees of one size. So the density
+read from it is the forest's, times the bake's cell area over the scene's, times the mean of size², since a tree
+half as large hides a quarter as much. In the terrarium the first factor is 1.67, and on the narrow ring 0.75.
+
+#### F6 — `SonomaForest.hlsl`, one include for all of it
+
+| function | used by | what |
+|---|---|---|
+| `SonomaForestSun(density, h, slope, toSun)` | trees, terrain, rocks | the sunlit share at height h; the floor is h = 0 |
+| `SonomaForestStanding(cell, distance)` | trees | a tree's size through the far band |
+| `SonomaForestGround(...)` | terrain | the lit ground as the forest on it looks |
+
+- **Shade.** The sun's light is the shadow map's inside the shadow distance and the rule's outside it, blended by
+  URP's own shadow fade. The two have the same mean over the forest, so what the user saw in the spike, shadows appearing only
+  close up, becomes detail appearing in shade that was already there.
+- **Rocks take the floor's shade too,** or they would shine in a dark forest. The density takes seven bits from
+  their turn's fifteen.
+- **The far band conserves the mean.** From half the range (amendment 21) to all of it, each tree shrinks away at its own
+  distance. At any distance the trees left hide `C_left` of the ground and all of them would hide `C`, so the
+  ground shows canopy over `(C − C_left) / (1 − C_left)` of itself. Trees and ground together are then the same
+  mean all the way through. In the spike the two ran on separate bands and it was not.
+- **Trees are lit per vertex,** haze included, as in the spike. Only the shadow map is read per fragment.
+- **Nothing changes without a forest.** An unset density table leaves the terrain its bits, and `SampleScene`
+  never compiles the path.
+
+#### F7 — LOD swaps, a tree at a time
+
+- **Each tree changes level at its own distance,** over the last fifth before the generator's switch. A tile in
+  the band is submitted at both levels, and each vertex shader keeps only the trees whose level it is, so no
+  tree is drawn twice or not at all. Over full forest that is 1.26 M triangles in view against 0.91 M.
+- **The far levels are widened when seen from above.** From overhead at density 0.8 the five levels hide 0.43,
+  0.45, 0.47, 0.41 and 0.33 of the ground, so the forest thins at the last two swaps. At 20° down they agree
+  within 0.015. A widening by `sin²` of the view's elevation, one number a level from the bake, evens it out and
+  leaves the side view alone. The table is baked with it on. (Built; amendment 24.)
+- **If swaps still show,** the next step is a dithered cross-fade, which costs early depth rejection.
+
+#### F8 — Drawing
+
+- **Culling is by tile,** in one Burst job on the main thread: frustum, distance, and every level some tree in
+  the tile may need. At most 5,500 tiles are in drawn chunks on Earth. The spike took 0.16 ms for 24,000.
+- **Two indirect calls** over one combined mesh of the five levels, as the rocks do: the tiles that cast shadows,
+  whichever way the camera faces, then the rest. Casters go 40 m past the shadow distance, for a low sun.
+- **Four passes,** all placing trees by one function. The morph factor is `SonomaMorphFactorAt`, on the tree's
+  own ground.
+
+### Settings
+
+`ForestSettings` (`Assets/Settings/Forest.asset`), named by `MacroLayerSettings.Forest`, null for none. It holds
+the tile, its canopy table, the material, the tile width (39 m; the nearest depth to it is used, giving 18, 16,
+15, 12 and 8), how many depths up trees are carried (2; this sets the range), the spread of sizes, the stands,
+the LOD distances and the buffer's size. `BiomeDefinition` gets a tree tint and a tree size.
+
+### Budgets
+
+| | limit | expected |
+|---|---|---|
+| Main thread, forest, settled, median | 0.2 ms, inside content's 0.5 | about 0.1, from the spike's culling and drawing |
+| Placing, average over the chunks of a 200 m/s flight | 0.5 ms a chunk with the rocks | 0.3–0.5; the deepest chunks have 16 trees, the shallowest 1,024 |
+| Chunks a second at 200 m/s | within 10% of none placed | rocks alone cost 1–8%, before M7d's clumps, which roughly doubled their placing |
+| GPU at 1080p, worst of the spike's views | 2 ms | the spike's 1.2, with 38% more triangles |
+| GPU, the far colour, whole 4K screen | 3 ms (0.5 until 2026-12-30, amendment 25) | not known |
+| Memory | 16 MB | 7.4 on Earth over full forest, hidden ancestors included, relief not |
+
+All in an IL2CPP development build but the far colour's, which the Editor can measure at 4K. If placing is over,
+the first lever is the stands' noise and the second is a chunk's second job. If the GPU is over, it is the LOD
+distances, then the range.
+
+### Steps
+
+Each leaves the project working, and the suite green.
+
+1. **The tile, the table and the settings.** Import the tile to `Assets/Meshes/Trees` with the spike's import
+   settings, build the combined mesh, bake the table, add the assets. The spike's folder stays, untracked, until
+   the user has judged step 5.
+2. **Placement,** pure (`ForestPlacement`) and in the job, with the reach fix and the shore range. No drawing.
+3. **Drawing:** `TerrainForest`, the shader's four passes, the parent's trees held through a swap. A first look
+   for the user, on Earth.
+4. **Light in the forest:** the shade rule on trees, floor and rocks.
+5. **The far ground.** A second look: the edge from steep and shallow, and from orbit.
+6. **LOD swaps,** and the widening.
+7. **The other four scenes, a measuring pass in a build, and the docs.** Then the user's judgement in play. The
+   measuring reports the GPU cost and the triangle count of the finest tree level on its own, to size the pass
+   below.
+
+**A later pass, not part of steps 4–7: the look of the trees.** The user, at the first look: "At some point, not
+necessarily now, I would like to iterate on the look of the trees, they are going to need more detail at highest
+lod, which may effect frame budget". So the tile's meshes stay as they are through M7e, and that pass starts from
+step 7's figures for the finest level. The canopy table is baked from the finest and the coarsest level, so new
+meshes mean baking again.
+
+**For later too: trees popping in by the chunk in fast flight.** The user, after the second look (2026-12-30):
+when the camera moves too fast for the chunks to stream in, "you see whole chunks worth of trees popping in at
+once, but when the camera is moving slower it looks smooth". It is the streaming that falls behind (CLAUDE.md,
+Performance Targets: "Not met in a fast low flight"), not the trees' own fade, which goes by distance and so is
+already over when a late chunk lands. Neither cure is built:
+- **Limit the camera's speed,** the user's suggestion, best by how far the tree is behind rather than a fixed
+  number.
+- **Let a late chunk's trees grow in** over a fraction of a second. It would hide the pop at any speed, but it
+  adds a clock to a look that is otherwise a function of place and camera alone, and the far ground's share has
+  to follow it.
+
+Step 7's build should give the speed at which chunks begin to land late, in each scene.
+
+### Tests
+
+- **Placement** (pure): the same trees whichever chunk carries them, on three topologies and across root quad
+  edges, with rocks; each cell's tree in one chunk of a depth; the count against the density, with stands on, at
+  a cube face's middle and corner; none on beaches, in the sea, past the treeline or in a boulder; the 64 trees
+  of a tile each used once.
+- **On the ground:** each tree within 1 cm of its chunk's drawn triangles and of the parent's, through the
+  16-byte record.
+- **Swaps:** a chunk shown before its trees draws its parent's quarter, once, and never both; and none are left
+  behind when the parent goes. The mutation, no held parent, has to show a bare patch.
+- **LOD:** over a sweep of distances every standing tree is drawn at exactly one level.
+- **The table:** the bake against known cover (none at density 0, all at a grazing view, a lone cone's area), and
+  the far band's mean constant through the band.
+- **On the GPU,** through a probe as the biomes are: the biome tint and size against the C#; the far ground
+  against drawn trees, within 5 levels on average and 10 at worst on level ground, at 20°, 35°, 60° and 90° down;
+  the mean light on the floor either side of the shadow distance, within 5%.
+- **Every pass** compiles, places trees by the one function and morphs with the ground.
+- **A warm frame allocates nothing,** and a full buffer warns once and leaves chunks bare.
+- **Without a forest** the terrain's picture is what it was, to the bit.
+
+### What to watch
+
+- **With the sun behind the camera** the rule is too dark. In the worst case tried, a view 35° down along the
+  sunbeams, the floor seen was 93% lit against the rule's 34%. The forest would then darken where the shadow map
+  ends. Look for it at the second look. The cure is a term by the angle between view and sun, in the one function
+  that trees and ground share.
+- **The far ground's density is a vertex's,** and coarse vertices miss narrow treelines and clearings. At the
+  hand-over they are 5 m apart or less on the planets. From orbit, compare with the exporter's forest image.
+- **The table is LOD4's, at one spread of sizes.** Changing the tile, the spread or the placing means baking
+  again; the asset keeps a hash of them, and a test compares it.
+- **The narrow ring** already pays the most to place rocks, 0.44–0.48 ms a chunk in the Editor. If the average
+  breaks the limit anywhere, it will be there.
+- **Forest colours change every distant view,** orbit included, and Earth's look was tuned without them. Expect
+  to touch the biomes' greens or the tree tints, not the atmosphere.
+- **Tests that look at ground or rocks** in scenes with forests will see trees. They build their own worlds, and
+  should leave `Forest` null.
+
+**Done when** forests follow the density image on all five scenes; the user finds no grid, no line at the edge
+and no blink at swaps, from the ground, from 500 m and coming down from orbit; and the budgets above hold in a
+build.
+
+### Amendments from building M7e
+
+Steps 1–3 are 1–10, as built on 2026-12-30. The user's first look at them passed the same day: "looks good, apart
+from the hard edge to be addressed in step 5". Steps 4 and 5 are 11–20, built on that; 21–23 are
+the second look, 24 step 6 and 25 step 7.
+
+1. **The ranges on the cylinders are longer than E2 says.** E2 took a node's edge for its size. The LOD takes
+   its diagonal (`SurfaceMath.NodeWorldSize`), so trees reach:
+
+   | scene | tile depth | E2 | built | ground per tree cell |
+   |---|---|---|---|---|
+   | `EarthStress`, `SmallPlanetStress` | 18, 16 | 1,270 m | 1,270 m | 22.8 m² |
+   | `RingworldStress` | 15 | 917 m | 1,279 m | 22.8 m² |
+   | `NarrowRingStress` | 12 | 1,099 m | 1,553 m | 32.8 m² |
+   | `TerrariumStress` | 8 | 737 m | 1,005 m | 14.0 m² |
+
+   A disc of that radius holds about 3,500 tiles in every scene, so E2's reasoning and the buffer's 16,384 tiles
+   stand. The tile's own depth goes by a node's real width, not by the LOD's size, and comes out as proposed.
+2. **Tiles past the range are cut by true distance.** A flattened LOD distance is never longer than the true one
+   (`LodVertical`), so inside the range the ground is always a chunk that carries trees. The trees therefore end
+   on a circle, a tile's width rough, and not at chunk edges. Step 5's far band replaces the line.
+3. **A cell near the sea reads its whole site, not only its height** (F1). The shore range thins the density, so
+   the cell takes its own density from `SurfaceSite` at full detail. "Near" is the shore range widened by a
+   quarter of the lattice's spacing. Of 2,019 trees on test beaches none stood below the range, and 454
+   stood where it had thinned the density.
+4. **A parent's trees are told apart by sixteenths, not quadrants** (F4). Each tree holds which sixteenth of its
+   chunk it is in, and the draw carries a mask of 16 bits. A chunk may then have its trees drawn by an ancestor
+   one or two depths up. Three up, a chunk's share is smaller than a sixteenth, so it waits bare.
+5. **The held parent does what F4 asks, and little of it shows.** In the terrarium with landing paused through a
+   descent from 120 to 60 m, the trees drawn were exactly those there once everything had landed, each once.
+   Without the held parents 492 were missing. On a flight at 200 m/s over Earth 603 chunks were shown before
+   their content, at most one parent held at a time.
+6. **Trees stand on the drawn ground** within 2.4 mm on Earth and 2.1 mm in the terrarium. The same tree on a
+   child and its parent is at most 3.4 mm apart, all through the 16-byte record. The shader puts them where the
+   C# does to 0.02 mm.
+7. **The count follows the density** within 5% at a cube face's middle, edge and corner, with the stands on.
+8. **What it costs so far,** in the Editor on `EarthStress` (RTX 3060 Ti), not yet in a build:
+
+   | | median | p99 |
+   |---|---|---|
+   | main thread, forest, settled, four heights in a wood and at an edge | 0.07–0.11 ms | 0.14–0.26 ms |
+   | main thread, all content, the same | 0.15–0.27 ms | 0.24–0.53 ms |
+   | main thread, forest, 200 m/s at 50 m | 0.24 ms | 1.35 ms |
+   | main thread, all content, the same | 0.52 ms | 2.16 ms |
+
+   - Placing averaged 0.21 ms a chunk over that flight, rocks included, against the limit of 0.5. Only the
+     shallowest chunks are dear: 661 trees in 0.33–0.36 ms, beside rocks that were made unusually thick there.
+   - The buffer peaked at 7,367 tiles of 16,384 over full forest, close to the 7,200 expected.
+   - The flight's content is a little over its 0.5 ms in the Editor. Step 7 measures it in a build, with the
+     GPU and the chunks a second, which have not been measured against no trees at all.
+9. **A forest needs the scene's `ScatterSettings`,** whose job places it. One without is an error in the log, as
+   is a forest whose settings cannot be used; the rocks stay either way.
+10. **The F4 overlay and the frame log show the forest:** tiles, trees, time, buffer and placing; and
+    `forestMs`, `forestTiles`, `forestDrawn`.
+11. **The table takes two levels of the tile, not one** (F5). What is seen from far off is the coarsest level, but
+    the shadows that are drawn are the finest's, and the two do not hide the same: a full forest shades 0.74 of
+    its floor by the finest and 0.69 by the coarsest with the sun 45° up, 0.53 and 0.42 with it overhead. Read
+    from the coarsest alone, the floor came out 11.5% brighter than the shadow map. The table's third number is
+    the finest level's share in shade. With it the floor is within 1.6%.
+12. **The shade fades out for an eye that looks along the sunbeams.** This is the case "What to watch" names, and
+    the cure it proposes: the density that shades is times `1 − exp(−2.6 c)`, with c the distance between the unit
+    vectors to the eye and to the sun (`SonomaForestShadeSeen`). The constant is fitted to a ray trace of the
+    tile's floor over two densities, three suns and ten views, whose own best is 2.7. Trees, ground and rocks
+    share it.
+13. **How much shade a tree stands in is a compromise, not a fit.** A tree does not stand in its own shade, so it
+    takes 0.65 of the density. The two measures of it disagree, and why is not known. Against pictures lit by the
+    shadow map, less shade is better: over six views the forest is 2.5% too dark at 0.5, 3.7% at 0.65, 5.1% at
+    0.85 and 7.2% at 1.15. The ray trace asks for about 1.15. If the light is seen to change about 50 m from the
+    camera, this is the number to try first.
+14. **What the shade rule comes to,** against the shadow map over a whole view: 1.5 display levels off on average
+    and 2.8 at worst, 3.7% less light on average. Looking 60° down with the sun ahead, and straight down, it is
+    7–8% too dark; with the sun behind, 30° and 60° down, within 1%.
+15. **The far ground is within 1.4 levels of its trees on average and 4.0 at worst,** in full forest and at 0.4 of
+    it, at 20°, 35°, 60° and 89° down with the sun ahead and behind. The limits were 5 and 10.
+16. **Trees, ground and rocks measure the far band from one place,** the camera the trees are culled for, pushed as
+    `_SonomaForestEye`. A shadow pass may not have the camera's position, as with the morph.
+17. **A scattered thing's turn has 8 bits and its forest density 7,** out of the turn's 15.
+18. **Without a forest the terrain's picture is what it was, to the bit.** Four views each with `TerrainBiomes.mat`
+    and with `SampleScene`'s material, drawn by this shader and by the committed one: no pixel differs. That
+    comparison was made once and is not in the suite. `WithoutAForestNothingChanges` is, and holds that a forest
+    leaves nothing behind when it goes.
+19. **What steps 4 and 5 cost,** in the Editor on `EarthStress` (RTX 3060 Ti), not yet in a build:
+
+    | | measured | limit |
+    |---|---|---|
+    | GPU, the far colour, a whole 4K screen of forest from 3 and 20 km | **0.72 and 0.70 ms** | 0.5 |
+    | the same from 1,000 km, much of it sea | 0.46 ms | 0.5 |
+    | main thread, forest, settled, eleven views | 0.05–0.12 ms, p99 at most 0.21 | 0.2 |
+    | main thread, all content, the same | 0.13–0.25 ms, p99 at most 0.41 | 0.5 |
+    | main thread, all content, 200 m/s at 50 m | **0.56 ms**, p99 1.54 | 0.5 |
+    | placing, a chunk, rocks included, the same flight | 0.20 ms | 0.5 |
+
+    - **The far colour is over its limit** by 0.2 ms at 4K, which is about 0.05 ms at 1080p. The ground works out
+      the biome weights and the sunlight too, but the compiler shares them already: sharing them by hand left the
+      compiled pass at the same size. What is left is the shading itself. The first lever is the sum over eight
+      sides of the crowns, which could be a table.
+    - The flight is slightly over in the Editor, as it was after step 3 (0.52). Step 7 measures it in a build.
+20. **For step 6 and the second look:**
+    - The levels do not cover the same from above: 0.53 of the ground at the finest, 0.42 at the coarsest. F7's
+      widening is what evens that out, and the far ground now matches the coarsest.
+    - Past the last trees the colour carried on and the grain did not, and at the second look the user still
+      found the edge "very noticeable". Amendment 21 is the answer.
+    - From orbit forests are now dark blue-green, closer to the sea's colour than the bare ground was.
+    - `AWarmFrameAllocatesNothing` fails in some whole-suite runs, by 1 to 3 allocations in one frame of 240, with
+      trees and without. It did so before M7e. In the one failing run that was instrumented it was not the
+      content: `GenerationScheduler._baking`, the collider bakes in flight (M6c), starts empty and had to grow
+      when more bakes overlapped than ever before, which depends on the workers. Giving it and `_bakesLanded`
+      room at the start should end it. That is not done, being outside M7e.
+21. **The far ground is drawn with treetops, and the trees thin out from half their range, not three quarters.**
+    The user asked for a longer fade or for texture behind the trees. The longer fade alone left the edge plain:
+    what the eye finds is where the grain stops. So past the trees each pixel follows the eye's ray down through
+    crowns that are not there (`SonomaForestCrowns`), in a small repeating texture baked at startup in about
+    42 ms (`ForestCrownJob`, 64 texels a side). They hide each other, show their sunlit and shaded sides, and
+    fade out where a crown is too small to see, between 1.5 and 5 m a pixel.
+    - **The mean stays F6's.** Each crown's light, colour and share hidden vary about the canopy table's mean.
+      The far ground is within 1.7 levels of its trees on average and 4.5 at worst, against 1.4 and 4.0
+      without crowns. `TheFarCrownsKeepTheMean` holds the crowns alone to it.
+    - **The texture holds ranks, not heights:** each texel is the share of the cube that is lower. So a share s
+      of any ground is over 1 - s, and the canopy table says how much to cover. Every mip is ranked by itself,
+      and the read is spread out again for its blending. Plain averages crowd round a half, and the forest
+      thinned out to bare ground at the first mip.
+    - **Unity's `math.hash` is linear in what it hashes.** Crowns placed by it lay in rows, plain to see from
+      1,500 m up over thin forest. They are placed by a `Random` from the cell's index. `GroundBumpJob` hashes
+      its corners with it too (M7d); whether its bumps show rows has not been checked.
+    - **Broad light and dark patches were tried further out and dropped:** they smeared into streaks.
+    - **It should flicker less than the trees do:** half a pixel's turn of the camera changes the far crowns by
+      about 4 levels of 255 and the real trees by 6. That is from still pictures, not a flight.
+    - **It costs 0.8 to 1.2 ms at 4K** where forest fills the view, on top of the far colour's 0.8 to 1.45 ms in
+      the same views (`NarrowRingStress`, RTX 3060 Ti, Editor). Together that is 1.7 to 2.6 ms, against F6's
+      limit of 0.5. Both are per pixel, so about a quarter is expected at 1080p, which was not measured. Six
+      steps of the ray in place of ten saved about 0.2 ms in an earlier version, and are the first lever. The
+      main thread does nothing new each frame.
+    - **What M7f's shell still adds** is relief: a forest's outline against the sky and over a ridge is still
+      the bare ground's.
+22. **Burst got the cube's edge table wrong once the crown bake was in the assembly.** All of `Sonoma.Core`'s jobs
+    compile into one module, and with `ForestCrownJob` in it Burst read four of the 24 links' reversed flags the
+    wrong way round in `ErosionGraphJob`: the south and north edges of faces 1 and 2, with safety checks on. A
+    fresh compile of the same source did it again; with safety checks off, or without Burst, it was right. The last
+    green suite was before that job, which is the evidence that it is the trigger; nothing else was tried. Rivers
+    would have been cut to the wrong neighbours along those edges, on the planets only, in the Editor. Why is not
+    known.
+    - `SurfaceMath.CubeEdgeLink` now switches to one packed number a link instead of an `EdgeLink`. The table is
+      the same, and Burst agrees with the managed build under both settings.
+    - `MacroMapsTests` caught it, eight tests at once. Nothing on screen or in the log did. **Run the whole suite
+      after adding any Burst job**, not the new job's tests alone. A player's own Burst compile was not checked;
+      step 7's build is the place.
+23. **The second look passed** (2026-12-30): "edges look good". The user also saw whole chunks of trees pop in
+    when flying too fast; that is under "For later too", above.
+24. **Step 6 is built: each tree changes level by itself, and the levels hide the same ground.**
+    - **The swap is F7's.** A tree's level goes by its distance and a number of its own, not the one it thins out
+      by, over the last fifth before each switch. `ForestCullJob` submits a tile at each level one of its trees
+      may be at, and `SonomaPlaceTree` keeps a tree at only its own. The combined mesh's vertices carry their
+      level, because every bit of a visible entry is used. Drawn on the GPU, every standing tree is at exactly one
+      level (`TheShaderPutsTreesWhereTheirCellsSay`).
+    - **The widening is right at two angles, not one.** Matched from overhead alone, level 3 still hid 0.04 too
+      little at 50 degrees down. It is now right in the mean of the two, -1.6, -4.5, +7.0 and +17.1% for levels 1
+      to 4, and every level hides within 0.027 of the finest at each angle and density tried, against 0.109
+      without (`TheLevelsHideTheSame`). The shadow table is still the finest level's, which is not widened.
+    - **A swap does not change the forest's tone.** Full forest drawn all at one level and then all at the next,
+      from where they meet, differs by 0.3 levels of 255 on average and 0.5 at worst. In open forest from overhead
+      the last swap is 0.3, and 1.2 without the widening (`TheLevelsLookAlike`). The far ground stays within 2.0
+      of its trees on average and 5.1 at worst. So the dithered cross-fade is not built. How a swap looks in
+      motion is for the user to judge.
+    - **The cost is not measured in a build.** The forest's main thread time was 0.12 to 0.14 ms in the Editor
+      over sparse forest on Earth. F7's 1.26 M triangles were an estimate, and far too low (amendment 25).
+    - **Burst can go on running old code after a failed compile.** `Sonoma.Core` compiled, the tests did not, and
+      from then on Burst kept its old jobs while the rest of the code was new: the bake read a garbage length and
+      hid nothing. A script reload and a clean rebuild did not cure it, since the assembly came out the same.
+      A real edit to `Sonoma.Core` did. If a Burst job disagrees with its own source, compare the dates in
+      `Library/BurstCache/JIT` with the assembly's before looking for a bug. Amendment 22's fault was
+      another matter: there a fresh compile was wrong too.
+25. **Step 7: the measuring pass,** in an IL2CPP development build at 1920 x 1080 (RTX 3060 Ti, i5-6600K), on
+    2026-12-30, with the generator's first tile, `Forest.asset`. Each scene was measured at its densest forest in
+    the light, standing in it and 60, 500 and 3,000 m up. The pictures of all five scenes show even forest, no grid
+    and no line where the trees end. Forests follow the density with nothing tuned by scene.
+
+    | | Earth | small planet | ring | narrow ring | terrarium | limit |
+    |---|---|---|---|---|---|---|
+    | GPU, whole forest, worst view | **2.2 ms** | **3.0** | 1.7 | **3.6** | 1.6 | 2 |
+    | triangles submitted there, most of any view | 2.5 M | 3.4 M | 2.5 M | 3.5 M | 3.5 M | |
+    | GPU, far colour and shade, worst view at 1080p | 0.6 ms | 0.8 | 1.0 | 0.8 | 0.9 | |
+    | the same at 4K | 2.4 ms | 2.2 | 2.7 | 2.3 | 2.5 | 3, was 0.5 |
+    | main thread, forest, settled, worst median | 0.06 ms | 0.10 | 0.07 | 0.09 | 0.08 | 0.2 |
+    | main thread, all content, the same | 0.12 ms | 0.20 | 0.26 | 0.25 | 0.18 | 0.5 |
+    | main thread, all content, 200 m/s at 50 m, median | 0.17 ms | 0.18 | 0.20 | 0.19 | 0.28 | |
+    | placing at 200 m/s, a chunk, with rocks | 0.27 ms | 0.28 | **0.53** | **0.87** | 0.36 | 0.5 |
+    | of it, the trees, a chunk that has them | 0.16 ms | 0.10 | 0.15 | 0.08 | 0.11 | |
+    | chunks a second at 200 m/s against none placed | -9% | -3% | **-17%** | **-20%** | uneven | -10% |
+    | tiles in the buffer at most, of 16,384 | 7,220 | 9,308 | 7,257 | 7,340 | 7,937 | |
+
+    - **The finest level on its own,** for the pass on the trees' look: standing in the forest it is 0.75 M
+      triangles and 0.45 ms on Earth, 1.00 M and 0.77 on the small planet, and 1.69 M and 1.8 on the narrow ring,
+      about half of that forest's whole cost. From 60 m up it is 0.5 to 1.9 ms. On the ring and in the terrarium it
+      came out below nothing standing, because it hides ground that costs more to shade than the trees do.
+    - **The trees are over their GPU limit in three scenes, standing among them.** F7's 1.26 M triangles was far too
+      low. The lever is the LOD distances, the first of them most. It was not pulled: the first tile is about to be
+      replaced or not, and a new one needs its own.
+    - **The far colour was over its limit of 0.5 ms at 4K in every scene.** That limit was set for a colour alone, before the
+      treetops that made the edge good (amendment 21). The known levers, six ray steps for ten and a table for the
+      sum over eight sides, will not bring 2.7 ms to 0.5.
+      The user raised the limit to 3 ms on 2026-12-30, which every scene meets.
+    - **Placing is over on the two rings, and it is the rocks.** Rocks alone take 0.52-0.57 ms a chunk on the ring
+      and 0.79-0.91 on the narrow ring, and cost those scenes all of their lost chunks a second. That is M7d's
+      clumps (its amendments 16 and 17), first measured in a build here. The lever is their search for neighbours
+      and not the stands' noise.
+    - **When chunks land late:** the share of chunks whose trees first appear nearer than half the range, where
+      they should stand full grown, flying level at 50 m. None were at 25, 50 or 100 m/s in any scene.
+
+      | | Earth | small planet | ring | narrow ring | terrarium |
+      |---|---|---|---|---|---|
+      | 200 m/s | 0 | 0 | 0 | 5% | 0 |
+      | 400 m/s | 0 | 29% | 0 | 98% | 20% |
+      | nearest at 200 m/s, of the range | 0.99 | 0.68 | 1.08 | 0.47 | 0.59 |
+
+      Under 1.0 a chunk's trees appear part grown, and that shows a little too. A limit near the ground of about
+      200 m/s would suit every scene but the narrow ring, which wants about 150.
+    - **The buffers hold 17.6 MB** at `Capacity` 16,384, over the 16 allowed; the most used was 10.0.
+    - **A player's Burst build is right** (amendment 22's open question). A hash over every macro texel and every
+      drainage value is the same in the player and the Editor, in all five scenes.
+    - **How the GPU was timed.** A frame's GPU time, taken plainly, was wrong by a millisecond and more: the CPU is
+      the slower here, and the GPU's waits in mid-frame count as its time. So each frame began with 10 ms of blits,
+      by when the whole frame was queued, and the modes were compared round by round, eight rounds of 25 frames.
+      The levels then summed to 2.04 ms against 2.06 for all of them at once. The driver is not in the repository.
+      Flights are noisier: 4 of the 30 ran at about 60% of the others' rate, with and without trees, and are left
+      out above. Earth was flown again for that. In the terrarium the passes without content differed by 30%.
 
 ## M7f — Far forests
 
 **What lands**
 
 1. **Colour first.** The terrain's albedo takes the canopy's mean colour by density. This alone puts forests
-   on the planet from orbit. It lands with M7e (M7a, amendment 14); what stays here is fitting it to R4's
-   curves.
+   on the planet from orbit. It lands with M7e (M7a, amendment 14), baked from the tile itself (F5), so what
+   stays here is whatever its look leaves open.
 2. **The shell:** a displacement along the up beyond the hand-over, in all four passes.
 3. **The hand-over,** measured as a sixth LOD pair, with R4's curves from the generator.
 
@@ -906,9 +1392,9 @@ performance figures in `CLAUDE.md` are current.
 | request | needed by | state |
 |---|---|---|
 | R1 tree identity, R2 trunk sink | M7a | done |
-| R5 a library of (key, seed) pairs at a set cell size | M7e | backlog, Phase 999.1. Until then, one run a seed |
-| R4 far-field curves over density | M7f | backlog |
-| R6 trees jittered past the cell's and the tile's edge, to hide the grid | M7e | proposed, not yet sent |
+| R5 a library of (key, seed) pairs at a set cell size | — | not needed: M7e places, turns and sizes each tree itself (F2) |
+| R4 far-field curves over density | M7f | backlog. M7e bakes the cover and colour itself (F5); the silhouette's height is still wanted |
+| R6 trees jittered past the cell's and the tile's edge, to hide the grid | — | not needed, for the same reason; never sent |
 | R3 a sidecar per tile | M7g | backlog |
 
 ## Risks
@@ -918,7 +1404,7 @@ performance figures in `CLAUDE.md` are current.
 | Trees float or slide on the drawn ground | M7a measures exactly this, before anything depends on it |
 | Content slows generation, which is already behind in fast flight | Its own jobs, behind the chunks'; 10% limit; measured in flight in every part |
 | M7b's retune moves pins repeatedly | Settle climate and amplitudes on images first, and pin once |
-| The hand-over at 1.5–2 km shows | Its own part, with colour landing first. Falling back to colour alone still gives forests from the air |
+| The hand-over at the trees' edge shows | Its own part, with colour landing first. Falling back to colour alone still gives forests from the air |
 | Overdraw in dense forest | Measured in M7a at the worst view; the cut-off is the lever |
 | Texture work is open-ended | Four materials first on `EarthStress`; the rest once those look right |
 

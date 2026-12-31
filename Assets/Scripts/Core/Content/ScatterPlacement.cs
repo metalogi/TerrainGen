@@ -20,18 +20,20 @@ namespace Sonoma.Core.Content
         public float  Size;          // metres across
         public uint   FineNormal, CoarseNormal;   // the ground's (ScatterPlacement.PackNormal)
         public uint   Climate;       // Biomes.PackClimate
-        public uint   Bits;          // chunk slot, 14 bits; layer, 3; turn about the up, 15
+        public uint   Bits;          // chunk slot, 14 bits; layer, 3; turn about the up, 8; the forest's density, 7
 
         public const int Stride = 48;
-        public const int SlotBits = 14, LayerBits = 3, TurnBits = 15;
+        public const int SlotBits = 14, LayerBits = 3, TurnBits = 8, ForestBits = 7;
         public const int MaxSlots = 1 << SlotBits, MaxLayers = 1 << LayerBits;
 
-        public static uint Pack(int slot, int layer, float turn01) =>
-            (uint)slot | ((uint)layer << SlotBits) | ((uint)(turn01 * ((1 << TurnBits) - 1)) << (SlotBits + LayerBits));
+        public static uint Pack(int slot, int layer, float turn01, float forest) =>
+            (uint)slot | ((uint)layer << SlotBits) | ((uint)(turn01 * (1 << TurnBits)) & ((1u << TurnBits) - 1u)) << (SlotBits + LayerBits) |
+            (uint)math.round(math.saturate(forest) * ((1 << ForestBits) - 1)) << (SlotBits + LayerBits + TurnBits);
 
         public int   Slot  => (int)(Bits & (MaxSlots - 1));
         public int   Layer => (int)((Bits >> SlotBits) & (MaxLayers - 1));
-        public float Turn  => (Bits >> (SlotBits + LayerBits)) / (float)((1 << TurnBits) - 1);
+        public float Turn  => ((Bits >> (SlotBits + LayerBits)) & ((1u << TurnBits) - 1u)) / (float)(1 << TurnBits);
+        public float Forest => (Bits >> (SlotBits + LayerBits + TurnBits)) / (float)((1 << ForestBits) - 1);
     }
 
     // The same thing as the culling job reads it.
@@ -47,6 +49,7 @@ namespace Sonoma.Core.Content
     public struct ScatterSite
     {
         public float3 Cover;
+        public float  Height;        // above the base surface
         public float  Slope;
         public float  Valley;        // -1 on a top, 0 on even ground, 1 on a deep valley's floor
         public float2 Climate;       // degrees C at the ground, moisture
@@ -54,7 +57,7 @@ namespace Sonoma.Core.Content
         public static ScatterSite Lerp(in ScatterSite a, in ScatterSite b, float t) => new ScatterSite
         {
             Cover = math.lerp(a.Cover, b.Cover, t), Slope = math.lerp(a.Slope, b.Slope, t), Valley = math.lerp(a.Valley, b.Valley, t),
-            Climate = math.lerp(a.Climate, b.Climate, t),
+            Climate = math.lerp(a.Climate, b.Climate, t), Height = math.lerp(a.Height, b.Height, t),
         };
     }
 
@@ -99,7 +102,7 @@ namespace Sonoma.Core.Content
             return Mix(h ^ ((uint)cell.Y * 0x85EBCA77u));
         }
 
-        static double Draw(uint hash, uint k) => Mix(hash + k * 0x9E3779B9u) * (1.0 / 4294967296.0);
+        public static double Draw(uint hash, uint k) => Mix(hash + k * 0x9E3779B9u) * (1.0 / 4294967296.0);
 
         // The cell's one candidate. It stays a fiftieth of the cell inside its edges, so its (u, v)
         // rounds into no other cell's, and exactly one of the chunks deeper than the cell has it.
@@ -118,8 +121,9 @@ namespace Sonoma.Core.Content
             };
         }
 
-        // What Near gives for a place inside the thing itself, where nothing is to stand.
-        public const float Buried = 2f;
+        // What Near gives for a place inside the thing itself, within this many of its sizes of its middle,
+        // where nothing is to stand.
+        public const float Buried = 2f, BuriedWithin = 0.35f;
 
         // The largest chance anywhere this near to what the layer gathers round, which a candidate has to
         // beat before the ground is read.
@@ -179,7 +183,7 @@ namespace Sonoma.Core.Content
         // its side, 0 where its company ends, and Buried inside it.
         public static float Near(in ScatterLayer layer, in ScatterCentre c, double distance)
         {
-            if (distance < 0.35 * c.Size) return Buried;
+            if (distance < (double)BuriedWithin * c.Size) return Buried;
             double reach = Reach(layer, c.Size, c.Company), side = 0.5 * c.Size;
             if (distance >= reach) return 0f;
             double t = math.saturate((reach - distance) / math.max(reach - side, 1e-6));
@@ -217,7 +221,7 @@ namespace Sonoma.Core.Content
             // a slope is the layer's own to say, so the rock here is level ground's.
             float3 cover = s.Cover;
             cover.y = CoverFields.Evaluate(at, -1, s.Height, 0f, s.Wetness, s.Temperature, s.Weights, macro.Cover, p).y;
-            var site = new ScatterSite { Cover = cover, Slope = s.Slope, Climate = new float2(s.Temperature, s.Moisture) };
+            var site = new ScatterSite { Cover = cover, Height = s.Height, Slope = s.Slope, Climate = new float2(s.Temperature, s.Moisture) };
             if (lattice.ValleyScale > 0.0)
             {
                 // Against the ground a coarser chunk draws here: what is left is the hills and valleys too

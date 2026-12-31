@@ -14,8 +14,7 @@
 //   TEXCOORD0     = the geomorph target's climate, blended against COLOR's on the morph's k for
 //                   the reason the elevation is: without it the colour pops at the swap where the
 //                   geometry does not
-//   TEXCOORD4     = forest density and wetness, then the geomorph target's, UNorm8 x 4 (C3). The
-//                   ground reads the wetness; the density is for M7's forests
+//   TEXCOORD4     = forest density and wetness, then the geomorph target's, UNorm8 x 4 (C3)
 //
 // Biome colours are a feature keyword, _SONOMA_BIOMES, local and shader_feature: a material
 // that enables it is what keeps the variant in a build, and a global keyword would leak
@@ -30,6 +29,10 @@
 // vary the flat colour above and average to it, and are gone a few kilometres off, so the view from
 // orbit does not change. A scene with no GroundSettings draws the flat colours.
 //
+// Under both keywords the ground also takes the forest on it (M7e, SonomaForest.hlsl): the trees' shade on
+// its floor past the shadow map, and past the last trees their mean colour. A scene with no forest draws
+// what it did, to the bit.
+//
 // The sky is a second feature keyword of the same kind, _SONOMA_SKY, on in TerrainBiomes.mat
 // and off in SampleScene's material (M5b). Under it ForwardLit is lit by the atmosphere's
 // scattering model (Docs/Atmosphere_Plan.md, A6; SonomaSky.hlsl), the one the skybox draws: the
@@ -40,9 +43,9 @@
 // fragment fading it to the sky behind it. That is the cue that separates one ridge from the
 // ridge behind it, which a directional light alone shows only near the terminator.
 //
-// Per-frame globals, declared in four includes so that other shaders can share them: the morph's
+// Per-frame globals, declared in five includes so that other shaders can share them: the morph's
 // in SonomaCommon.hlsl, the sky's in SonomaSky.hlsl, the biomes' in SonomaBiomes.hlsl, the ground
-// textures' in SonomaGround.hlsl.
+// textures' in SonomaGround.hlsl, the forest's in SonomaForest.hlsl.
 //   _SonomaWorldOrigin (float3), from WorldOriginSystem.PushOriginToShader — added to
 //   positionWS for the point's absolute position, which the sky and the plain path's triplanar use.
 //
@@ -204,6 +207,7 @@ Shader "Sonoma/TerrainTriplanar"
             #include "SonomaSky.hlsl"
             #include "SonomaBiomes.hlsl"
             #include "SonomaGround.hlsl"
+            #include "SonomaForest.hlsl"
 
             struct Attributes
             {
@@ -239,7 +243,7 @@ Shader "Sonoma/TerrainTriplanar"
                 #endif
                 #if defined(_SONOMA_BIOMES)
                     float2 climate     : TEXCOORD5; // (temperature, moisture)
-                    float  wetness     : TEXCOORD6;
+                    float2 cover       : TEXCOORD6; // (forest, wetness)
                 #endif
             };
 
@@ -279,7 +283,7 @@ Shader "Sonoma/TerrainTriplanar"
                     // The climate morphs on the same k, towards the parent's at the even vertex, for
                     // the elevation's reason. Unpacked first: its bytes do not blend.
                     o.climate = lerp(SonomaUnpackClimate(input.climate), SonomaUnpackClimate(input.morphClimate), k);
-                    o.wetness = lerp(input.cover.y, input.cover.w, k);
+                    o.cover   = lerp(input.cover.xy, input.cover.zw, k);
                 #endif
                 #if defined(REQUIRES_VERTEX_SHADOW_COORD_INTERPOLATOR)
                     o.shadowCoord = GetShadowCoord(vpi);
@@ -320,10 +324,11 @@ Shader "Sonoma/TerrainTriplanar"
                 float  cliffB = smoothstep(_SlopeThreshold, _SlopeThreshold + _SlopeBlend, slope);
                 half3  albedo = lerp(band, clf, cliffB);
 
+                float3 meshN = N;
                 #if defined(_SONOMA_BIOMES)
                     // The slope that makes a cliff is the mesh's, above; the textures' normals only
                     // light it.
-                    SonomaGround ground = SonomaGroundAt(albedo, clf, cliffB, beach, input.climate, input.wetness,
+                    SonomaGround ground = SonomaGroundAt(albedo, clf, cliffB, beach, input.climate, input.cover.y,
                                                          input.positionWS, N);
                     albedo = ground.albedo;
                     N      = ground.normal;
@@ -367,7 +372,18 @@ Shader "Sonoma/TerrainTriplanar"
                     float3 positionAbs = input.positionWS + _SonomaWorldOrigin;
                     float3 toLight = SonomaLightDirection(positionAbs, ml.direction);
                     half   NdotLight = saturate(dot(N, toLight));
-                    half3  sun     = ml.color * (ml.distanceAttenuation * ml.shadowAttenuation);
+                    half   shadow  = ml.shadowAttenuation;
+                    #if defined(_SONOMA_BIOMES)
+                        bool wooded = SonomaHasForest() && input.cover.x > 0.0;
+                        SonomaWood wood = (SonomaWood)0;
+                        [branch] if (wooded)
+                        {
+                            wood   = SonomaWoodAt(input.cover.x, input.climate);
+                            float shade = wood.density * SonomaForestShadeSeen(normalize(_WorldSpaceCameraPos - input.positionWS), toLight);
+                            shadow = SonomaForestShadow(shadow, input.positionWS, SonomaForestSun(shade, 0.0, SonomaCanopySine(toLight, topoUp, meshN)));
+                        }
+                    #endif
+                    half3  sun     = ml.color * (ml.distanceAttenuation * shadow);
                     half3  lit     = albedo;
                     #if defined(_SONOMA_BIOMES)
                         [branch] if (ground.near > 0.0)
@@ -378,7 +394,17 @@ Shader "Sonoma/TerrainTriplanar"
                     #if defined(_SONOMA_BIOMES)
                         ambient *= ground.occlusion;
                     #endif
-                    half3  color   = SonomaAerialPerspective(direct + ambient, input.positionWS, ml.direction, ml.color);
+                    half3  lands   = direct + ambient;
+                    #if defined(_SONOMA_BIOMES)
+                        float gone = SonomaForestBand(input.positionWS);
+                        [branch] if (wooded && gone > 0.0)
+                        {
+                            float4 far = SonomaForestFar(wood, gone, true, input.positionWS, topoUp, meshN, ml.direction,
+                                                         ml.color * SonomaSunLight(positionAbs, topoUp, ml.direction), ml.color);
+                            lands = lerp(lands, far.rgb, far.a);
+                        }
+                    #endif
+                    half3  color   = SonomaAerialPerspective(lands, input.positionWS, ml.direction, ml.color);
                 #else
                     // As it always was, operation for operation, so SampleScene keeps its bits.
                     half3 direct  = albedo * ml.color * (ml.distanceAttenuation * ml.shadowAttenuation) * NdotL;

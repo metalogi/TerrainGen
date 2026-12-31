@@ -169,7 +169,8 @@ namespace Sonoma.Tests
             Assert.AreEqual(0f, Cover(hp, mp, temperature: c.TreelineCold).x, "trees at the treeline");
             Assert.AreEqual(0.6f, Cover(hp, mp, temperature: c.TreelineWarm).x, 1e-6f, "the treeline reaches too far down");
             Assert.AreEqual(0f, Cover(hp, mp, slope: c.ForestSlopeEnd).x, "trees on a cliff");
-            Assert.AreEqual(0f, Cover(hp, mp, height: (float)c.SeaLevel + c.ShoreClear).x, "trees at the water");
+            Assert.AreEqual(0f, Cover(hp, mp, height: (float)c.SeaLevel + c.ForestShoreClear).x, "trees on the beach");
+            Assert.Greater(Cover(hp, mp, height: (float)c.SeaLevel + c.ForestShoreClear).z, 0f, "the beach's edge has lost its grass");
             Assert.AreEqual(1f, Cover(hp, mp, slope: c.RockSlopeEnd).y, "a cliff that is not rock");
             Assert.AreEqual(0f, Cover(hp, mp, slope: c.RockSlopeEnd).z, "grass on a cliff");
             Assert.AreEqual(float3.zero, Cover(hp, mp, height: (float)c.SeaLevel - 100f, slope: 2f), "cover under the sea");
@@ -333,6 +334,7 @@ namespace Sonoma.Tests
             Refused("a rock range below zero",     c => { c.RockSlopeStart = -0.1f; return c; });
             Refused("a treeline reversed",         c => { c.TreelineWarm = c.TreelineCold - 1f; return c; });
             Refused("a shore reversed",            c => { c.ShoreFull = c.ShoreClear; return c; });
+            Refused("the forest's shore reversed", c => { c.ForestShoreFull = c.ForestShoreClear; return c; });
             Refused("a NaN strength",              c => { c.ClearingStrength = float.NaN; return c; });
             Refused("a shade past one",            c => { c.ForestShade = 1.5f; return c; });
             Refused("no slope wavelength",         c => { c.SlopeWavelength = 0.0; return c; });

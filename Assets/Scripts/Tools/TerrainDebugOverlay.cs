@@ -112,6 +112,13 @@ public class TerrainDebugOverlay : MonoBehaviour
                                s.ScatterPlaced, s.ScatterPlaced > 0 ? s.ScatterPlaceMs / s.ScatterPlaced : 0.0, s.ScatterLate);
             lines += 2;
         }
+        if (s.ForestCapacity > 0)
+        {
+            _text.AppendFormat(c, "Forest {0:N0} tiles drawn of {1:N0}, {2:F2} ms, buffer {3:P0}\n",
+                               s.ForestDrawn, s.ForestTiles, s.ForestMs, s.ForestUsed / (double)s.ForestCapacity);
+            _text.AppendFormat(c, "Trees {0:N0}, {1:F3} ms a chunk\n", s.ForestTrees, s.ForestPlaced > 0 ? s.ForestPlaceMs / s.ForestPlaced : 0.0);
+            lines += 2;
+        }
         _text.Append("depth  wanted  resident  visible\n");
         for (int d = 0; d <= s.MaxDepth && d < _wanted.Length; d++)
         {

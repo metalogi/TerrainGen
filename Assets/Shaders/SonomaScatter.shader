@@ -14,6 +14,9 @@
 // to the ground's under it as it nears the distance at which it is not drawn. Only its unlit side can be
 // seen when it is a few pixels across, a near-black dot that stood out from any ground and was seen to
 // vanish. All of that is ForwardLit's; the shape does not change.
+//
+// In a forest it takes the shade the ground there has, and past the last trees their colour, as the ground
+// does (SonomaForest.hlsl).
 Shader "Sonoma/Scatter"
 {
     Properties
@@ -64,7 +67,7 @@ Shader "Sonoma/Scatter"
             float  size;
             uint   fineNormal, coarseNormal;
             uint   climate;
-            uint   bits;            // chunk slot 14, layer 3, turn 15
+            uint   bits;            // chunk slot 14, layer 3, turn 8, the forest's density 7
         };
 
         StructuredBuffer<ScatterInstance> _ScatterInstances;
@@ -91,6 +94,7 @@ Shader "Sonoma/Scatter"
             float  reach;               // its distance from the eye, 1 where it is no longer drawn
             float  cliff;               // how much of the ground here is drawn as cliff
             float  own;                 // 0..1, this rock's alone, and its for good
+            float  forest;              // the forest's density here
             uint   climate;
         };
 
@@ -108,12 +112,14 @@ Shader "Sonoma/Scatter"
             ScatterInstance s = _ScatterInstances[entry & 0xFFFFFu];
             float4 chunk = _ScatterChunks[s.bits & 0x3FFFu];
             float4 layer = _ScatterLayers[(s.bits >> 14) & 7u];
-            float  turn  = (s.bits >> 17) * (6.2831853 / 32767.0);
+            uint   turned = (s.bits >> 17) & 255u;
+            float  turn  = turned * (6.2831853 / 256.0);
             size *= s.size;
 
             Stood o;
             // Of its turn, which its cell gave it. Its place in the buffer changes with every LOD swap.
-            o.own     = frac((s.bits >> 17) * 0.61803399);
+            o.own     = frac(turned * 0.61803399);
+            o.forest  = (s.bits >> 25) / 127.0;
             o.climate = s.climate;
             float3 fine = chunk.xyz + s.fine;
             o.up = SonomaUp(fine + _SonomaWorldOrigin);
@@ -159,6 +165,7 @@ Shader "Sonoma/Scatter"
 
             #include "SonomaBiomes.hlsl"
             #include "SonomaGround.hlsl"
+            #include "SonomaForest.hlsl"
 
             // The haze marches six steps and the sun and ambient read tables, all of which are as good
             // as constant over a rock, so they are taken at the vertices.
@@ -177,6 +184,8 @@ Shader "Sonoma/Scatter"
                 nointerpolation half4 tint    : TEXCOORD9;      // the ground's colour here, and this rock's brightness
                 half   top        : TEXCOORD10;
                 nointerpolation half2 settled : TEXCOORD11;     // how far it has settled, and the ground's light under it
+                half4  canopy     : TEXCOORD12;                 // the forest past its trees, and how much of the rock it takes
+                half   sunlit     : TEXCOORD13;                 // the forest floor's own shade
             };
 
             Varyings Vert(Attributes i)
@@ -206,7 +215,17 @@ Shader "Sonoma/Scatter"
                 float3 air = SonomaInScatter(_WorldSpaceCameraPos + _SonomaWorldOrigin, ray / max(dist, 1e-6), ml.direction,
                                              dist, SONOMA_FRAGMENT_STEPS, T);
                 o.toLight = SonomaLightDirection(at, ml.direction);
-                o.sun     = ml.color * SonomaSunLight(at, s.up, ml.direction) * T;
+                float3 sun = ml.color * SonomaSunLight(at, s.up, ml.direction);
+                o.sun     = sun * T;
+                o.canopy  = 0.0;
+                o.sunlit  = 1.0;
+                if (SonomaHasForest() && s.forest > 0.0)
+                {
+                    SonomaWood wood = SonomaWoodAt(s.forest, climate);
+                    o.sunlit = SonomaForestSun(wood.density * SonomaForestShadeSeen(-ray / max(dist, 1e-6), o.toLight), 0.0, SonomaCanopySine(o.toLight, s.up, s.ground));
+                    float band = SonomaForestBand(s.positionWS);
+                    if (band > 0.0) o.canopy = SonomaForestFar(wood, band, false, s.positionWS, s.up, s.ground, ml.direction, sun, ml.color) * float4(T, 1.0);
+                }
                 o.settled = half2(smoothstep(_SettleStart, _SettleEnd, s.reach), saturate(dot(s.ground, o.toLight)));
                 o.ambient = ml.color * SonomaAmbient(normalize(lerp(s.normalWS, s.ground, o.settled.x)), s.up, at, ml.direction) * T;
                 o.air     = (air + (1.0 - T) * _SonomaAirNight.rgb) * ml.color;
@@ -249,8 +268,8 @@ Shader "Sonoma/Scatter"
                     float4 shadowCoord = float4(0, 0, 0, 0);
                 #endif
                 Light ml = GetMainLight(shadowCoord, i.positionWS, half4(1, 1, 1, 1));
-                half3 light = i.sun * (ml.shadowAttenuation * facing) + i.ambient * occlusion;
-                return half4(albedo * light + i.air, 1);
+                half3 light = i.sun * (SonomaForestShadow(ml.shadowAttenuation, i.positionWS, i.sunlit) * facing) + i.ambient * occlusion;
+                return half4(lerp(albedo * light, i.canopy.rgb, i.canopy.a) + i.air, 1);
             }
             ENDHLSL
         }

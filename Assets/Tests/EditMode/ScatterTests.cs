@@ -255,9 +255,9 @@ namespace Sonoma.Tests
             for (int k = 0; k < 500; k++)
             {
                 int   slot = rng.NextInt(0, ScatterInstance.MaxSlots), layer = rng.NextInt(0, ScatterInstance.MaxLayers);
-                float turn = rng.NextFloat();
-                var   i    = new ScatterInstance { Bits = ScatterInstance.Pack(slot, layer, turn) };
-                Assert.AreEqual(slot, i.Slot); Assert.AreEqual(layer, i.Layer); Assert.AreEqual(turn, i.Turn, 1e-4f);
+                float turn = rng.NextFloat(), forest = rng.NextFloat();
+                var   i    = new ScatterInstance { Bits = ScatterInstance.Pack(slot, layer, turn, forest) };
+                Assert.AreEqual(slot, i.Slot); Assert.AreEqual(layer, i.Layer); Assert.AreEqual(turn, i.Turn, 1f / 255f); Assert.AreEqual(forest, i.Forest, 0.5f / 126f);
                 float3 n = rng.NextFloat3Direction();
                 Assert.Less(math.distance(n, ScatterPlacement.UnpackNormal(ScatterPlacement.PackNormal(n))), 2e-3f);
             }
