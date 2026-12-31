@@ -12,33 +12,30 @@ namespace Sonoma.Core.Rendering
     // A cylinder has no horizon, so terrain is in view a whole diameter away, 2,400 to 3,200 km on
     // the rings. The fly camera's far plane is at most TopologyFlyCamera.MaxClipRatio times its near
     // plane, because past about 3.4e7 Unity's float culling frustum degenerates: two metres up that
-    // is 200 km, and the arch overhead is cut off there. This draws the rest, by one of two methods.
+    // is 200 km, and the arch overhead is cut off there.
     //
-    // Stacked: a second camera draws from just inside the main camera's far plane to the end of the
-    // world. It is the BASE of a URP stack and the main camera its Overlay, because the base is drawn
-    // first, and only a base draws the skybox. The overlay clears depth and draws over it. Nothing
-    // blends the two: both draw the same chunks, morph and haze from the same point, so they agree
-    // where they meet, and the ranges overlap so rounding cannot open a line of sky between them.
+    // A second camera draws the rest, from just inside the main camera's far plane to the end of the
+    // world. It is an Overlay on the main camera and drawn LAST, against the depth the main camera
+    // left, so that what the near world hides costs next to nothing: drawn first it cost a forest 3 ms
+    // for nothing in the picture. Its own depths are all pushed behind the main camera's (FarProjection).
+    // Nothing blends the two: both draw the same chunks, morph and haze from the same point, so they
+    // agree where they meet, and the ranges overlap so rounding cannot open a line of sky between them.
     //
-    // WideFrustum: one camera, drawing everything. Reversed-Z float depth holds
-    // the range, given a far plane at infinity; the culling frustum does not, so it gets a matrix of
-    // its own that does. It draws the same picture for less, but it relies on the skybox drawing at
-    // the far plane exactly (SonomaSkybox).
+    // One camera with no far plane cannot do it: Unity draws no directional shadows for a camera whose
+    // far plane is more than about 1e7 times its near (Docs/Far_Camera_Plan.md).
     //
     // While the main camera reaches the end of the world by itself, a few hundred metres up on a
-    // ring, neither does anything, and the main camera is an ordinary Base camera.
+    // ring, there is no second camera.
     [RequireComponent(typeof(Camera))]
     [DisallowMultipleComponent]
     public class FarCameraStack : MonoBehaviour
     {
-        public enum FarMethod { Stacked, WideFrustum }
-
-        [Tooltip("Stacked: a second camera draws the distance and this one draws over it. " +
-                 "WideFrustum: this camera draws it all, with a culling frustum of its own.")]
-        public FarMethod Method = FarMethod.Stacked;
-
         [Tooltip("Reads the surface from this root. Found on first use if empty.")]
         public TerrainRoot Terrain;
+
+        [Tooltip("The far camera's renderer, by its place in the pipeline asset's list. One without ambient occlusion: " +
+                 "it is drawn over the main camera's depth, which would be occluded a second time.")]
+        public int RendererIndex = 1;
 
         // The far camera's near plane, as a share of the main camera's far plane. A tenth of overlap,
         // because the main camera's far plane is not where it was asked to be: at a ratio of 1e6 the
@@ -46,22 +43,20 @@ namespace Sonoma.Core.Rendering
         // would leave a band of sky between the two.
         public const float Overlap = 0.9f;
 
-        // WideFrustum's far plane over its near plane. Past about 3.4e7 the projection rounds to one
-        // with no far plane at all, which is what it wants: just below, the rounding is as large as
-        // the term it rounds, and on the narrow ring it clipped the far third of the arch.
-        public const float InfiniteRatio = 1e9f;
+        // The far camera's depths against the main camera's at the same distance. A depth is near / distance,
+        // and the main camera's at Overlap of its far plane is a tenth of that, less as much again as its
+        // rounding: a hundredth puts everything of the far camera's behind it.
+        public const float DepthShare = 0.01f;
 
         // Added to the base surface's extent for the terrain below it and its skirts.
         public const double ReachMargin = 1.05;
 
         Camera _main, _far;
-        UniversalAdditionalCameraData _mainData;
-        float _ownFar, _setFar;   // WideFrustum: the main camera's far plane before, and as set here
-        bool  _wide;
+        UniversalAdditionalCameraData _mainData, _farData;
+        bool _graded;   // whether the main camera asked for post-processing
 
         // The camera drawing the distance, or null while there is none.
         public Camera FarCamera => _far != null && _far.enabled ? _far : null;
-        public bool   IsActive  => _wide || FarCamera != null;
 
         // The farthest the base surface gets from a point, with the margin: the other side of a
         // cylinder at its farther rim. 0 on the other topologies, which this leaves alone.
@@ -81,20 +76,18 @@ namespace Sonoma.Core.Rendering
             return reach > mainFar;
         }
 
-        // A culling matrix for the whole view out to `far`, holding everything a camera with any
-        // near plane sees. Its near plane is far / maxRatio, so the frustum stays representable, and
-        // its apex is pulled back by as much, which puts that near plane at the eye.
-        public static Matrix4x4 WideCullingMatrix(Matrix4x4 worldToCamera, float fieldOfView, float aspect,
-                                                  float far, float maxRatio)
+        // The main camera's perspective with no far plane, and a near plane of its own that puts every depth it
+        // writes behind the main camera's. It needs a float depth buffer. Nothing is culled by it.
+        public static Matrix4x4 FarProjection(float fieldOfView, float aspect, float mainNear)
         {
-            float near = far / maxRatio;
-            // View space looks down -z, so from an apex further back everything is further along it.
-            return Matrix4x4.Perspective(fieldOfView, aspect, near, far + near)
-                 * Matrix4x4.Translate(new Vector3(0f, 0f, -near)) * worldToCamera;
+            Matrix4x4 m = Matrix4x4.Perspective(fieldOfView, aspect, 1f, 2f);
+            m.m22 = -1f;
+            m.m23 = -2f * DepthShare * mainNear;
+            return m;
         }
 
         // After the fly camera's Update has set the clip planes. Before or after a rebase is the
-        // same for the stack: the absolute position does not change, and the far camera is a child.
+        // same: the absolute position does not change, and the far camera is a child.
         void LateUpdate() => Apply();
 
         void OnDisable() => Release();
@@ -113,42 +106,32 @@ namespace Sonoma.Core.Rendering
             if (Terrain == null) Terrain = FindAnyObjectByType<TerrainRoot>();
             if (Terrain == null || !Terrain.IsBuilt) { Release(); return; }
 
-            // The main camera's own far plane, whether or not something resets it every frame.
-            float mainFar = _wide && _main.farClipPlane == _setFar ? _ownFar : _main.farClipPlane;
-
             Vector3 p   = _main.transform.position;
             double3 abs = WorldOriginSystem.WorldOrigin + new double3(p.x, p.y, p.z);
-            if (!FarPlanes(mainFar, Reach(Terrain.Surface, abs), out float near, out float far))
+            if (!FarPlanes(_main.farClipPlane, Reach(Terrain.Surface, abs), out float near, out float far))
             {
                 Release();
                 return;
             }
 
-            if (Method == FarMethod.WideFrustum)
-            {
-                ReleaseStack();
-                _wide   = true;
-                _ownFar = mainFar;
-                _setFar = InfiniteRatio * _main.nearClipPlane;
-                _main.farClipPlane  = _setFar;
-                _main.cullingMatrix = WideCullingMatrix(_main.worldToCameraMatrix, _main.fieldOfView, _main.aspect,
-                                                        far, TopologyFlyCamera.MaxClipRatio);
-                return;
-            }
-
-            ReleaseWide();
             if (_far == null) CreateFarCamera();
             _far.nearClipPlane = near;
             _far.farClipPlane  = far;
             _far.fieldOfView   = _main.fieldOfView;
+            _far.aspect        = _main.aspect;   // URP corrects the projection by it when the two draw to other sizes
             _far.cullingMask   = _main.cullingMask;
-            _far.rect          = _main.rect;
             if (_far.targetTexture != _main.targetTexture) _far.targetTexture = _main.targetTexture;
-            if (!_far.enabled)
-            {
-                _mainData.renderType = CameraRenderType.Overlay;
-                _far.enabled = true;
-            }
+            _far.projectionMatrix = FarProjection(_main.fieldOfView, _main.aspect, _main.nearClipPlane);
+            _far.cullingMatrix    = Matrix4x4.Perspective(_main.fieldOfView, _main.aspect, near, far) * _main.worldToCameraMatrix;
+            if (_far.enabled) return;
+
+            // URP grades at every camera of a stack that asks, so only the last may.
+            _graded = _mainData.renderPostProcessing;
+            _mainData.renderPostProcessing = false;
+            _farData.renderPostProcessing  = _graded;
+            _farData.volumeLayerMask       = _mainData.volumeLayerMask;
+            _mainData.cameraStack.Add(_far);
+            _far.enabled = true;
         }
 
         // A child at the identity, so it moves with the main camera, rebases included. Never saved.
@@ -159,41 +142,28 @@ namespace Sonoma.Core.Rendering
             go.transform.SetParent(transform, false);
             _far = go.AddComponent<Camera>();
             _far.enabled         = false;
-            _far.clearFlags      = _main.clearFlags;
-            _far.backgroundColor = _main.backgroundColor;
             _far.allowHDR        = _main.allowHDR;
             _far.allowMSAA       = _main.allowMSAA;
             _far.depth           = _main.depth;
 
-            var data = _far.GetUniversalAdditionalCameraData();
-            data.renderType           = CameraRenderType.Base;
-            data.renderShadows        = false;   // it starts far past the shadow distance
-            data.renderPostProcessing = false;   // URP grades at every camera of a stack that asks, not once
-            data.cameraStack.Add(_main);
+            _farData = _far.GetUniversalAdditionalCameraData();
+            _farData.renderType    = CameraRenderType.Overlay;
+            _farData.renderShadows = false;   // it starts far past the shadow distance
+            if (UniversalRenderPipeline.asset != null && RendererIndex < UniversalRenderPipeline.asset.rendererDataList.Length)
+                _farData.SetRenderer(RendererIndex);
+            // Keep the main camera's depth. The property has no setter.
+            JsonUtility.FromJsonOverwrite("{\"m_ClearDepth\":false}", _farData);
         }
 
-        // The main camera as it was: Base, with its own planes. OnDisable does it; public for a test,
+        // The main camera as it was, alone and with its post-processing. OnDisable does it; public for a test,
         // since OnDisable does not run in edit mode.
         public void Release()
         {
-            ReleaseStack();
-            ReleaseWide();
-        }
-
-        void ReleaseStack()
-        {
             if (_far == null || !_far.enabled) return;
             _far.enabled = false;
-            if (_mainData != null) _mainData.renderType = CameraRenderType.Base;
-        }
-
-        void ReleaseWide()
-        {
-            if (!_wide) return;
-            _wide = false;
-            if (_main == null) return;
-            _main.ResetCullingMatrix();
-            if (_main.farClipPlane == _setFar) _main.farClipPlane = _ownFar;
+            if (_mainData == null) return;
+            _mainData.cameraStack.Remove(_far);
+            _mainData.renderPostProcessing = _graded;
         }
     }
 }
