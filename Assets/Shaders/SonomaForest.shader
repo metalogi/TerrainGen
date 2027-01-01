@@ -32,6 +32,7 @@ Shader "Sonoma/Forest"
         #include "SonomaSky.hlsl"
         #define SONOMA_FOREST_TREES 1
         #include "SonomaForest.hlsl"
+        #include "SonomaWind.hlsl"
 
         struct Attributes
         {
@@ -61,6 +62,9 @@ Shader "Sonoma/Forest"
             o.ground     = t.ground;
             o.density    = t.density;
             o.positionWS = t.at + ((t.x * i.positionOS.x + t.z * i.positionOS.z) * t.wide + t.up * i.positionOS.y) * t.size;
+            // Here, so that every pass leans a tree alike and its shadow goes with it.
+            [branch] if (t.stands && SonomaWindyTrees())
+                o.positionWS += SonomaTreeLean(t.at, t.up, t.own, t.away, i.tree.y, i.positionOS, t.size);
             o.normalWS   = normalize(t.x * i.normalOS.x + t.z * i.normalOS.z + t.up * (i.normalOS.y * t.wide));
             return o;
         }

@@ -159,7 +159,7 @@ namespace Sonoma.Core.Content
             _place  = _placer.FindKernel("Place");
             _finish = _placer.FindKernel("Finish");
 
-            _tall    = GrassParams.MostSize * (1f + settings.SizeVary) * GrassMesh.Tall(settings);
+            _tall    = GrassParams.MostSize * (1f + settings.SizeVary) * GrassMesh.Tall(settings) * GrassMesh.BendRoom;
             Capacity = math.min(settings.Capacity, slots);
             _slots   = new Slot[slots];
             _held    = new int[slots];

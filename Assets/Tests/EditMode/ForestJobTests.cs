@@ -175,7 +175,7 @@ namespace Sonoma.Tests
         public void EveryTileIsDrawnAtItsTreesLevels([Values(0, 1)] int castFrom)
         {
             const int Slots = 60, PerSlot = 16, N = Slots * PerSlot, Levels = 5;
-            const float Range = 1270f, Reach = 90f;
+            const float Range = 1270f, Reach = 90f; float Sway = 6f * castFrom;
             float4 lods = new float4(122f, 244f, 487f, 974f);
             var rng = new Unity.Mathematics.Random(0xF0Cu);
             using var planes = new NativeArray<float4>(new[] { new float4(1, 0, 0, 0), new float4(0, 1, 0, 400), new float4(0, -1, 0, 400),
@@ -193,7 +193,7 @@ namespace Sonoma.Tests
             using var total   = new NativeArray<int>(1, Allocator.TempJob);
             new ForestCullJob
             {
-                Camera = 0f, Range = Range, ShadowReach = Reach, LodDistances = lods, Drawn = drawn.Length, Levels = Levels, CastFrom = castFrom, Planes = planes, DrawnSlots = drawn,
+                Camera = 0f, Range = Range, ShadowReach = Reach, Sway = Sway, LodDistances = lods, Drawn = drawn.Length, Levels = Levels, CastFrom = castFrom, Planes = planes, DrawnSlots = drawn,
                 Positions = where, Ranges = ranges, Regions = regions, Tiles = tiles, Picked = picked, PickedGroup = group, Visible = visible, Args = args, Total = total,
             }.Run();
 
@@ -213,7 +213,7 @@ namespace Sonoma.Tests
                 int    slot = i / PerSlot;
                 float3 at   = where[slot].xyz + tiles[i].Centre;
                 float  d    = math.length(at);
-                bool   casts = d - 30f < Reach, inside = Enumerable.Range(0, 6).All(p => math.dot(planes[p].xyz, at) + planes[p].w >= -30f);
+                bool   casts = d - 30f < Reach, inside = Enumerable.Range(0, 6).All(p => math.dot(planes[p].xyz, at) + planes[p].w >= -30f - Sway);
                 bool   wanted = slot % 5 != 0 && (tiles[i].Regions & regions[slot]) != 0u && d - 30f <= Range && (casts || inside);
                 if (d - 30f > Range) beyond++; else if (!inside) elsewhere++;
                 // Trees all through its sphere, each at its own level.

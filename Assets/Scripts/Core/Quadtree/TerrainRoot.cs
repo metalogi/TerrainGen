@@ -101,6 +101,7 @@ namespace Sonoma.Core.Quadtree
         GroundTextures          _ground;
         // What lies on the ground (M7d), or null for nothing.
         TerrainScatter          _scatter;
+        TerrainWind             _wind;                // null for still air
 
         // The surface the sky's shell is found on: its type, radius and a cylinder's length. A global,
         // with the atmosphere's (AtmosphereLuts.PushModel), because the material is shared by scenes
@@ -473,6 +474,7 @@ namespace Sonoma.Core.Quadtree
                                          Settings.MaxResidentChunks);
             _scheduler.ChunkReady += _selector.OnChunkReady;
             _scatter = BuildScatter();
+            _wind    = BuildWind();
             if (_scatter != null)
             {
                 _scheduler.Content = _selector.Content = _scatter;
@@ -526,6 +528,10 @@ namespace Sonoma.Core.Quadtree
             else                          TerrainForest.PushNone();
             if (_scatter?.Grass != null) _scatter.Grass.Push();
             else                         TerrainGrass.PushNone();
+            // Stopped with the waves, and blowing their way (OceanWaveSettings.WindDirection).
+            if (_wind != null) _wind.Push(WaveTimeOverride ?? Time.timeAsDouble);
+            else               TerrainWind.PushNone();
+            if (_scatter?.Forest != null) _scatter.Forest.Sway = _wind != null ? ForestTree.MostSize * _wind.MostLean : 0f;
             PushSky();
             _waveGlobals.Push(WaveTimeOverride ?? Time.timeAsDouble);
             Shader.SetGlobalFloat(OceanOverlapId, _ocean.Enabled ? _ocean.TerrainOverlap : 0f);
@@ -744,6 +750,19 @@ namespace Sonoma.Core.Quadtree
             }
         }
 
+        // Still air for settings it cannot use, which is an error naming the asset.
+        TerrainWind BuildWind()
+        {
+            WindSettings wind = Settings.Macro != null ? Settings.Macro.Wind : null;
+            if (wind == null) return null;
+            try { return new TerrainWind(wind); }
+            catch (System.ArgumentException e)
+            {
+                Debug.LogError($"[TerrainRoot] No wind: {e.Message}");
+                return null;
+            }
+        }
+
         // The rocks, and the trees and grass with them, or null: for tests and tools.
         public TerrainScatter Scatter => _scatter;
 
@@ -952,6 +971,7 @@ namespace Sonoma.Core.Quadtree
             // After both, which let its chunks go, and before the maps, which its jobs read.
             _scatter?.Dispose();
             _scatter = null;
+            _wind    = null;
             if (_pool != null) _pool.Released = null;
             // After the scheduler, which completes the in-flight jobs that read the maps.
             // Freed first, they throw in the Editor and are read after free in a build.

@@ -25,6 +25,7 @@ namespace Sonoma.Core.Content
         public float3 Camera;        // render space
         public float  Range;         // no tile that is further whole is drawn
         public float  ShadowReach;   // no tile that is further whole casts
+        public float  Sway;          // how far the wind may move a tree out of its tile's sphere
         public float3 Light;           // the way the sun's light goes; 0 if not known, and then every tile in reach casts
         public float  ShadowDistance;  // from the camera, past which no shadow is drawn
         public float4 LodDistances;  // where each level ends; huge past the last
@@ -56,8 +57,8 @@ namespace Sonoma.Core.Content
                 float3 chunk = Positions[slot].xyz;
                 float  away  = math.distance(chunk + range.Centre, Camera) - range.Radius;
                 if (away > Range) continue;
-                bool chunkCasts = away < ShadowReach && Shades(chunk + range.Centre, range.Radius);
-                if (!chunkCasts && !Inside(chunk + range.Centre, range.Radius)) continue;
+                bool chunkCasts = away < ShadowReach && Shades(chunk + range.Centre, range.Radius + Sway);
+                if (!chunkCasts && !Inside(chunk + range.Centre, range.Radius + Sway)) continue;
 
                 for (int i = range.Start; i < range.Start + range.Count; i++)
                 {
@@ -65,8 +66,8 @@ namespace Sonoma.Core.Content
                     float3 at       = chunk + t.Centre;
                     float  distance = math.distance(at, Camera);
                     if ((t.Regions & part) == 0u || distance - t.Radius > Range) continue;
-                    bool casts = chunkCasts && distance - t.Radius < ShadowReach && Shades(at, t.Radius);
-                    bool seen  = Inside(at, t.Radius);
+                    bool casts = chunkCasts && distance - t.Radius < ShadowReach && Shades(at, t.Radius + Sway);
+                    bool seen  = Inside(at, t.Radius + Sway);
                     if (!casts && !seen) continue;
 
                     // From the level its nearest tree may still be at to the one its furthest may have reached.

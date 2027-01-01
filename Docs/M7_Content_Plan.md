@@ -1726,7 +1726,7 @@ solid trunks. `SampleScene` has none of them and stays as it is.
 | Placing at 200 m/s, a chunk | 0.5 ms | 0.27–0.87 before M7g; about a quarter less on the narrow ring since step 1 (amendment 4), and the copy adds 0.16–0.19 where grass grows (amendment 17) |
 | Chunks a second at 200 m/s | within 10% of none placed | −17% and −20% on the rings now |
 | GPU at 1080p, open grassland, grass alone | 1.5 ms (K3) | 0.2–0.9 (amendment 17) |
-| GPU at 1080p, worst forest, with grass and wind | 7 ms, the trees and grass alone | 4.4 with still grass, in the views measured (amendment 17) |
+| GPU at 1080p, worst forest, with grass and wind | 7 ms, the trees and grass alone | 4.4 with still grass (amendment 17), 4.2 with wind (amendment 20), in the views measured |
 | GPU at 1080p, occlusion and anti-aliasing | 1.0 ms over neither, set at step 1 | 0.6–1.0 (amendment 3) |
 | Memory, grass | 24 MB, raised to 34 in building (amendment 15) | 34 KB a chunk, so 1,000 chunks |
 
@@ -1897,6 +1897,34 @@ every stress scene has its content, and the performance figures in `CLAUDE.md` a
     where grass grows, which is far over the 0.01 expected. These are not M7e's routes, which step 6 repeats.
 18. **A test must not change an asset it loads.** The grass tests set the rock layers' density to 0 in the Editor's memory,
     and five rock tests then failed. They work on copies now.
+19. **Step 3, the wind, as built.** `WindField` is the gusts, pure; `TerrainWind` pushes them every frame;
+    `SonomaWind.hlsl` bends the grass and sways the trees; and `Wind.asset` is shared by the five stress scenes and
+    the sandbox. What H5 left open:
+    - **The gusts** lie within 30 to 230 m, not 200, since each must fit a whole number of times into 1,024 m. The
+      shipped ones are 32 to 223 m. They travel at 8 m/s, and the wind swings by up to three quarters of its mean.
+    - **Grass** leans 20° at the tips in the mean wind and undergrowth 8°. Each tuft shakes in a time of its own by a
+      quarter of that, and is lighter by up to 12% of the gust, so that a gust can be seen crossing a meadow.
+    - **Trees.** `TreeLean`, 0.15 m, is the top's lean in the mean wind for a tree of size 1. A tree's own sway and the
+      gusts go on top: 0.18 m was the most over the points the test samples, and the culling allows 0.59. Branches
+      stir by 5 cm within 30 m of the camera and not at all past 60.
+    - **The things' own swings** go a whole number of times into a 64 s clock, so its wrap is not seen.
+    - **The first lean was half what its setting said,** a stray ½ in the shader and in the bound alike, so the two
+      agreed. The test that asks for a visible lean found it.
+20. **What the wind costs,** medians from an IL2CPP development build at 1080p on an RTX 3060 Ti, the wind switched on
+    and off every 50 frames inside one build of the world, six views a scene:
+
+    | GPU, ms | Earth | small planet | ring | narrow ring | terrarium | limit |
+    |---|---|---|---|---|---|---|
+    | the wind, three open views | 0.03–0.21 | 0.02–0.16 | −0.06–0.07 | −0.03–0.07 | −0.15–−0.05 | |
+    | the wind, in forest and wood | 0.25–0.53 | 0.21–0.25 | 0.03–0.14 | 0.11–0.24 | 0.08–0.19 | |
+    | trees, grass and wind together, dearest view | 4.2 | 2.9 | 2.5 | 3.8 | 2.4 | 7 |
+
+    Under about 0.15 ms is noise, as the negative ones show. The dearest view for trees, M7e's with the sun behind the
+    camera on the narrow ring, is still step 6's to measure. All content takes 0.18–0.42 ms of main thread with the
+    wind and the same without, to 0.03. On Earth `TerrainRoot.Update` read up to 0.12 ms more with the wind on,
+    though it runs the same code either way; the other scenes showed at most 0.05. Not explained.
+21. **The third look:** the user judged the wind right in play, 2026-12-31, with nothing changed. The levers are
+    `Strength`, `GrassBend`, `TreeLean` and `Speed` on `Wind.asset`, all taken up during play.
 
 ## M7h — The look as a whole
 
