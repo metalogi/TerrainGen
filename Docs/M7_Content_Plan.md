@@ -1845,6 +1845,26 @@ every stress scene has its content, and the performance figures in `CLAUDE.md` a
     the same picture, took 4.54 ms one time and 6.12 the next, and it goes back and forth with each rebuild. The order
     the chunks are drawn in would do that, and has not been checked. Grass is now taken out and put back in
     one build of the world, in turns of 40 frames.
+
+    **It was the draw order, and it is fixed.** Unity sorts opaque things front to back only coarsely. The near chunks
+    all tie, and it drew them in the order they were made or its reverse, which changed over at every rebuild. Forcing
+    each order in one build of Earth gave both figures, every time:
+
+    | forced order, GPU ms | build 1 | 2 | 3 | 4 |
+    |---|---|---|---|---|
+    | left to Unity | 6.11 | 4.61 | 6.01 | 4.82 |
+    | nearest first | 4.57 | 4.58 | 4.52 | 4.55 |
+    | as the chunks were made | 4.75 | 4.76 | 4.73 | 5.09 |
+    | the reverse | 6.22 | 6.20 | 6.22 | 6.35 |
+
+    The time is in the opaque pass, 4.84 ms against 3.42: ground shaded and then hidden by nearer ground. The first
+    build after loading is a slow one, so ordinary play had it. `LodSelector.DrawOrder` now gives each chunk of ground
+    its place by distance. Five builds running take 4.47–4.53 ms on Earth and 4.65–4.75 on the narrow ring, with the
+    same picture to the pixel, for 0.01 ms of main thread settled and 0.04 at 200 m/s. Ordering by depth does not do:
+    the chunks that tie are mostly the finest, all at one depth.
+
+    **The sea is left as it was,** drawn back to front, since it blends. Drawn nearest first a coast takes 8.7 ms
+    instead of 12.2, but up to 14,000 pixels change, by up to 67 levels.
 17. **What grass costs,** medians from an IL2CPP development build at 1080p on an RTX 3060 Ti, over four builds of each
     world:
 

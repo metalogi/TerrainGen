@@ -795,6 +795,50 @@ namespace Sonoma.Tests
             TestContext.WriteLine($"{checkedNodes} distances checked; {released} releases, {recreated} re-creations");
         }
 
+        // The ground is drawn nearest first, whatever order its chunks were made or recycled in: every
+        // chunk shown on every frame of the flight carries DrawOrder of its own distance, which a chunk
+        // handed from one node to another must not bring with it. Chunks with water stay at 0, where
+        // their blending order is Unity's.
+        [Test]
+        public void GroundIsDrawnNearestFirst()
+        {
+            Assert.AreEqual(1, LodSelector.DrawOrder(0.0));
+            Assert.AreEqual(1, LodSelector.DrawOrder(1.0));
+            for (double d = 1.0; d < 1e8; d *= 1.01)
+            {
+                int near = LodSelector.DrawOrder(d);
+                Assert.GreaterOrEqual(LodSelector.DrawOrder(d * 1.01), near, $"{d}: further and drawn sooner");
+                Assert.Greater(LodSelector.DrawOrder(d * 1.13), near, $"{d}: a step is more than an eighth");
+                Assert.AreEqual(near + 8, LodSelector.DrawOrder(d * 2.0), $"{d}: eight steps a doubling");
+            }
+            Assert.Less(LodSelector.DrawOrder(1e9), short.MaxValue, "sortingOrder holds 16 bits");
+
+            const int Tiles = 8;
+            Build(maxResidentChunks: 0, ocean: new OceanParams { Enabled = true, SeaLevel = 0.0, SeaLevelFloat = 0f }, cols: Tiles);
+            int land = 0, sea = 0, moved = 0;
+            var last = new Dictionary<NodeId, int>();
+            for (int frame = 0; frame < FlightFrames; frame++)
+            {
+                _selector.Run(Flight(frame, Tiles));
+                foreach (var node in VisibleNodes())
+                {
+                    _selector.TryGetState(node, out var s);
+                    int order = s.Chunk.GetComponent<MeshRenderer>().sortingOrder;
+                    bool ground = s.Chunk.Kind == ChunkKind.Land;
+                    if (order != (ground ? LodSelector.DrawOrder(s.Distance) : 0))
+                        Assert.Fail($"frame {frame}, {node}: a {s.Chunk.Kind} chunk {s.Distance} m away is drawn at {order}");
+                    if (ground) land++; else sea++;
+                    if (last.TryGetValue(node, out int was) && was != order) moved++;
+                    last[node] = order;
+                }
+                _scheduler.Update();
+            }
+            Assert.Greater(land, 0, "no chunk was Land");
+            Assert.Greater(sea, 0, "no chunk had water");
+            Assert.Greater(moved, 0, "no chunk changed its place as the camera moved");
+            TestContext.WriteLine($"{land} drawings of ground and {sea} of chunks with water; {moved} moves");
+        }
+
         // The flight both tests above and below fly: out to the first tile's far corner and back, low
         // over the middle each way, so what the way out releases the way back wants again. Every
         // fourth stretch of 50 frames it jumps, low, and back, as a jump to a coordinate would: on
