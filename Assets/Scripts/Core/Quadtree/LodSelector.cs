@@ -69,6 +69,10 @@ namespace Sonoma.Core.Quadtree
             // lost a node when it was forgotten or its chunk replaced. Those two now clear this.
             internal bool   Shown;
 
+            // The DrawOrder its chunk was last given, or -1 for a chunk just arrived. Kept here so that
+            // a settled frame compares it without touching the chunk.
+            internal int    Order;
+
             // In _nodes. False once Forget has returned it to the pool.
             internal bool   Alive;
         }
@@ -596,6 +600,21 @@ namespace Sonoma.Core.Quadtree
             if (HasChunk(state)) _visibleNow.Add(state);
         }
 
+        // Where a chunk of ground at this distance comes in the drawing: nearest first, eight steps to
+        // every doubling of the distance, from 1 at a metre or less. The steps are the float's exponent
+        // and its top three mantissa bits, which rise with the distance.
+        //
+        // Unity's own front-to-back order is too coarse for this terrain: the near chunks are all
+        // equally near to it, and it then draws them in an order that reverses from one Rebuild to the
+        // next. In the bad one the ground hides behind ground already shaded, up to 1.5 ms of GPU time
+        // at 1080p on Earth, and the first build after loading is a bad one.
+        //
+        // From 1 up, so the trees, rocks and grass, at 0, are still drawn before the ground they hide.
+        // Chunks with water stay at 0: the order holds for a chunk's water too, which blends, and has
+        // to go on being drawn back to front.
+        public static int DrawOrder(double distance) =>
+            1 + math.max(0, (math.asint((float)distance) >> 20) - (127 << 3));
+
         // What travels with the chunks (M7d), told of each one shown and hidden; null for none.
         public IChunkContent Content { get; set; }
 
@@ -603,6 +622,7 @@ namespace Sonoma.Core.Quadtree
         // a record still shown and not chosen this frame is hidden, and a forgotten one, whose
         // chunk the pool already has, skipped. Then this frame's: one not yet shown is shown. A
         // record's Shown is false where it had left the old set, so the same chunks change state.
+        // The second walk also gives each chunk its place in the drawing.
         void ApplyVisibility()
         {
             for (int i = 0; i < _visiblePrev.Count; i++)
@@ -620,6 +640,12 @@ namespace Sonoma.Core.Quadtree
             for (int i = 0; i < _visibleNow.Count; i++)
             {
                 var s = _visibleNow[i];
+                int order = s.Kind == ChunkKind.Land ? DrawOrder(s.Distance) : 0;
+                if (order != s.Order && HasChunk(s))
+                {
+                    s.Chunk.SetDrawOrder(order);
+                    s.Order = order;
+                }
                 if (s.Shown) continue;
                 if (HasChunk(s))
                 {
@@ -665,6 +691,7 @@ namespace Sonoma.Core.Quadtree
 
             state.Chunk     = result.Chunk;
             state.Kind      = result.Chunk.Kind;
+            state.Order     = -1;
             CountIn(state.Kind);
             state.MinHeight = result.MinHeight;
             state.MaxHeight = result.MaxHeight;
