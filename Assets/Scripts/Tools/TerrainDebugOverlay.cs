@@ -125,6 +125,11 @@ public class TerrainDebugOverlay : MonoBehaviour
                                64 * s.GrassGroups, s.GrassMs, s.GrassChunks, s.GrassCapacity, s.GrassPlaced > 0 ? s.GrassPlaceMs / s.GrassPlaced : 0.0);
             lines++;
         }
+        if (s.ScatterCapacity > 0 && s.SolidChunks >= 0)
+        {
+            _text.AppendFormat(c, "Solid {0:N0} chunks of trunks and rocks, {1} making, {2:F2} ms\n", s.SolidChunks, s.SolidMaking, s.SolidMs);
+            lines++;
+        }
         _text.Append("depth  wanted  resident  visible\n");
         for (int d = 0; d <= s.MaxDepth && d < _wanted.Length; d++)
         {

@@ -1925,6 +1925,67 @@ every stress scene has its content, and the performance figures in `CLAUDE.md` a
     though it runs the same code either way; the other scenes showed at most 0.05. Not explained.
 21. **The third look:** the user judged the wind right in play, 2026-12-31, with nothing changed. The levers are
     `Strength`, `GrassBend`, `TreeLean` and `Speed` on `Wind.asset`, all taken up during play.
+22. **Step 4, the colliders, as built.** `TerrainSolids` makes them from `SolidThing`s, each worked out as the shaders
+    place the tree or rock. `SolidMeshJob` makes a chunk's one mesh and `SolidPickJob` picks the next chunk. H6 stands,
+    but for these:
+    - **The pool is 320 colliders, not 192.** At 96 m the terrarium's forest filled 192 standing still, and Earth's
+      took 180. The fullest view since is the narrow ring's wood, 291. When none is free, the farthest chunk gives its
+      collider up to a waiting one over 4 m nearer.
+    - **How near the drawn thing it is.** Rays at trunks land 9 mm off in the mean and at rocks 15 mm. Of 957 rays
+      that meet a drawn boulder, 923 meet its collider, and none meets the collider alone. The baked trunk
+      radii are 6 mm off the mesh in the mean and 44 mm at worst.
+    - **The settings:** `SolidRange` 96 and `SolidFrom` 0.6 on `ScatterSettings`, `SolidTrunks` on `ForestSettings`.
+23. **What they cost,** medians of the main thread from an IL2CPP development build at 1080p, in ms:
+
+    | | Earth | small planet | ring | narrow ring | terrarium | limit |
+    |---|---|---|---|---|---|---|
+    | all content, settled in forest | 0.31 | 0.30 | 0.37 | 0.29 | 0.30 | 0.5 |
+    | the colliders' own, settled | 0.007 | 0.006 | 0.006 | 0.005 | 0.007 | |
+    | all content, 200 m/s at 50 m | 0.43–0.44 | 0.34–0.35 | 0.48–0.49 | 0.34–0.35 | 0.46 | 0.5 |
+    | the colliders' own in that flight | 0.068 | 0.047 | 0.070 | 0.060 | 0.051 | 0.1 with grass |
+    | their 99th percentile there | 0.42–0.53 | 0.17–0.21 | 0.34–0.41 | 0.23–0.43 | 0.16–0.17 | |
+    | chunks solid, standing in forest | 180 | 153 | 130 | 202 | 208 | 320 |
+
+    - **The dearest settled view** is the small planet's open ground, 0.40, and it is that without the
+      colliders too.
+    - **The ring has almost nothing left** in the fast flight. Step 6 measures it again.
+    - **Single frames** go over: the worst was 11 ms, once, on the narrow ring, and 1–2 ms elsewhere.
+    - **In that flight something in range is waiting nearly all the time,** as H6 expected. Driving at 20 m/s it is
+      10–15% of the frames, and 76% on the narrow ring, whose wood is the fullest.
+24. **The NavMesh, and the cause of M6d's 0.3 s frames.** Each collider is a Not Walkable source, and over 89 paths
+    through a stand none came nearer than 0.62 m to a trunk's middle, against 0.00 without them.
+    - **A boulder is hollow,** and a NavMesh had a place to stand inside one of two over 3 m. So each over 2.5 m has a
+      box inside it that nothing can stand in.
+    - **The 0.3 s frames were the NavMesh build's own tiles.** A tile is one job, 256 voxels across by default. On bare
+      ground its detail mesh took over 0.3 s, three of them held all three workers, and the frame waited for a worker
+      to cull with. The Profiler shows that in each of the four longest frames. They came with no rebase
+      and no trunk.
+    - **The cure is smaller tiles,** 64 voxels, and a worker left free (`TerrainNavMesh.TileSize` and `MaxWorkers`).
+      Driving at 20 m/s on Earth for 12 s a run:
+
+      | | longest frame | 99th percentile | a build | builds landed |
+      |---|---|---|---|---|
+      | bare ground, as it was | 318, 330 ms | 41, 45 ms | 1.3 s | 9 |
+      | bare ground, now (three runs) | 28, 35, 82 ms | 14–16 ms | 0.11 s | 47 |
+      | with trunks, as it was | 54, 63 ms | 21, 25 ms | 0.18 s | 47 |
+      | with trunks, now | 39, 110 ms | 16, 21 ms | 0.16 s | 46–47 |
+      | with trunks and 23 rebases, now | 33, 236 ms | 17, 44 ms | 0.33 s | 35–37 |
+
+    - **What is left.** The 236 ms frame was one of two bursts of slow frames in that run, and did not come back in the
+      next. A run with rebases and no NavMesh had such a burst too, 217 ms at worst. So it is probably not the
+      NavMesh. The cause is not known.
+25. **Walking, as built.** `TerrainWalker` moves the capsule; F6 on `TopologyFlyCamera`. In a build, by real keys, it
+    went 95–101 m in 25 s in a forest and in the open of each of the five scenes, its feet never more than 0.13 m under
+    `HeightAt`, which is finer than the mesh it stands on.
+    - **Getting out.** F6 over a tree or a boulder would stand one inside it, and so can a collider that arrives late.
+      Whoever is inside a trunk is put beside it, and inside a boulder on top of it.
+    - **Three faults the build's walks showed,** each a jolt at 20–46 m/s. A trunk leaning overhead was taken for one
+      stood inside of. A step up onto a trunk's flared foot was taken, and then slid off. And the slide from ground too
+      steep to stand on began a whole step down. All are gone: nothing over 8 m/s, a run or a
+      fall downhill, in the same ten walks.
+    - **Crowns are not solid,** and young pines' lowest branches hang at head height. One walks through them.
+26. **For the user's walk.** Nothing is tuned by eye yet: the speeds, the 1.7 m, the step of a boulder one may climb.
+
 
 ## M7h — The look as a whole
 

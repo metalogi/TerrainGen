@@ -47,10 +47,13 @@ namespace Sonoma.Core.Rendering
         // -- The collider (M6c) ----------------------------------------------
 
         // Moves whenever a chunk with a collider is shown or hidden, or a shown one gains or loses
-        // its collider: a NavMesh builder compares it with the value it last collected at
+        // its collider, or its trunks and rocks do (TerrainSolids): a NavMesh builder compares it with the value it last collected at
         // (TerrainRoot.CollectNavMeshSources). It counts across every terrain, which costs a
         // builder at most a spare collection.
         public static int ColliderVersion { get; private set; }
+
+        // For colliders on a chunk that are not its ground's.
+        public static void CollidersChanged() => ColliderVersion++;
 
         MeshCollider _collider;
         Mesh         _colliderMesh;

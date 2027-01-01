@@ -56,6 +56,8 @@ namespace Sonoma.Tests
             using var ground  = new NativeArray<GrassGround>(grass.Enabled ? R * R : 1, Allocator.TempJob);
             using var blocks  = new NativeArray<float4>(GrassParams.Blocks * GrassParams.Blocks, Allocator.TempJob);
             using var copied  = new NativeArray<GrassCopied>(1, Allocator.TempJob);
+            using var shapes  = new NativeArray<SolidShape>(1, Allocator.TempJob); using var solid = new NativeArray<SolidThing>(1, Allocator.TempJob);
+            using var solids  = new NativeArray<SolidPlaced>(1, Allocator.TempJob);
             new HeightSampleJob
             {
                 Surface = s, Root = roots[node.Quad], Node = node, Params = hp, MaxOctave = hp.MaxOctave(node.Depth), Resolution = R,
@@ -76,6 +78,7 @@ namespace Sonoma.Tests
                 Climates = k, Covers = o, Grass = grass, GrassCopy = ground, GrassBlocks = blocks, Copied = copied,
                 Instances = things, Cull = cull, Placed = placed,
                 Forest = forest, Trees = trees, Tiles = tiles, TileCull = culled, Planted = planted,
+                Shapes = shapes, Things = solid, Solids = solids,
             }.Run();
             int count = placed[0].Count;
             return new Chunk { Things = things.ToArray().Take(count).ToArray(), Cull = cull.ToArray().Take(count).ToArray(), Placed = placed[0], Anchor = anchor,

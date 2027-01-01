@@ -68,6 +68,12 @@ namespace Sonoma.Core.Content
         public NativeArray<float4>                     GrassBlocks; // GrassParams.Blocks x Blocks
         [WriteOnly] public NativeArray<GrassCopied>    Copied;
 
+        // What of all that can be walked into (M7g, H6), for the collider depths. Nothing is written without.
+        public SolidParams                             Solid;
+        [ReadOnly] public NativeArray<SolidShape>      Shapes;
+        public NativeArray<SolidThing>                 Things;
+        [WriteOnly] public NativeArray<SolidPlaced>    Solids;
+
         // What one layer has to be known over, for the chunk's own things and for the company of those that
         // reach into it from outside.
         struct Need
@@ -192,7 +198,10 @@ namespace Sonoma.Core.Content
                 Count = count, Centre = count > 0 ? 0.5f * (lo + hi) : 0f, Radius = count > 0 ? 0.5f * math.distance(lo, hi) : 0f,
                 Ticks = ProfilerUnsafeUtility.Timestamp - started,
             };
-            if (Forest.Enabled) Planted[0] = Plant(ref sites, needs, centres.AsArray());
+            var planted = Forest.Enabled ? Plant(ref sites, needs, centres.AsArray()) : default;
+            Planted[0]  = planted;
+            if (Solid.Carries(Node.Depth))
+                Solids[0] = SolidShapes.Collect(Solid, Surface, Anchor, Shapes, Layers, Instances, Cull, count, Tiles, Trees, planted.Tiles, Things);
             if (Grass.Enabled && Node.Depth >= Grass.MinDepth)
             {
                 long from  = ProfilerUnsafeUtility.Timestamp;

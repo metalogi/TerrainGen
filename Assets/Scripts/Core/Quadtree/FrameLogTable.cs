@@ -31,6 +31,9 @@ namespace Sonoma.Core.Quadtree
         // The grass's (M7g), its chunks and the groups of cells it looked at.
         public float  GrassMs;
         public int    GrassChunks, GrassGroups;
+        // The trunks' and rocks' colliders (M7g), and the chunks that have theirs.
+        public float  SolidMs;
+        public int    SolidChunks;
         public float  Altitude;      // the camera above the base surface, metres
         public float  Clearance;     // above the ground, as the fly camera reports it; 0 if nothing does
 
@@ -58,6 +61,7 @@ namespace Sonoma.Core.Quadtree
             "wanted", "resident", "visible", "land", "coast", "ocean", "inFlight", "queued",
             "altitude", "clearance", "scatterMs", "scattered", "scatterDrawn",
             "forestMs", "forestTiles", "forestDrawn", "grassMs", "grassChunks", "grassGroups",
+            "solidMs", "solidChunks",
         };
 
         readonly FrameLogRow[] _rows;
@@ -109,7 +113,8 @@ namespace Sonoma.Core.Quadtree
                   .Append(r.Altitude.ToString("F1", c)).Append(',').Append(r.Clearance.ToString("F1", c)).Append(',')
                   .Append(Ms(r.ScatterMs)).Append(',').Append(r.Scattered.ToString(c)).Append(',').Append(r.ScatterDrawn.ToString(c)).Append(',')
                   .Append(Ms(r.ForestMs)).Append(',').Append(r.ForestTiles.ToString(c)).Append(',').Append(r.ForestDrawn.ToString(c)).Append(',')
-                  .Append(Ms(r.GrassMs)).Append(',').Append(r.GrassChunks.ToString(c)).Append(',').Append(r.GrassGroups.ToString(c));
+                  .Append(Ms(r.GrassMs)).Append(',').Append(r.GrassChunks.ToString(c)).Append(',').Append(r.GrassGroups.ToString(c)).Append(',')
+                  .Append(Ms(r.SolidMs)).Append(',').Append(r.SolidChunks.ToString(c));
                 w.WriteLine(sb.ToString());
             }
 

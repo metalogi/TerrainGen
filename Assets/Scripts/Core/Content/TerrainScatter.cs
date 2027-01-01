@@ -63,8 +63,10 @@ namespace Sonoma.Core.Content
             public NativeArray<GrassGround>         Ground;        // one of each where there is no grass
             public NativeArray<float4>              GrassBlocks;
             public NativeArray<GrassCopied>         Copied;
+            public NativeArray<SolidThing>          Solid;         // one where nothing is
+            public NativeArray<SolidPlaced>         Solids;
 
-            public Output(int things, int tiles, int ground)
+            public Output(int things, int tiles, int ground, int solid)
             {
                 Instances = new NativeArray<ScatterInstance>(things, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
                 Cull      = new NativeArray<ScatterCullInstance>(things, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
@@ -76,6 +78,8 @@ namespace Sonoma.Core.Content
                 Ground      = new NativeArray<GrassGround>(math.max(ground, 1), Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
                 GrassBlocks = new NativeArray<float4>(GrassParams.Blocks * GrassParams.Blocks, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
                 Copied      = new NativeArray<GrassCopied>(1, Allocator.Persistent);
+                Solid       = new NativeArray<SolidThing>(math.max(solid, 1), Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
+                Solids      = new NativeArray<SolidPlaced>(1, Allocator.Persistent);
             }
 
             public void Dispose()
@@ -83,6 +87,7 @@ namespace Sonoma.Core.Content
                 Instances.Dispose(); Cull.Dispose(); Placed.Dispose();
                 Trees.Dispose(); Tiles.Dispose(); TileCull.Dispose(); Planted.Dispose();
                 Ground.Dispose(); GrassBlocks.Dispose(); Copied.Dispose();
+                Solid.Dispose(); Solids.Dispose();
             }
         }
 
@@ -108,11 +113,15 @@ namespace Sonoma.Core.Content
         readonly ForestParams   _forestParams;
         readonly TerrainGrass   _grass;       // null for none
         readonly GrassParams    _grassParams;
+        readonly TerrainSolids  _solids;      // null for nothing to walk into
+        readonly SolidParams    _solidParams;
+        readonly int            _mostSolid;
 
         // Not readonly: Dispose on a readonly struct field frees a copy (GenerationScheduler).
         NativeArray<ScatterLayer>        _layers;
         NativeArray<RootQuad>            _rootQuads;
         NativeArray<ScatterCullLayer>    _cullLayers;
+        NativeArray<SolidShape>          _solidShapes;      // TerrainSolids', or one of our own for none
         NativeArray<ScatterCullInstance> _cull;
         NativeArray<ScatterRange>        _ranges;
         NativeArray<float4>              _positions, _planes;
@@ -152,6 +161,7 @@ namespace Sonoma.Core.Content
         public int    LayerCount   => _layers.Length;
         public TerrainForest  Forest => _forest;
         public TerrainGrass   Grass  => _grass;
+        public TerrainSolids  Solids => _solids;
 
         // For the test of what is drawn meanwhile: no job's result lands until it is off again.
         public bool   PauseLanding;
@@ -159,9 +169,10 @@ namespace Sonoma.Core.Content
         // Throws, naming the layer, what it could not draw or place. slots is how many chunks can carry
         // content at once. A forest or grass that cannot be drawn is an error naming its settings, and the rocks do
         // without it; trees is what each biome makes of them, and biomes what grass each has and its own colour.
+        // colliderDepth is the shallowest whose ground collides, and so the shallowest whose trunks and rocks may.
         public TerrainScatter(ScatterSettings settings, in SurfaceDef surface, RootQuad[] roots, in HeightParams p,
                               LodMath lod, int maxDepth, MacroMaps macro, int slots, ForestSettings forest = null, ForestBiome[] trees = null,
-                              GrassSettings grass = null, BiomeDefinition[] biomes = null)
+                              GrassSettings grass = null, BiomeDefinition[] biomes = null, int colliderDepth = int.MaxValue)
         {
             int n = settings.Layers != null ? settings.Layers.Length : 0;
             if (settings.Material == null) throw new ArgumentException($"ScatterSettings '{settings.name}' has no material.");
@@ -227,6 +238,7 @@ namespace Sonoma.Core.Content
                 int sum = 0;
                 foreach (var l in layers) sum += l.Candidates(d);
                 _mostCandidates = math.max(_mostCandidates, sum);
+                if (d >= colliderDepth) _mostSolid = math.max(_mostSolid, sum + ForestTile.Trees * _forestParams.Tiles(d));
             }
 
             _allocator = new RangeAllocator(Mathf.NextPowerOfTwo(math.clamp(settings.Capacity, 1024, 1 << ScatterCullJob.IndexBits)), 4);
@@ -262,6 +274,10 @@ namespace Sonoma.Core.Content
             _properties.SetVectorArray(LayersId, shape);
             _forest?.UseChunks(_chunkBuffer);
             _grass?.UseChunks(_chunkBuffer);
+
+            _solids = TerrainSolids.Create(settings, _forest != null && forest.SolidTrunks ? forest.Canopy.Trunks : null, colliderDepth, slots, _mostSolid);
+            if (_solids != null) _solidParams = _solids.Params;
+            _solidShapes = _solids != null ? _solids.Shapes : new NativeArray<SolidShape>(1, Allocator.Persistent);
 
             WorldOriginSystem.OriginShifted += OnOriginShifted;
         }
@@ -339,8 +355,9 @@ namespace Sonoma.Core.Content
             Place(slot, node.Depth);
             if (node.Depth >= _forestParams.MinDepth) _forest?.Take(slot, node);
             if (node.Depth >= _grassParams.MinDepth)  _grass?.Take(slot, node);
+            _solids?.Take(slot, chunk);
 
-            var output = _outputs.Count > 0 ? _outputs.Pop() : new Output(_mostCandidates, _mostTiles, _grass != null ? _params.Resolution * _params.Resolution : 0);
+            var output = _outputs.Count > 0 ? _outputs.Pop() : new Output(_mostCandidates, _mostTiles, _grass != null ? _params.Resolution * _params.Resolution : 0, _mostSolid);
             var handle = new ScatterPlaceJob
             {
                 Surface = _surface, Roots = _rootQuads, Node = node, Anchor = chunk.Anchor, Params = _params,
@@ -352,6 +369,7 @@ namespace Sonoma.Core.Content
                 Instances = output.Instances, Cull = output.Cull, Placed = output.Placed,
                 Forest = _forestParams, Trees = output.Trees, Tiles = output.Tiles, TileCull = output.TileCull, Planted = output.Planted,
                 Grass = _grassParams, GrassCopy = output.Ground, GrassBlocks = output.GrassBlocks, Copied = output.Copied,
+                Solid = _solidParams, Shapes = _solidShapes, Things = output.Solid, Solids = output.Solids,
             }.Schedule();
             JobHandle.ScheduleBatchedJobs();
             _placing.Add(new Placing { Handle = handle, Samples = samples, Output = output, Node = node, Slot = slot, Ticket = s.Ticket });
@@ -368,6 +386,7 @@ namespace Sonoma.Core.Content
             Draw(slot, true);
             _forest?.Show(slot, true);
             _grass?.Show(slot, true);
+            _solids?.Show(slot, true);
         }
 
         public void Hide(TerrainChunk chunk)
@@ -378,6 +397,7 @@ namespace Sonoma.Core.Content
             Draw(slot, false);
             _forest?.Show(slot, false);
             _grass?.Show(slot, false);
+            _solids?.Show(slot, false);
         }
 
         public void Release(TerrainChunk chunk)
@@ -393,6 +413,7 @@ namespace Sonoma.Core.Content
             Draw(slot, false);
             _forest?.Release(slot);
             _grass?.Release(slot);
+            _solids?.Release(slot);
             var r = _ranges[slot];
             if (r.Count > 0)
             {
@@ -483,6 +504,7 @@ namespace Sonoma.Core.Content
             _slots[p.Slot].Placing = false;
             if (trees) _forest.Land(p.Slot, p.Output.Trees, p.Output.Tiles, p.Output.TileCull, planted);
             if (grass) _grass.Land(p.Slot, p.Output.Ground, p.Output.GrassBlocks, p.Output.Copied[0]);
+            if (_solidParams.Carries(p.Node.Depth)) _solids.Land(p.Slot, p.Output.Solid, p.Output.Solids[0]);
             if (placed.Count == 0) return;
 
             int start = _allocator.Allocate(placed.Count);
@@ -551,6 +573,7 @@ namespace Sonoma.Core.Content
             {
                 _forest?.Draw(at, _planes, _positions, _settings.ShadowDistance);
                 _grass?.Draw(camera, _planes, _positions);
+                _solids?.Frame(at, _positions);
             }
             else
             {
@@ -579,6 +602,9 @@ namespace Sonoma.Core.Content
 
         // Waits for every job and lands it.
         public void CompletePlacing() => Collect(true);
+
+        // Makes everything in range of the camera solid at once.
+        public void SettleSolids(Camera camera) => _solids?.Settle(camera.transform.position, _positions);
 
         // The rocks a chunk carries, as the GPU has them. Allocates.
         public ScatterInstance[] InstancesOf(TerrainChunk chunk)
@@ -611,6 +637,7 @@ namespace Sonoma.Core.Content
             _outputs.Clear();
             _forest?.Dispose();
             _grass?.Dispose();
+            if (_solids != null) _solids.Dispose(); else _solidShapes.Dispose();
             if (PlacedChunks > 0)
                 Debug.Log($"[TerrainScatter] Peak buffer use {_allocator.Peak:N0} of {_allocator.Capacity:N0}; {PlacedChunks:N0} chunks placed at " +
                           $"{PlaceMilliseconds / PlacedChunks:F3} ms each, {LateChunks:N0} shown before their rocks, {RefusedChunks:N0} refused.");

@@ -1025,6 +1025,9 @@ section is built round that. It is its own branch, `m6-chunk-cache`, off main at
          counted; at the Editor's rate there would be about 10. Either could be it. A build's drive
          with the NavMesh and no forced rebases would tell them apart, and is owed before a scene
          gets a `TerrainNavMesh`.
+       - **Found in M7g, step 4:** it was the rebuilds. Their tiles were so large that they held every
+         worker, and the frame waited for one. Smaller tiles cure it (`Docs/M7_Content_Plan.md`,
+         M7g, amendment 24).
    - **What the change is.** `ProjectSettings/DynamicsManager.asset`, `m_AutoSimulation` 0, which Unity
      reads as `SimulationMode.Script`.
      - **Collision still works.** In the build, a ray cast down on each of about 850 frames of the

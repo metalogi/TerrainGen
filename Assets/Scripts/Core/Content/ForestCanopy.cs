@@ -48,7 +48,7 @@ namespace Sonoma.Core.Content
         // Everything the table depends on. The asset keeps it, and a test compares.
         public static uint Hash(ForestCorner[][] levels, int[][] firsts, float sizeMin, float sizeMax)
         {
-            uint h = 4u;     // this code's version: count it up when the bake changes
+            uint h = 5u;     // this code's version: count it up when the bake changes, or ForestTrunk's
             void Add(uint x) => h = ScatterPlacement.Mix(h * 0x9E3779B1u + x);
             foreach (var corners in levels)
                 foreach (var c in corners)
