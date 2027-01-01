@@ -208,6 +208,7 @@ Shader "Sonoma/TerrainTriplanar"
             #include "SonomaBiomes.hlsl"
             #include "SonomaGround.hlsl"
             #include "SonomaForest.hlsl"
+            #include "SonomaGrass.hlsl"
 
             struct Attributes
             {
@@ -326,6 +327,11 @@ Shader "Sonoma/TerrainTriplanar"
 
                 float3 meshN = N;
                 #if defined(_SONOMA_BIOMES)
+                    // Where grass is drawn, the soil between it; past its last tuft, the two together.
+                    float bare = 1.0;
+                    [branch] if (SonomaHasGrass())
+                        albedo = SonomaMeadowGround(SonomaMeadowAt(input.climate, input.cover.x, input.cover.y, input.elevation, dot(N, topoUp)),
+                                                    albedo, false, input.positionWS, topoUp, meshN, bare);
                     // The slope that makes a cliff is the mesh's, above; the textures' normals only
                     // light it.
                     SonomaGround ground = SonomaGroundAt(albedo, clf, cliffB, beach, input.climate, input.cover.y,
@@ -387,12 +393,12 @@ Shader "Sonoma/TerrainTriplanar"
                     half3  lit     = albedo;
                     #if defined(_SONOMA_BIOMES)
                         [branch] if (ground.near > 0.0)
-                            lit += ground.near * SonomaGroundShine(N, toLight, normalize(_WorldSpaceCameraPos - input.positionWS), ground.roughness);
+                            lit += ground.near * bare * SonomaGroundShine(N, toLight, normalize(_WorldSpaceCameraPos - input.positionWS), ground.roughness);
                     #endif
                     half3  direct  = lit * sun * SonomaSunLight(positionAbs, topoUp, ml.direction) * NdotLight;
                     half3  ambient = albedo * ml.color * SonomaAmbient(N, topoUp, positionAbs, ml.direction);
                     #if defined(_SONOMA_BIOMES)
-                        ambient *= ground.occlusion;
+                        ambient *= lerp(1.0, ground.occlusion, bare);
                     #endif
                     half3  lands   = direct + ambient;
                     #if defined(_SONOMA_BIOMES)

@@ -21,7 +21,7 @@ namespace Sonoma.Tests
     // M7d). Editor-only; ScatterTests holds the pure half.
     public class ScatterJobTests
     {
-        const int R = 33;
+        internal const int R = 33;
 
         [TearDown]
         public void TearDown() => ChunkJobRunner.DisposeIndices();
@@ -30,10 +30,11 @@ namespace Sonoma.Tests
         {
             public ScatterInstance[] Things; public ScatterCullInstance[] Cull; public ScatterPlaced Placed; public double3 Anchor;
             public ForestTree[] Trees; public ForestTile[] Tiles; public ForestCullTile[] TileCull; public ForestPlaced Planted;
+            public GrassGround[] Ground; public float4[] GrassBlocks; public GrassCopied Copied; public double3[] Points; public float3[] Normals;
         }
 
         internal static Chunk PlaceOn(in SurfaceDef s, RootQuad[] roots, in HeightParams hp, MacroMaps maps, in ScatterLattice lattice,
-                             ScatterLayer[] layers, NodeId node, ForestParams forest = default)
+                             ScatterLayer[] layers, NodeId node, ForestParams forest = default, GrassParams grass = default)
         {
             using var rootQuads = new NativeArray<RootQuad>(roots, Allocator.TempJob);
             int fine = ChunkMeshLayout.SampleCount(R), coarse = ChunkMeshLayout.CoarseCount(R), most = layers.Sum(l => l.Candidates(node.Depth));
@@ -52,6 +53,9 @@ namespace Sonoma.Tests
             using var tiles   = new NativeArray<ForestTile>(room, Allocator.TempJob);
             using var culled  = new NativeArray<ForestCullTile>(room, Allocator.TempJob);
             using var planted = new NativeArray<ForestPlaced>(1, Allocator.TempJob);
+            using var ground  = new NativeArray<GrassGround>(grass.Enabled ? R * R : 1, Allocator.TempJob);
+            using var blocks  = new NativeArray<float4>(GrassParams.Blocks * GrassParams.Blocks, Allocator.TempJob);
+            using var copied  = new NativeArray<GrassCopied>(1, Allocator.TempJob);
             new HeightSampleJob
             {
                 Surface = s, Root = roots[node.Quad], Node = node, Params = hp, MaxOctave = hp.MaxOctave(node.Depth), Resolution = R,
@@ -69,12 +73,14 @@ namespace Sonoma.Tests
                 Surface = s, Roots = rootQuads, Node = node, Anchor = anchor, Params = hp, Macro = maps.Params, Lattice = lattice,
                 Resolution = R, Slot = 77, MacroTexels = maps.Texels, MacroDrainage = maps.Drainage, Layers = ls,
                 BasePoints = p, BaseNormals = n, Heights = h, CoarsePoints = cp, CoarseNormals = cn, CoarseHeights = ch,
+                Climates = k, Covers = o, Grass = grass, GrassCopy = ground, GrassBlocks = blocks, Copied = copied,
                 Instances = things, Cull = cull, Placed = placed,
                 Forest = forest, Trees = trees, Tiles = tiles, TileCull = culled, Planted = planted,
             }.Run();
             int count = placed[0].Count;
             return new Chunk { Things = things.ToArray().Take(count).ToArray(), Cull = cull.ToArray().Take(count).ToArray(), Placed = placed[0], Anchor = anchor,
-                               Trees = trees.ToArray(), Tiles = tiles.ToArray(), TileCull = culled.ToArray(), Planted = planted[0] };
+                               Trees = trees.ToArray(), Tiles = tiles.ToArray(), TileCull = culled.ToArray(), Planted = planted[0],
+                               Ground = ground.ToArray(), GrassBlocks = blocks.ToArray(), Copied = copied[0], Points = p.ToArray(), Normals = n.ToArray() };
         }
 
         // The milestone's test: a chunk and its four children carry the same things, each once, on every
@@ -220,12 +226,15 @@ namespace Sonoma.Tests
             readonly List<UnityEngine.Object> _made = new List<UnityEngine.Object>();
             public readonly double3 Out = math.normalize(new double3(0.3, 1.0, 0.45));
 
-            // Without a forest unless it is given what to change of one.
-            public World(Action<ScatterSettings> change = null, Action<ForestSettings> forest = null)
+            // Something made for this world, to go with it. Never change an asset itself: the change outlives the test.
+            public T Own<T>(T made) where T : UnityEngine.Object { _made.Add(made); return made; }
+
+            // Without a forest or grass unless it is given what to change of one.
+            public World(Action<ScatterSettings> change = null, Action<ForestSettings> forest = null, Action<GrassSettings> grass = null)
             {
                 WorldOriginSystem.WorldOrigin = double3.zero;
                 foreach (int id in s_origins) Shader.SetGlobalVector(id, Vector4.zero);
-                T Copy<T>(T asset) where T : UnityEngine.Object { var c = UnityEngine.Object.Instantiate(asset); _made.Add(c); return c; }
+                T Copy<T>(T asset) where T : UnityEngine.Object => Own(UnityEngine.Object.Instantiate(asset));
                 var settings = Copy(AssetDatabase.LoadAssetAtPath<TerrainSettings>("Assets/Settings/TerrainSettings.asset"));
                 var macro    = Copy(AssetDatabase.LoadAssetAtPath<MacroLayerSettings>("Assets/Settings/TerrariumMacro.asset"));
                 macro.Erosion = null; macro.Continents = null; macro.BaseHeightScale = 20f;
@@ -241,6 +250,13 @@ namespace Sonoma.Tests
                 }
                 macro.Forest = forest != null ? Copy(AssetDatabase.LoadAssetAtPath<ForestSettings>("Assets/Settings/Forest.asset")) : null;
                 forest?.Invoke(macro.Forest);
+                macro.Grass = grass != null ? Copy(AssetDatabase.LoadAssetAtPath<GrassSettings>("Assets/Settings/Grass.asset")) : null;
+                if (grass != null)
+                {
+                    macro.Cover = Copy(macro.Cover);
+                    macro.Cover.ShoreClear = -1000f; macro.Cover.ShoreFull = -999f;
+                }
+                grass?.Invoke(macro.Grass);
                 settings.Macro = macro;
                 _camera = new GameObject("ScatterTestCamera", typeof(Camera));
                 Camera  = _camera.GetComponent<Camera>();
@@ -364,9 +380,10 @@ namespace Sonoma.Tests
         // terrain settles all the same; and a frame that has warmed up allocates nothing, placing, landing
         // and drawing included.
         [Test]
-        public void AWarmFrameAllocatesNothing([Values(false, true)] bool trees)
+        public void AWarmFrameAllocatesNothing([Values("rocks", "trees", "grass")] string what)
         {
-            using var w = new World(null, trees ? _ => { } : (Action<ForestSettings>)null);
+            bool trees = what == "trees", grass = what == "grass";
+            using var w = new World(null, trees ? _ => { } : (Action<ForestSettings>)null, grass ? _ => { } : (Action<GrassSettings>)null);
             var stats = new TerrainStats();
             w.Root.RunFrame();
             Action frame = () => { w.Root.RunFrame(); w.Root.DrawContent(); };
@@ -397,6 +414,7 @@ namespace Sonoma.Tests
             TestContext.WriteLine($"{allocated} allocations over 240 frames and {w.Root.Scatter.PlacedChunks - placed} chunks placed");
             Assert.Greater(w.Root.Scatter.PlacedChunks - placed, 50, "too few chunks placed to say anything");
             if (trees) Assert.Greater(w.Root.Scatter.Forest.Drawn, 0, "no trees");
+            if (grass) Assert.Greater(w.Root.Scatter.Grass.Groups, 0, "no grass");
             Assert.AreEqual(0, allocated, where);
             Assert.Greater(GcAllocations.Count(() => { var a = new int[64]; a[0] = 1; }), 0, "the counter is blind");
         }

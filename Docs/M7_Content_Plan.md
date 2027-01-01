@@ -1619,8 +1619,8 @@ everything else that stands on the ground (C4). Its colour's inputs come from th
   Full grassland then has about 140,000 blades and 250,000 triangles in view, by calculation.
 - **Which blades go** is by each one's own hash, a little at a time, so no ring shows where a level changes.
 - **Between 60 and 100 m** each tuft sinks into the ground at its own distance.
-- **One pass,** if occlusion goes the cheap way (H0). It is opaque, drawn after the terrain, and its depth goes into
-  the depth texture with the rest, so occlusion sees it.
+- **One pass,** since occlusion went the cheap way (H0). It is opaque, and drawn after the occlusion and before the
+  sea, so occlusion does not see it (amendment 11).
 
 #### H4 — Plants and soil average to the ground's colour
 
@@ -1723,12 +1723,12 @@ solid trunks. `SampleScene` has none of them and stays as it is.
 |---|---|---|
 | Main thread, all content, settled, median | 0.5 ms | 0.12–0.26 now; grass and colliders to add under 0.1 |
 | Main thread, all content, 200 m/s at 50 m, median | 0.5 ms | 0.17–0.28 now; the ground copies' upload to add a few hundredths |
-| Placing at 200 m/s, a chunk | 0.5 ms | 0.27–0.87 before M7g; about a quarter less on the narrow ring since step 1 (amendment 4), and the copy adds about 0.01 |
+| Placing at 200 m/s, a chunk | 0.5 ms | 0.27–0.87 before M7g; about a quarter less on the narrow ring since step 1 (amendment 4), and the copy adds 0.16–0.19 where grass grows (amendment 17) |
 | Chunks a second at 200 m/s | within 10% of none placed | −17% and −20% on the rings now |
-| GPU at 1080p, open grassland, grass alone | 1.5 ms (K3) | not known |
-| GPU at 1080p, worst forest, with grass and wind | 7 ms | 6.8 since step 1, with occlusion and anti-aliasing on (amendment 3), so 0.2 is left |
+| GPU at 1080p, open grassland, grass alone | 1.5 ms (K3) | 0.2–0.9 (amendment 17) |
+| GPU at 1080p, worst forest, with grass and wind | 7 ms, the trees and grass alone | 4.4 with still grass, in the views measured (amendment 17) |
 | GPU at 1080p, occlusion and anti-aliasing | 1.0 ms over neither, set at step 1 | 0.6–1.0 (amendment 3) |
-| Memory, grass | 24 MB | 34 KB a chunk, so about 700 chunks |
+| Memory, grass | 24 MB, raised to 34 in building (amendment 15) | 34 KB a chunk, so 1,000 chunks |
 
 All in an IL2CPP development build. If grass is over, the levers are the 100 m, then the blades a tuft. If the
 forest is over, it is the grass density under trees, then the trees' level distances.
@@ -1806,7 +1806,8 @@ every stress scene has its content, and the performance figures in `CLAUDE.md` a
    | open rocky ground, now | 3.70 | 4.25 | 5.34 | 6.25 | 4.38 |
 
    "Before" is main, whose occlusion was computed and never seen. **So three scenes pay 0.5–1.1 ms more in the
-   open,** which is where grass goes, and the narrow ring's forest has 0.2 ms left of its 7: K3 holds only just.
+   open,** which is where grass goes. This first said the narrow ring's forest had 0.2 ms left of its 7. That set a
+   whole frame against a limit meant for the trees alone (M7e, 29), and was wrong: amendment 17 has the right sum.
 4. **Stones are settled early** (`ScatterPlacement.Stands`): the patch noise is read only where it could change
    the answer, and the same stones stand, to the bit. At 200 m/s a chunk's placing went from 0.220 to 0.194 ms on
    Earth, 0.544 to 0.399 on the narrow ring and 0.257 to 0.203 in the terrarium, two flights each way. **That does
@@ -1819,6 +1820,50 @@ every stress scene has its content, and the performance figures in `CLAUDE.md` a
    sample count is every camera's.
 8. **No shader of ours reads URP's copy of the opaque picture** (`m_RequireOpaqueTexture`). Leaving it out changes
    no pixel and saved at most 0.3 ms, mostly under 0.1, so it is left on.
+
+**Step 2, 2026-12-31.** Grass and undergrowth on all five stress scenes, in still air.
+
+9. **It is built as H1 to H4 say,** but for what follows. `GrassPlacement` and `GrassCover` are the C# side,
+   `SonomaGrassPlace.compute` and `SonomaGrass.hlsl` the GPU's, and `GrassTests` holds them together: 41,789 tufts at
+   most 0.003 mm apart, and every foot within 0.40 mm of the drawn mesh.
+10. **The colours add up.** Six biomes, two directions of sun, at 5, 20, 45 and 90 degrees down: the near ground with its
+    grass is 1.54 levels of 255 from the ground past the grass on average and 7.6 at worst, in savanna at 5 degrees.
+    The limits are 3 and 8. The same grass over ground left in the biome's colour is 4.0 off on average.
+11. **Grass is drawn after the occlusion.** With the opaque things, as first planned, the occlusion outlined every blade
+    in black and took near half the light of near grass. So blades neither give nor take occlusion, and the soil between
+    them has the ground's own.
+12. **The soil's shine and the ground textures' occlusion** apply to the soil's share of the ground and not the plants'.
+13. **Undergrowth thins from 26 m,** not from 7.5 as grass does. Its leaves are wide, and thinned from 7.5 m the few left
+    grew into flags.
+14. **A level is drawn without the blades that have all gone** by where it starts (`GrassMesh.BladesAt`), and
+    undergrowth's last level has eight leaves in place of sixteen. The levels hide the same ground within 10 to 15%.
+    Reading the shadow map at a blade's corners instead of its pixels saved nothing that could be measured, and was
+    taken out again.
+15. **Room for 1,000 chunks' ground, 34 MB.** The most any scene held was 884, on the small planet, and none was refused.
+16. **Comparing two builds of the world is worth nothing under 1.5 ms.** Grass was first priced against the same world
+    rebuilt without it, and seemed to cost up to 1.8 ms from 30 m up. But a bare world rebuilt twice, pixel for pixel
+    the same picture, took 4.54 ms one time and 6.12 the next, and it goes back and forth with each rebuild. The order
+    the chunks are drawn in would do that, and has not been checked. Grass is now taken out and put back in
+    one build of the world, in turns of 40 frames.
+17. **What grass costs,** medians from an IL2CPP development build at 1080p on an RTX 3060 Ti, over four builds of each
+    world:
+
+    | GPU, ms | Earth | small planet | ring | narrow ring | terrarium | limit |
+    |---|---|---|---|---|---|---|
+    | open grassland, eye height | 0.33–0.47 | 0.27–0.41 | 0.78–0.93 | 0.41–0.68 | 0.22–0.68 | 1.5 |
+    | the same from 30 m up | 0.60–0.86 | 0.42–0.59 | 0.50–0.57 | 0.45–0.73 | 0.48–0.76 | 1.5 |
+    | in forest and wood, three views | 0.03–0.67 | 0.20–0.91 | 0.44–0.52 | 0.30–0.62 | 0.17–0.50 | |
+    | trees and grass together, dearest of those views | 3.9 | 3.0 | 2.7 | 4.4 | 1.8 | 7 |
+    | whole frame, dearest of those views | 7.8 | 6.8 | 7.1 | 8.3 | 6.7 | none set |
+
+    Both limits are met in these views. They are not M7e's, whose dearest forest was 6.8 with the sun behind the
+    camera on the narrow ring, before step 1. Grass on top of that one could pass 7, so step 6 measures it again.
+
+    On the main thread all content takes a median 0.19–0.42 ms settled and walking, and 0.32–0.39 at 200 m/s, 50 m up,
+    of which grass is 0.09–0.14. Placing takes 0.19–0.40 ms a chunk in that flight, the ground's copy 0.16–0.19 of it
+    where grass grows, which is far over the 0.01 expected. These are not M7e's routes, which step 6 repeats.
+18. **A test must not change an asset it loads.** The grass tests set the rock layers' density to 0 in the Editor's memory,
+    and five rock tests then failed. They work on copies now.
 
 ## M7h — The look as a whole
 

@@ -44,5 +44,6 @@ MonoBehaviour:
   Ground: {fileID: 11400000, guid: 476dbfb8c004a3c40934423cb3556906, type: 2}
   Scatter: {fileID: 11400000, guid: 8e7a755d6d243624995e04187ba5c1dc, type: 2}
   Forest: {fileID: 11400000, guid: fa5e99d8b47a8b44aa87044c868c6b47, type: 2}
+  Grass: {fileID: 11400000, guid: 2f7d09e2fec7e4f408f08cdafd22cb63, type: 2}
   Continents: {fileID: 11400000, guid: 1d7f3b115f784498aa7fdfc6bd5fd0f9, type: 2}
   Erosion: {fileID: 11400000, guid: 7c6d2b8e4a1f4e5c9d3b0a6f8e2c1d47, type: 2}

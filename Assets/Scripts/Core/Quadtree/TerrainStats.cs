@@ -39,6 +39,14 @@ namespace Sonoma.Core.Quadtree
         public double ForestPlaceMs;
         public float  ForestMs;
 
+        // The grass (M7g): chunks whose ground is on the GPU and the room for them, 0 for no grass, the groups of
+        // cells looked at last frame, the chunks copied with the workers' time in them, and the main thread's
+        // time last frame, which is part of the scatter's.
+        public int    GrassChunks, GrassCapacity, GrassGroups;
+        public long   GrassPlaced;
+        public double GrassPlaceMs;
+        public float  GrassMs;
+
         // Rebases of the world origin this session, from the scene's WorldOriginSystem.
         public int Rebases;
 
