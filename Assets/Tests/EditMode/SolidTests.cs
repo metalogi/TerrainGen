@@ -431,9 +431,9 @@ namespace Sonoma.Tests
             finally { UnityEngine.Object.DestroyImmediate(host); }
         }
 
-        // Off a flat and onto what is too steep to stand on: it slides, and is not thrown.
+        // Off a flat and onto what is too steep to stand on: it slides, as fast at any frame rate, and is not thrown.
         [Test]
-        public void SteepGroundIsSlidDown()
+        public void SteepGroundIsSlidDown([Values(30, 60, 120, 240)] int rate)
         {
             var far = new Vector3(5000f, 5000f, 5000f);
             var host = new GameObject("WalkerTest") { layer = 2 }; var flat = GameObject.CreatePrimitive(PrimitiveType.Cube); var steep = GameObject.CreatePrimitive(PrimitiveType.Cube);
@@ -445,15 +445,19 @@ namespace Sonoma.Tests
                 steep.transform.localScale = new Vector3(20f, 1f, 10f); steep.transform.SetPositionAndRotation(far + turn * new Vector3(10f, -0.5f, 0f), turn);
                 Physics.SyncTransforms();
                 var walker = new TerrainWalker(host.AddComponent<CapsuleCollider>());
-                Vector3 feet = far + new Vector3(-1f, 0.05f, 0f); float most = 0f;
-                for (int i = 0; i < 150; i++)
+                Vector3 feet = far + new Vector3(-1f, 0.05f, 0f), then = feet; float most = 0f;
+                // It walks until it is over the slope and then stands still, or its own walking would bring it down.
+                for (int i = 0; i < 5 * rate / 2; i++)
                 {
-                    Vector3 to = walker.Step(feet, Vector3.up, new Vector3(1.5f / 60f, 0f, 0f), 0f, 1f / 60f, float.NegativeInfinity, 1f);
-                    if (i > 10) most = Mathf.Max(most, (to - feet).magnitude * 60f);
+                    var     walk = new Vector3((feet - far).x < 0.5f ? 1.5f / rate : 0f, 0f, 0f);
+                    Vector3 to   = walker.Step(feet, Vector3.up, walk, 0f, 1f / rate, float.NegativeInfinity, 1f);
+                    if (i > rate / 6) most = Mathf.Max(most, (to - feet).magnitude * rate);
                     feet = to;
+                    if (i == 2 * rate - 1) then = feet;
                 }
-                TestContext.WriteLine($"{(feet - far).x:F2} along and {(far - feet).y:F2} down, at most {most:F1} m/s");
-                Assert.Greater((far - feet).y, 1f, "it stands on what is too steep");
+                float slid = (feet - then).magnitude / (5 * rate / 2 - 2 * rate) * rate;
+                TestContext.WriteLine($"{rate} a second: {(feet - far).x:F2} along and {(far - feet).y:F2} down, {slid:F2} m/s at the end and at most {most:F1}");
+                Assert.AreEqual(4f, slid, 0.5f, "it stands on what is too steep, or its slide goes by the frame rate");
                 Assert.Less(most, 7f, "it was thrown");
             }
             finally { foreach (var o in new[] { host, flat, steep }) UnityEngine.Object.DestroyImmediate(o); }

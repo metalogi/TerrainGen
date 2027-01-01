@@ -1983,6 +1983,8 @@ every stress scene has its content, and the performance figures in `CLAUDE.md` a
       stood inside of. A step up onto a trunk's flared foot was taken, and then slid off. And the slide from ground too
       steep to stand on began a whole step down. All are gone: nothing over 8 m/s, a run or a
       fall downhill, in the same ten walks.
+    - **A fourth, found in review:** the slide down too steep ground went by the frame rate, 3.0 m/s at 60 frames a
+      second, 1.9 at 120 and none at 240. It is about 4 at any now.
     - **Crowns are not solid,** and young pines' lowest branches hang at head height. One walks through them.
 26. **For the user's walk.** Nothing is tuned by eye yet: the speeds, the 1.7 m, the step of a boulder one may climb.
 
