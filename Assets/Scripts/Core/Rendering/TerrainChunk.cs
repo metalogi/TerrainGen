@@ -134,7 +134,7 @@ namespace Sonoma.Core.Rendering
             Kind = kind;
         }
 
-        // Where the chunk comes among the opaque things a camera draws, lowest first
+        // Where the chunk comes among the things a camera draws, lowest first
         // (LodSelector.DrawOrder). Unity sorts by this before it sorts by distance or render queue.
         // The renderer is told only of a change.
         int _drawOrder;
