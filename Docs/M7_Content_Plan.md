@@ -1863,8 +1863,21 @@ every stress scene has its content, and the performance figures in `CLAUDE.md` a
     same picture to the pixel, for 0.01 ms of main thread settled and 0.04 at 200 m/s. Ordering by depth does not do:
     the chunks that tie are mostly the finest, all at one depth.
 
-    **The sea is left as it was,** drawn back to front, since it blends. Drawn nearest first a coast takes 8.7 ms
-    instead of 12.2, but up to 14,000 pixels change, by up to 67 levels.
+    **The deep sea followed.** The sea is drawn furthest first, since it blends, so every wave behind a wave was shaded
+    and then hidden. But an Ocean chunk's water is deeper than `_ShoreFadeDepth` everywhere, and so opaque.
+    `DrawOrder` now puts Ocean chunks nearest first and below 0, before the water that does blend, a Coast chunk's, which
+    stays at 0. Medians at 1080p with grass on, over four builds of each world:
+
+    | GPU ms | Earth before | after | narrow ring before | after |
+    |---|---|---|---|---|
+    | the coast from 30 m, looking out | 11.7–12.6 | 8.9–9.9 | 14.3–14.8 | 10.0–10.9 |
+    | 18 m over the sea | 15.0–15.4 | 6.4–7.6 | 16.8–17.3 | 7.8–8.1 |
+    | 200 m/s, 50 m over the sea, one build | 11.4 | 8.1 | | |
+
+    A forest view inland does not change. 900–2,800 pixels do at the coast and over the sea, by at most 15 levels, in
+    lines along the chunks' seams; two builds without it already differ there by 530–920, by up to 10. It costs the main
+    thread up to 0.02 ms. Coast chunks were tried both ways. Nearest first, all of them change pixels by up to 47 levels,
+    because the floor shows through the shallows; and the ones deep enough to be opaque gain nothing steady.
 17. **What grass costs,** medians from an IL2CPP development build at 1080p on an RTX 3060 Ti, over four builds of each
     world:
 

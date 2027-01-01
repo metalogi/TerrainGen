@@ -795,27 +795,36 @@ namespace Sonoma.Tests
             TestContext.WriteLine($"{checkedNodes} distances checked; {released} releases, {recreated} re-creations");
         }
 
-        // The ground is drawn nearest first, whatever order its chunks were made or recycled in: every
-        // chunk shown on every frame of the flight carries DrawOrder of its own distance, which a chunk
-        // handed from one node to another must not bring with it. Chunks with water stay at 0, where
-        // their blending order is Unity's.
+        // The ground and the deep sea are drawn nearest first, whatever order their chunks were made or
+        // recycled in: every chunk shown on every frame of the flight carries DrawOrder of its own kind and
+        // distance, which a chunk handed from one node to another must not bring with it. The deep sea comes
+        // before the water that blends, and that, a Coast chunk, stays at 0, where its order is Unity's.
         [Test]
-        public void GroundIsDrawnNearestFirst()
+        public void GroundAndDeepSeaAreDrawnNearestFirst()
         {
-            Assert.AreEqual(1, LodSelector.DrawOrder(0.0));
-            Assert.AreEqual(1, LodSelector.DrawOrder(1.0));
-            for (double d = 1.0; d < 1e8; d *= 1.01)
+            foreach (var kind in new[] { ChunkKind.Land, ChunkKind.Ocean })
             {
-                int near = LodSelector.DrawOrder(d);
-                Assert.GreaterOrEqual(LodSelector.DrawOrder(d * 1.01), near, $"{d}: further and drawn sooner");
-                Assert.Greater(LodSelector.DrawOrder(d * 1.13), near, $"{d}: a step is more than an eighth");
-                Assert.AreEqual(near + 8, LodSelector.DrawOrder(d * 2.0), $"{d}: eight steps a doubling");
+                int first = LodSelector.DrawOrder(kind, 0.0);
+                Assert.AreEqual(first, LodSelector.DrawOrder(kind, 1.0));
+                for (double d = 1.0; d < 1e8; d *= 1.01)
+                {
+                    int near = LodSelector.DrawOrder(kind, d);
+                    Assert.GreaterOrEqual(LodSelector.DrawOrder(kind, d * 1.01), near, $"{kind}, {d}: further and drawn sooner");
+                    Assert.Greater(LodSelector.DrawOrder(kind, d * 1.13), near, $"{kind}, {d}: a step is more than an eighth");
+                    Assert.AreEqual(near + 8, LodSelector.DrawOrder(kind, d * 2.0), $"{kind}, {d}: eight steps a doubling");
+                }
             }
-            Assert.Less(LodSelector.DrawOrder(1e9), short.MaxValue, "sortingOrder holds 16 bits");
+            Assert.AreEqual(1, LodSelector.DrawOrder(ChunkKind.Land, 0.0), "ground drawn before the trees, which are at 0");
+            Assert.Less(LodSelector.DrawOrder(ChunkKind.Land, 1e9), short.MaxValue, "sortingOrder holds 16 bits");
+            Assert.Greater(LodSelector.DrawOrder(ChunkKind.Ocean, 0.0), short.MinValue, "sortingOrder holds 16 bits");
+            Assert.Less(LodSelector.DrawOrder(ChunkKind.Ocean, 1e30), 0, "deep sea drawn after the water that blends over it");
+            Assert.AreEqual(0, LodSelector.DrawOrder(ChunkKind.Coast, 0.0));
+            Assert.AreEqual(0, LodSelector.DrawOrder(ChunkKind.Coast, 1e6));
 
             const int Tiles = 8;
             Build(maxResidentChunks: 0, ocean: new OceanParams { Enabled = true, SeaLevel = 0.0, SeaLevelFloat = 0f }, cols: Tiles);
-            int land = 0, sea = 0, moved = 0;
+            var drawn = new int[3];
+            int moved = 0;
             var last = new Dictionary<NodeId, int>();
             for (int frame = 0; frame < FlightFrames; frame++)
             {
@@ -824,19 +833,18 @@ namespace Sonoma.Tests
                 {
                     _selector.TryGetState(node, out var s);
                     int order = s.Chunk.GetComponent<MeshRenderer>().sortingOrder;
-                    bool ground = s.Chunk.Kind == ChunkKind.Land;
-                    if (order != (ground ? LodSelector.DrawOrder(s.Distance) : 0))
+                    if (order != LodSelector.DrawOrder(s.Chunk.Kind, s.Distance))
                         Assert.Fail($"frame {frame}, {node}: a {s.Chunk.Kind} chunk {s.Distance} m away is drawn at {order}");
-                    if (ground) land++; else sea++;
+                    drawn[(int)s.Chunk.Kind]++;
                     if (last.TryGetValue(node, out int was) && was != order) moved++;
                     last[node] = order;
                 }
                 _scheduler.Update();
             }
-            Assert.Greater(land, 0, "no chunk was Land");
-            Assert.Greater(sea, 0, "no chunk had water");
+            foreach (ChunkKind kind in System.Enum.GetValues(typeof(ChunkKind)))
+                Assert.Greater(drawn[(int)kind], 0, $"no chunk was {kind}");
             Assert.Greater(moved, 0, "no chunk changed its place as the camera moved");
-            TestContext.WriteLine($"{land} drawings of ground and {sea} of chunks with water; {moved} moves");
+            TestContext.WriteLine($"{drawn[0]} drawings of Land, {drawn[1]} of Coast and {drawn[2]} of Ocean; {moved} moves");
         }
 
         // The flight both tests above and below fly: out to the first tile's far corner and back, low
