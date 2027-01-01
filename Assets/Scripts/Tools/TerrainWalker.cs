@@ -63,14 +63,16 @@ public sealed class TerrainWalker
         }
         else if (Cast(at, up, -up, fall + Skin, out RaycastHit hit))
         {
-            at -= up * Mathf.Max(hit.distance - Skin, 0f);
+            float gone = Mathf.Max(hit.distance - Skin, 0f);
+            at -= up * gone;
             if (Walkable(hit, at, up)) { Grounded = true; Rising = 0f; }
             else
             {
                 // Too steep to stand on: down along it, as far as it would have fallen. Whoever stood until now was not
-                // falling, only feeling for the ground a step down.
+                // falling, only feeling for the ground a step down. The skin was not fallen through: taken off as well, it
+                // is the whole of a short frame's fall, and no one slides at 200 frames a second.
                 Vector3 down = Vector3.ProjectOnPlane(-up, hit.normal);
-                float   left = Mathf.Max(stood ? 0f : fall - hit.distance, Gravity * dt * dt);
+                float   left = Mathf.Max(stood ? 0f : fall - gone, Gravity * dt * dt);
                 if (down.sqrMagnitude > 1e-6f) at = Slide(at, up, down.normalized * left);
                 Rising = Mathf.Max(Rising, -4f);
             }
