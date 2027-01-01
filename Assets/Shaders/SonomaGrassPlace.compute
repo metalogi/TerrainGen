@@ -1,0 +1,198 @@
+// Stands the grass, every frame (Docs/M7_Content_Plan.md, M7g, H1 and H3). TerrainGrass dispatches it once, a group to
+// each 8 x 8 cells near enough and in view. A cell holds at most one tuft, and all about it is hashed from the cell's
+// own NodeId, so it is the same one whichever chunk carries it, whenever.
+//
+// GrassPlacement.Tuft is this in C#, and GrassShaderTests holds the two together. The light on a tuft is worked out
+// here as well, once for the whole of it: the air is as good as the same from its foot to its tip.
+#pragma kernel Place
+#pragma kernel Finish
+
+#pragma only_renderers d3d11 vulkan metal
+#pragma multi_compile _ _GRASS_PROBE
+
+#define _SONOMA_SKY 1
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+#include "SonomaCommon.hlsl"
+#include "SonomaSky.hlsl"
+#include "SonomaBiomes.hlsl"
+#include "SonomaGround.hlsl"
+#include "SonomaForest.hlsl"
+#include "SonomaGrass.hlsl"
+#include "SonomaGrassTuft.hlsl"
+
+#define SONOMA_GRASS_LEVELS 3
+#define SONOMA_GRASS_KINDS  2
+
+struct GrassGround                  // GrassGround in C#
+{
+    float3 position;
+    float  elevation;
+    float  rise;
+    uint   normal;
+    uint   climate;
+    uint   cover;
+};
+
+struct GrassChunk                   // TerrainGrass.Chunk
+{
+    int   quad, x, y;               // its first cell's address
+    int   cells;                    // to its side
+    int   first;                    // its ground's first vertex
+    int   slot;                     // in _GrassChunkAt
+    float most;                     // tufts to a cell of full grass
+    float spare;
+};
+
+StructuredBuffer<GrassGround> _GrassGround;
+StructuredBuffer<GrassChunk>  _GrassChunks;
+StructuredBuffer<float4>      _GrassChunkAt;        // each chunk in render space, and its depth
+StructuredBuffer<uint>        _GrassGroups;         // chunk 16 bits, the group's column 8 and row 8
+RWStructuredBuffer<GrassTuft> _GrassTuftsOut;       // one range a level: grass from its front, undergrowth from its back
+RWStructuredBuffer<uint>      _GrassCounts;         // all, grass and undergrowth, by level
+RWStructuredBuffer<uint>      _GrassArgs;
+
+int    _GrassResolution;
+int    _GrassCellDepth;
+uint   _GrassSeed;
+float4 _GrassReach;                 // (where grass and undergrowth start to thin, where the near and the middle level end)
+float4 _GrassVary;                  // (size, brightness, 0, metres a pixel covers at a metre)
+float4 _GrassSun;                   // towards the main light
+float4 _GrassPlanes[6];
+uint4  _GrassRoom;                  // each level's range, and their number of indices is in the draw's arguments already
+
+uint  GrassMix(uint h) { h ^= h >> 16; h *= 0x85EBCA6Bu; h ^= h >> 13; h *= 0xC2B2AE35u; return h ^ (h >> 16); }
+float GrassDraw(uint hash, uint k) { return GrassMix(hash + k * 0x9E3779B9u) * (1.0 / 4294967296.0); }
+uint  GrassHash(int quad, int depth, int x, int y, uint seed)
+{
+    uint h = GrassMix(seed ^ ((uint)quad * 0x9E3779B9u) ^ ((uint)depth << 24));
+    h = GrassMix(h + (uint)x * 0x9E3779B1u);
+    return GrassMix(h ^ ((uint)y * 0x85EBCA77u));
+}
+
+float2 GrassClimate(uint c) { return SonomaUnpackClimate(float4(c & 255u, (c >> 8) & 255u, (c >> 16) & 255u, c >> 24) / 255.0); }
+float2 GrassCover(uint c)   { return float2(c & 255u, (c >> 8) & 255u) / 255.0; }
+
+[numthreads(8, 8, 1)]
+void Place(uint3 group : SV_GroupID, uint3 within : SV_GroupThreadID)
+{
+    uint       packed = _GrassGroups[group.x];
+    GrassChunk c      = _GrassChunks[packed & 0xFFFFu];
+    int2       cell   = int2((packed >> 16) & 255u, packed >> 24) * 8 + int2(within.xy);
+    uint       hash   = GrassHash(c.quad, _GrassCellDepth, c.x + cell.x, c.y + cell.y, _GrassSeed);
+    float      threshold = GrassDraw(hash, 0u);
+    // Most cells of thin grass end here, before anything is read.
+    if (threshold >= c.most) return;
+
+    int    R = _GrassResolution;
+    float2 at = (float2(cell) + 0.02 + 0.96 * float2(GrassDraw(hash, 1u), GrassDraw(hash, 2u))) * ((R - 1.0) / c.cells);
+    int2   q  = min(int2(at), R - 2);
+    float2 f  = at - q;
+    // The mesh's own diagonal.
+    bool   east = f.x >= f.y;
+    int    s0 = c.first + q.y * R + q.x;
+    GrassGround g0 = _GrassGround[s0], g1 = _GrassGround[east ? s0 + 1 : s0 + R], g2 = _GrassGround[s0 + R + 1];
+    float  hi = east ? f.x : f.y, lo = east ? f.y : f.x;
+    float3 w  = float3(1.0 - hi, hi - lo, lo);
+
+    float4 chunk     = _GrassChunkAt[c.slot];
+    float3 local     = w.x * g0.position + w.y * g1.position + w.z * g2.position;
+    float  elevation = w.x * g0.elevation + w.y * g1.elevation + w.z * g2.elevation;
+    float  rise      = w.x * g0.rise + w.y * g1.rise + w.z * g2.rise;
+    float3 fine      = chunk.xyz + local;
+    float3 up        = SonomaUp(fine + _SonomaWorldOrigin);
+    float3 foot      = fine + up * (rise * SonomaMorphFactorAt(fine, up, elevation, chunk.w));
+
+    float  own  = GrassDraw(hash, 4u), away = distance(foot, _SonomaGrassEye.xyz);
+    float  standing = SonomaGrassStanding(own, SonomaGrassBand(foot));
+    #if !defined(_GRASS_PROBE)
+        if (standing <= 0.0) return;
+        // The tallest plant there is, whichever this will be.
+        [unroll] for (int k = 0; k < 6; k++) if (dot(_GrassPlanes[k].xyz, foot) + _GrassPlanes[k].w < -_GrassVary.z) return;
+    #endif
+
+    float2 climate = w.x * GrassClimate(g0.climate) + w.y * GrassClimate(g1.climate) + w.z * GrassClimate(g2.climate);
+    float2 cover   = w.x * GrassCover(g0.cover) + w.y * GrassCover(g1.cover) + w.z * GrassCover(g2.cover);
+    float3 normal  = normalize(w.x * GrassUnpackNormal(g0.normal) + w.y * GrassUnpackNormal(g1.normal) + w.z * GrassUnpackNormal(g2.normal));
+    SonomaMeadow m = SonomaMeadowAt(climate, cover.x, cover.y, elevation, dot(normal, up));
+    float2 chance  = c.most * m.tufts;
+    if (threshold >= chance.x + chance.y) return;
+    bool   under   = threshold >= chance.x;
+
+    // Lit as the ground is (SonomaTerrainTriplanar): its large bumps, its wet darkening, the forest's shade and the haze.
+    float3 toEye = (_SonomaGrassEye.xyz - foot) / max(away, 1e-3), p = foot + _SonomaWorldOrigin;
+    float3 lit   = normal;
+    float  wet   = 0.0;
+    if (SonomaHasGround())
+    {
+        float wide = 1.0 - smoothstep(_SonomaGroundFade.z, _SonomaGroundFade.w, away);
+        wet = _SonomaGroundMix.z * cover.y * wide;
+        if (_SonomaGroundBump.y > 0.0)
+        {
+            float3 lean = SonomaBumps(foot + _SonomaTextureOrigin, away * _GrassVary.w / max(dot(normal, toEye), 0.05)) * (wide * (1.0 - SonomaBeach(elevation, climate.x)));
+            lit = normalize(normal + lean - normal * dot(normal, lean));
+        }
+    }
+    float3 toLight = SonomaLightDirection(p, _GrassSun.xyz), T;
+    float3 air     = SonomaInScatter(_SonomaGrassEye.xyz + _SonomaWorldOrigin, -toEye, _GrassSun.xyz, away, SONOMA_FRAGMENT_STEPS, T);
+    float  sunlit  = 1.0;
+    if (SonomaHasForest() && cover.x > 0.0)
+    {
+        SonomaWood wood = SonomaWoodAt(cover.x, climate);
+        sunlit = SonomaForestSun(wood.density * SonomaForestShadeSeen(toEye, toLight), 0.0, SonomaCanopySine(toLight, up, normal));
+    }
+
+    float3 colour = (under ? m.under * _SonomaGrassTone.w : m.grass * _SonomaGrassTone.z)
+                  * ((1.0 - wet) * (1.0 + _GrassVary.y * (2.0 * GrassDraw(hash, 6u) - 1.0)));
+    GrassTuft t;
+    t.at       = foot;
+    t.turnOwn  = (uint)(GrassDraw(hash, 3u) * 65535.0) | ((uint)(own * 65535.0) << 16);
+    t.up       = GrassPackNormal(up);
+    t.ground   = GrassPackNormal(lit);
+    t.size     = PackTwo((under ? m.size.y : m.size.x) * (1.0 + _GrassVary.x * (2.0 * GrassDraw(hash, 5u) - 1.0)), standing);
+    t.share    = PackTwo(min(1.0, (under ? _GrassReach.y : _GrassReach.x) / max(away, 1e-3)), sunlit);
+    float3 sun = colour * SonomaSunLight(p, up, _GrassSun.xyz) * T, ambient = colour * SonomaAmbient(lit, up, p, _GrassSun.xyz) * T;
+    air       += (1.0 - T) * _SonomaAirNight.rgb;
+    t.light0   = PackTwo(sun.x, sun.y);
+    t.light1   = PackTwo(sun.z, ambient.x);
+    t.light2   = PackTwo(ambient.y, ambient.z);
+    t.light3   = PackTwo(air.x, air.y);
+    t.light4   = PackTwo(air.z, under ? 1.0 : 0.0);
+
+    #if defined(_GRASS_PROBE)
+        // For the tests: every tuft in one range, and beside it what the C# is held to.
+        t.light0 = packed;
+        t.light1 = (uint)cell.x | ((uint)cell.y << 16);
+        t.light2 = asuint(rise);
+        t.light3 = asuint(elevation);
+        t.at     = local;
+        uint n;
+        InterlockedAdd(_GrassCounts[0], 1u, n);
+        if (n < _GrassRoom.x) _GrassTuftsOut[n] = t;
+    #else
+        // Each changes level at its own distance, so that no ring shows: GrassMesh.SwapFrom is how near the first do.
+        uint level = (away > _GrassReach.z * (1.0 - 0.2 * own) ? 1u : 0u) + (away > _GrassReach.w * (1.0 - 0.2 * own) ? 1u : 0u), n;
+        InterlockedAdd(_GrassCounts[level], 1u, n);
+        if (n >= _GrassRoom[level]) return;     // full: together the two kinds never run into each other
+        uint first = (level > 0u ? _GrassRoom.x : 0u) + (level > 1u ? _GrassRoom.y : 0u);
+        InterlockedAdd(_GrassCounts[SONOMA_GRASS_LEVELS + level * 2u + (under ? 1u : 0u)], 1u, n);
+        _GrassTuftsOut[under ? first + _GrassRoom[level] - 1u - n : first + n] = t;
+    #endif
+}
+
+// How many of each to draw, and where they begin: a command for each level of grass and then of undergrowth
+// (GraphicsBuffer.IndirectDrawIndexedArgs, five words).
+[numthreads(1, 1, 1)]
+void Finish()
+{
+    uint first = 0u;
+    [loop] for (uint level = 0u; level < SONOMA_GRASS_LEVELS; level++)
+    {
+        uint grass = _GrassCounts[SONOMA_GRASS_LEVELS + level * 2u], under = _GrassCounts[SONOMA_GRASS_LEVELS + level * 2u + 1u];
+        _GrassArgs[level * 5u + 1u] = grass;
+        _GrassArgs[level * 5u + 4u] = first;
+        _GrassArgs[(SONOMA_GRASS_LEVELS + level) * 5u + 1u] = under;
+        _GrassArgs[(SONOMA_GRASS_LEVELS + level) * 5u + 4u] = first + _GrassRoom[level] - under;
+        first += _GrassRoom[level];
+    }
+}

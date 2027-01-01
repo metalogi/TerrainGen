@@ -292,6 +292,16 @@ namespace Sonoma.Core.Quadtree
             stats.ScatterLate     = _scatter.LateChunks;
             stats.ScatterPlaceMs  = _scatter.PlaceMilliseconds;
             stats.ScatterMs       = _scatter.LastFrameMs;
+            var grass = _scatter.Grass;
+            if (grass != null)
+            {
+                stats.GrassChunks   = grass.Resident;
+                stats.GrassCapacity = grass.Capacity;
+                stats.GrassGroups   = grass.Groups;
+                stats.GrassPlaced   = grass.PlacedChunks;
+                stats.GrassPlaceMs  = grass.PlaceMilliseconds;
+                stats.GrassMs       = grass.LastFrameMs;
+            }
             if (_scatter.Forest == null) return;
             var forest = _scatter.Forest;
             stats.ForestTiles    = forest.Resident;
@@ -514,6 +524,8 @@ namespace Sonoma.Core.Quadtree
             else                 GroundTextures.PushNone();
             if (_scatter?.Forest != null) _scatter.Forest.Push();
             else                          TerrainForest.PushNone();
+            if (_scatter?.Grass != null) _scatter.Grass.Push();
+            else                         TerrainGrass.PushNone();
             PushSky();
             _waveGlobals.Push(WaveTimeOverride ?? Time.timeAsDouble);
             Shader.SetGlobalFloat(OceanOverlapId, _ocean.Enabled ? _ocean.TerrainOverlap : 0f);
@@ -713,8 +725,8 @@ namespace Sonoma.Core.Quadtree
             ScatterSettings scatter = Settings.Macro != null ? Settings.Macro.Scatter : null;
             if (scatter == null)
             {
-                if (Settings.Macro != null && Settings.Macro.Forest != null)
-                    Debug.LogError($"[TerrainRoot] No forest: '{Settings.Macro.name}' has no ScatterSettings, whose jobs place the trees.");
+                if (Settings.Macro != null && (Settings.Macro.Forest != null || Settings.Macro.Grass != null))
+                    Debug.LogError($"[TerrainRoot] No forest and no grass: '{Settings.Macro.name}' has no ScatterSettings, whose jobs place the trees and copy the grass's ground.");
                 return null;
             }
             try
@@ -722,7 +734,8 @@ namespace Sonoma.Core.Quadtree
                 var forest = Settings.Macro.Forest;
                 return new TerrainScatter(scatter, Surface, Roots, _params, _lod, Settings.MaxDepth, _macro,
                                           Settings.MaxResidentChunks + Settings.MaxResidentChunks / 4, forest,
-                                          forest != null ? System.Array.ConvertAll(Settings.Macro.Biomes, b => b.ToTrees()) : null);
+                                          forest != null ? System.Array.ConvertAll(Settings.Macro.Biomes, b => b.ToTrees()) : null,
+                                          Settings.Macro.Grass, Settings.Macro.Biomes);
             }
             catch (System.ArgumentException e)
             {
@@ -731,7 +744,7 @@ namespace Sonoma.Core.Quadtree
             }
         }
 
-        // The rocks, and the trees with them, or null: for tests and tools.
+        // The rocks, and the trees and grass with them, or null: for tests and tools.
         public TerrainScatter Scatter => _scatter;
 
         // The classifier's table as SonomaBiomes.hlsl reads it: each biome's climate centre, four slots

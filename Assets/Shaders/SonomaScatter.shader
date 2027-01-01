@@ -166,6 +166,7 @@ Shader "Sonoma/Scatter"
             #include "SonomaBiomes.hlsl"
             #include "SonomaGround.hlsl"
             #include "SonomaForest.hlsl"
+            #include "SonomaGrass.hlsl"
 
             // The haze marches six steps and the sun and ambient read tables, all of which are as good
             // as constant over a rock, so they are taken at the vertices.
@@ -204,7 +205,12 @@ Shader "Sonoma/Scatter"
                 float2 climate = SonomaUnpackClimate(c / 255.0);
                 float3 ground  = SonomaHasBiomes() ? SonomaBiomeColor(climate) : _RockColor.rgb;
                 if (SonomaHasGround()) ground = lerp(ground, _SonomaGroundBeach.rgb, SonomaBeach(s.elevation, climate.x));
-                o.tint.rgb = lerp(ground, _RockColor.rgb, s.cliff);
+                ground = lerp(ground, _RockColor.rgb, s.cliff);
+                // Of the grass and the soil together, or a far rock would settle into bare soil. How wet it is here a rock does not know.
+                float bare;
+                if (SonomaHasGrass())
+                    ground = SonomaMeadowGround(SonomaMeadowAt(climate, s.forest, 0.0, s.elevation, dot(s.ground, s.up)), ground, true, s.positionWS, s.up, s.ground, bare);
+                o.tint.rgb = ground;
                 o.tint.a   = 1.0 + _Vary * (2.0 * s.own - 1.0);
 
                 Light  ml  = GetMainLight();

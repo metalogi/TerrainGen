@@ -121,6 +121,9 @@ namespace Sonoma.Core.Quadtree
                 ForestMs     = scatter?.Forest?.LastFrameMs ?? 0f,
                 ForestTiles  = scatter?.Forest?.Resident ?? 0,
                 ForestDrawn  = scatter?.Forest?.Drawn ?? 0,
+                GrassMs      = scatter?.Grass?.LastFrameMs ?? 0f,
+                GrassChunks  = scatter?.Grass?.Resident ?? 0,
+                GrassGroups  = scatter?.Grass?.Groups ?? 0,
             };
             _table.Add(row);
         }

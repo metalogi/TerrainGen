@@ -12,11 +12,14 @@ namespace Sonoma.Core.Content
         public NativeArray<double3> BasePoints,  CoarsePoints;
         public NativeArray<float3>  BaseNormals, CoarseNormals;
         public NativeArray<float>   Heights,     CoarseHeights;
+        public NativeArray<uint>    Climates;       // Biomes.PackClimate
+        public NativeArray<ushort>  Covers;         // CoverFields.Pack
 
         public void Dispose()
         {
             BasePoints.Dispose();  BaseNormals.Dispose();   Heights.Dispose();
             CoarsePoints.Dispose(); CoarseNormals.Dispose(); CoarseHeights.Dispose();
+            Climates.Dispose(); Covers.Dispose();
         }
     }
 

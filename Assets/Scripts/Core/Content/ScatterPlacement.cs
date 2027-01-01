@@ -280,7 +280,7 @@ namespace Sonoma.Core.Content
             normal = math.normalizesafe(n, normals[s00]);
         }
 
-        static float3 Local(NativeArray<double3> points, NativeArray<float3> normals, NativeArray<float> heights, double3 anchor, int s) =>
+        internal static float3 Local(NativeArray<double3> points, NativeArray<float3> normals, NativeArray<float> heights, double3 anchor, int s) =>
             (float3)(points[s] + (double3)(normals[s] * heights[s]) - anchor);
 
         // Ten bits a component, x lowest: a tenth of a degree, for a tilt.

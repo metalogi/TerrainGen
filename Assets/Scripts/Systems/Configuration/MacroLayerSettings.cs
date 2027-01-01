@@ -108,6 +108,9 @@ namespace Sonoma.Systems.Configuration
         [Tooltip("The trees that stand where the cover has forest (M7e), placed with the scatter, which has to be " +
                  "there. None means no trees. It changes no height.")]
         public ForestSettings Forest;
+        [Tooltip("The grass and low plants where the cover has grass (M7g), on ground the scatter's jobs copy, which has " +
+                 "to be there. None means bare ground. It changes no height.")]
+        public GrassSettings Grass;
 
         [Header("Continents")]
         [Tooltip("A Voronoi continent map whose height is added to the base height, and whose detail " +

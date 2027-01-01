@@ -19,7 +19,8 @@ namespace Sonoma.Core.Content
         public long   Ticks;         // the job's own time (ProfilerUnsafeUtility.Timestamp)
     }
 
-    // Stands every layer's rocks on one chunk (Docs/M7_Content_Plan.md, M7d), and then its trees (M7e). It runs after the chunk is
+    // Stands every layer's rocks on one chunk (Docs/M7_Content_Plan.md, M7d), and then its trees (M7e), and copies its
+    // ground for the grass (M7g). It runs after the chunk is
     // uploaded, over the samples the chunk was built from, so it never holds the chunk back.
     [BurstCompile(CompileSynchronously = true)]
     public struct ScatterPlaceJob : IJob
@@ -45,6 +46,8 @@ namespace Sonoma.Core.Content
         [ReadOnly] public NativeArray<double3> BasePoints,  CoarsePoints;
         [ReadOnly] public NativeArray<float3>  BaseNormals, CoarseNormals;
         [ReadOnly] public NativeArray<float>   Heights,     CoarseHeights;
+        [ReadOnly] public NativeArray<uint>    Climates;
+        [ReadOnly] public NativeArray<ushort>  Covers;
 
         // Room for a candidate from every cell the chunk covers. In both, what is seen from furthest away
         // comes first, which is where the culling stops (ScatterCullJob).
@@ -58,6 +61,12 @@ namespace Sonoma.Core.Content
         public NativeArray<ForestTile>                 Tiles;
         public NativeArray<ForestCullTile>             TileCull;
         [WriteOnly] public NativeArray<ForestPlaced>   Planted;
+
+        // The ground that grass stands on (M7g), for the finest depths. Nothing is read or written without grass.
+        public GrassParams                             Grass;
+        public NativeArray<GrassGround>                GrassCopy;   // Resolution x Resolution
+        public NativeArray<float4>                     GrassBlocks; // GrassParams.Blocks x Blocks
+        [WriteOnly] public NativeArray<GrassCopied>    Copied;
 
         // What one layer has to be known over, for the chunk's own things and for the company of those that
         // reach into it from outside.
@@ -184,6 +193,13 @@ namespace Sonoma.Core.Content
                 Ticks = ProfilerUnsafeUtility.Timestamp - started,
             };
             if (Forest.Enabled) Planted[0] = Plant(ref sites, needs, centres.AsArray());
+            if (Grass.Enabled && Node.Depth >= Grass.MinDepth)
+            {
+                long from  = ProfilerUnsafeUtility.Timestamp;
+                bool grows = GrassPlacement.Copy(BasePoints, BaseNormals, Heights, Climates, Covers, CoarsePoints, CoarseNormals, CoarseHeights,
+                                                 Anchor, Resolution, Macro, Grass, GrassCopy, GrassBlocks);
+                Copied[0]  = new GrassCopied { Grows = grows, Ticks = ProfilerUnsafeUtility.Timestamp - from };
+            }
         }
 
         // How far round the chunk each layer has to be known. A stone stands because of a rock that may lie

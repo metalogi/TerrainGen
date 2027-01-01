@@ -521,12 +521,15 @@ namespace Sonoma.Core.Quadtree
                 {
                     BasePoints = p.BasePoints, BaseNormals = p.BaseNormals, Heights = p.Heights,
                     CoarsePoints = p.CoarsePoints, CoarseNormals = p.CoarseNormals, CoarseHeights = p.CoarseHeights,
+                    Climates = p.Climates, Covers = p.Covers,
                 };
                 if (Content.Take(p.Node, chunk, samples))
                 {
                     p.BasePoints  = p.CoarsePoints  = default;
                     p.BaseNormals = p.CoarseNormals = default;
                     p.Heights     = p.CoarseHeights = default;
+                    p.Climates    = default;
+                    p.Covers      = default;
                 }
             }
 

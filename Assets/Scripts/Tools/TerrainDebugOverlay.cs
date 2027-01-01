@@ -119,6 +119,12 @@ public class TerrainDebugOverlay : MonoBehaviour
             _text.AppendFormat(c, "Trees {0:N0}, {1:F3} ms a chunk\n", s.ForestTrees, s.ForestPlaced > 0 ? s.ForestPlaceMs / s.ForestPlaced : 0.0);
             lines += 2;
         }
+        if (s.GrassCapacity > 0)
+        {
+            _text.AppendFormat(c, "Grass {0:N0} cells, {1:F2} ms, {2:N0} of {3:N0} chunks, {4:F3} ms a chunk\n",
+                               64 * s.GrassGroups, s.GrassMs, s.GrassChunks, s.GrassCapacity, s.GrassPlaced > 0 ? s.GrassPlaceMs / s.GrassPlaced : 0.0);
+            lines++;
+        }
         _text.Append("depth  wanted  resident  visible\n");
         for (int d = 0; d <= s.MaxDepth && d < _wanted.Length; d++)
         {
