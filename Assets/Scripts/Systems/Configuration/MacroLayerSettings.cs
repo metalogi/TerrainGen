@@ -111,6 +111,8 @@ namespace Sonoma.Systems.Configuration
         [Tooltip("The grass and low plants where the cover has grass (M7g), on ground the scatter's jobs copy, which has " +
                  "to be there. None means bare ground. It changes no height.")]
         public GrassSettings Grass;
+        [Tooltip("The wind that bends the grass and sways the trees (M7g). None means still air.")]
+        public WindSettings Wind;
 
         [Header("Continents")]
         [Tooltip("A Voronoi continent map whose height is added to the base height, and whose detail " +

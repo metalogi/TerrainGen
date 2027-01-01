@@ -42,6 +42,9 @@ namespace Sonoma.Core.Content
             return Array.ConvertAll(m.triangles, i => new GrassCorner { Spine = p[i], Along = along[i].x, Edge = edge[i], Blade = along[i].y });
         }
 
+        // How much further from its foot the wind can lay a corner: one that leans into it is swung over.
+        public const float BendRoom = 1.25f;
+
         // The furthest a corner is from its tuft's foot, with blades as wide as they get at the end of the reach.
         public static float Tall(GrassSettings s)
         {

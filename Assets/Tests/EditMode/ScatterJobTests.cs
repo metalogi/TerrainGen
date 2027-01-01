@@ -229,8 +229,8 @@ namespace Sonoma.Tests
             // Something made for this world, to go with it. Never change an asset itself: the change outlives the test.
             public T Own<T>(T made) where T : UnityEngine.Object { _made.Add(made); return made; }
 
-            // Without a forest or grass unless it is given what to change of one.
-            public World(Action<ScatterSettings> change = null, Action<ForestSettings> forest = null, Action<GrassSettings> grass = null)
+            // Without a forest, grass or wind unless it is given what to change of one.
+            public World(Action<ScatterSettings> change = null, Action<ForestSettings> forest = null, Action<GrassSettings> grass = null, Action<WindSettings> wind = null)
             {
                 WorldOriginSystem.WorldOrigin = double3.zero;
                 foreach (int id in s_origins) Shader.SetGlobalVector(id, Vector4.zero);
@@ -257,6 +257,8 @@ namespace Sonoma.Tests
                     macro.Cover.ShoreClear = -1000f; macro.Cover.ShoreFull = -999f;
                 }
                 grass?.Invoke(macro.Grass);
+                macro.Wind = wind != null ? Copy(AssetDatabase.LoadAssetAtPath<WindSettings>("Assets/Settings/Wind.asset")) : null;
+                wind?.Invoke(macro.Wind);
                 settings.Macro = macro;
                 _camera = new GameObject("ScatterTestCamera", typeof(Camera));
                 Camera  = _camera.GetComponent<Camera>();

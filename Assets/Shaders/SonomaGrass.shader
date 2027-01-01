@@ -51,6 +51,7 @@ Shader "Sonoma/Grass"
             #include "SonomaForest.hlsl"
             #include "SonomaGrass.hlsl"
             #include "SonomaGrassTuft.hlsl"
+            #include "SonomaWind.hlsl"
 
             StructuredBuffer<GrassTuft> _GrassTufts;
 
@@ -88,12 +89,23 @@ Shader "Sonoma/Grass"
                 float3 p = size.x * (i.spine * size.y + i.edge * wide);
                 float3 n = x * i.side.x + up * i.side.y + z * i.side.z;
                 o.positionWS = t.at + x * p.x + up * p.y + z * p.z;
+                bool  under = UnpackTwo(t.light4).y > 0.5;
+                float light = 1.0;
+                [branch] if (SonomaWindyGrass())
+                {
+                    float  gust = SonomaGust(t.at);
+                    float3 v = x * p.x + up * p.y + z * p.z;
+                    SonomaBend(SonomaGrassLean(gust, up, own, under) / (size.x * size.y * (under ? SONOMA_UNDER_TALL : SONOMA_GRASS_TALL)), up, v, n);
+                    o.positionWS = t.at + v;
+                    // Not at the root, which is in the others' shade, and less as the tuft goes at the end of the reach.
+                    light = 1.0 + _SonomaWindGrass.w * gust * i.blade.x * size.y;
+                }
                 o.positionCS = TransformWorldToHClip(o.positionWS);
 
                 float2 l0 = UnpackTwo(t.light0), l1 = UnpackTwo(t.light1), l2 = UnpackTwo(t.light2), l3 = UnpackTwo(t.light3), l4 = UnpackTwo(t.light4);
                 Light  ml      = GetMainLight();
                 float3 toLight = SonomaLightDirection(t.at + _SonomaWorldOrigin, ml.direction);
-                float  tone    = lerp(l4.y > 0.5 ? _SonomaGrassTone.y : _SonomaGrassTone.x, 1.0, i.blade.x);
+                float  tone    = lerp(under ? _SonomaGrassTone.y : _SonomaGrassTone.x, 1.0, i.blade.x) * light;
                 float  facing  = max(saturate(dot(GrassUnpackNormal(t.ground), toLight)) + _Bend * dot(n, toLight) * 0.5, 0.0);
                 o.sun  = half4(ml.color * float3(l0, l1.x) * (tone * facing), share.y);
                 o.rest = ml.color * (float3(l1.y, l2) * tone + float3(l3, l4.x));

@@ -306,6 +306,7 @@ struct SonomaTree
     float3 tint;                // times the mesh's own colours
     float  density;             // of the forest round it, the table's
     float3 ground;              // the normal of the ground under it, not of unit length
+    float  away, own;           // from the eye, and a number of its own, 0..1: the wind's
 };
 
 // The level a tree is drawn at. Each changes at its own distance, so that a forest never does so in a line.
@@ -351,6 +352,8 @@ SonomaTree SonomaPlaceTree(uint entry, uint tree, uint level, uint finest = 0u)
     o.density = ((r.look >> 16) & 255u) * (SONOMA_CANOPY_MOST / 255.0);
     float2 slope = (float2((r.ground >> 20) & 63u, r.ground >> 26) / 62.0 - 0.5) * 3.0;     // ForestTree.MostSlope either way
     o.ground = t.up - t.east * slope.x - north * slope.y;
+    o.away   = away;
+    o.own    = own;
     return o;
 }
 

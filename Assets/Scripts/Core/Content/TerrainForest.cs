@@ -102,6 +102,8 @@ namespace Sonoma.Core.Content
         public bool   HoldsParents = true;
         // Off, every tree near enough casts, as they must for a test that turns the sun after they are drawn.
         public bool   CullsShadows = true;
+        // How far the wind may move any part of a tree, in metres, which culling allows for. TerrainRoot sets it.
+        public float  Sway;
 
         // Throws, naming the settings, what it could not draw or place. slots is the scatter's.
         public TerrainForest(ForestSettings settings, ForestBiome[] biomes, in SurfaceDef surface, RootQuad[] roots, in HeightParams hp,
@@ -320,7 +322,7 @@ namespace Sonoma.Core.Content
                 using (s_Cull.Auto())
                     new ForestCullJob
                     {
-                        Camera = camera, Range = _params.Range, ShadowReach = reach, Light = light, ShadowDistance = shadowDistance, LodDistances = _lodDistances,
+                        Camera = camera, Range = _params.Range, ShadowReach = reach, Sway = Sway, Light = light, ShadowDistance = shadowDistance, LodDistances = _lodDistances,
                         Drawn = _drawnCount + _heldCount, Levels = _levels, CastFrom = cast, Planes = planes, DrawnSlots = _drawn, Positions = positions,
                         Ranges = _ranges, Regions = _regions, Tiles = _cull, Picked = _picked, PickedGroup = _pickedGroup,
                         Visible = _visible, Args = _args, Total = _total,
@@ -330,8 +332,8 @@ namespace Sonoma.Core.Content
                     {
                         _visibleBuffer.SetData(_visible, 0, 0, _total[0]);
                         _argsBuffer.SetData(_args);
-                        Issue(camera, 0, ShadowCastingMode.ShadowsOnly, math.min(reach, _params.Range) + 2f * _mostRadius);
-                        Issue(camera, _levels, ShadowCastingMode.Off, _params.Range + _mostRadius);
+                        Issue(camera, 0, ShadowCastingMode.ShadowsOnly, math.min(reach, _params.Range) + 2f * _mostRadius + Sway);
+                        Issue(camera, _levels, ShadowCastingMode.Off, _params.Range + _mostRadius + Sway);
                     }
             }
             _frameTicks += Stopwatch.GetTimestamp() - started;
