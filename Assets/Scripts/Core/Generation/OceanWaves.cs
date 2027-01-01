@@ -139,6 +139,16 @@ namespace Sonoma.Core.Generation
             return sum;
         }
 
+        // The same over a floor this far under the sea, where the shallows damp each wave (B5): what a camera there has to
+        // clear. 0 at the waterline.
+        public static double MaxAmplitude(OceanWave[] waves, double floorDepth)
+        {
+            double sum = 0.0;
+            if (waves != null)
+                foreach (var w in waves) sum += w.Amplitude * (w.ShoalDepth > 0.0 ? math.saturate(floorDepth / w.ShoalDepth) : 1.0);
+            return sum;
+        }
+
         // The largest displacement along any one axis: a wave moves a vertex by its amplitude along
         // the up and by Q times it along its tangent direction, a quarter cycle apart, so by at most
         // a x max(1, Q). What the water's culling box is padded by (B6).

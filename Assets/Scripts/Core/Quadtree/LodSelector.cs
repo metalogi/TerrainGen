@@ -142,6 +142,11 @@ namespace Sonoma.Core.Quadtree
         public int VisibleCount  => _shownCount;
         public int WantedCount   => _nodes.Count;
 
+        // How near the camera has come to ground still drawn coarse, as a share of the distance it should have turned
+        // finer at: 1 with nothing late, 0 inside such a node. The share means the same at every depth, so it is one
+        // number for how far the tree is behind, whatever the camera's height. The fly camera slows by it.
+        public double Reach { get; private set; } = 1.0;
+
         public LodSelector(in SurfaceDef surface, RootQuad[] roots, in LodMath lod,
                            GenerationScheduler scheduler, ChunkPool pool, int maxResidentChunks)
         {
@@ -163,6 +168,7 @@ namespace Sonoma.Core.Quadtree
             _camera = cameraWorldPosition;
             _frame++;
             _wantedThisFrame = 0;
+            Reach = 1.0;
 
             // The descent also gathers the visible set (M6a, step 6), which is what AssignVisible
             // found by a second walk, one dictionary lookup a node: 0.79 ms at Earth's working set
@@ -254,6 +260,7 @@ namespace Sonoma.Core.Quadtree
                 return true;
             }
 
+            Reach = math.min(Reach, dist / _lod.SplitDistance(depth));
             if (_visibleNow.Count > mark) _visibleNow.RemoveRange(mark, _visibleNow.Count - mark);
             if (resident) _visibleNow.Add(state);
             return resident;

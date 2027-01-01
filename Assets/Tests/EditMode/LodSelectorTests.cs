@@ -283,6 +283,28 @@ namespace Sonoma.Tests
             AssertNoOverlapAndNoHole();
         }
 
+        // How far behind the tree is: 1 once it has caught up, and under it wherever ground that should be finer is still
+        // drawn coarse, the lower the nearer.
+        [Test]
+        public void ReachSaysHowFarBehindTheTreeIs()
+        {
+            Build(maxResidentChunks: 0);
+            _camera = new double3(-3000.0, 50.0, 500.0);
+            DriveToSteadyState();
+            Assert.AreEqual(1.0, _selector.Reach, "nothing is late");
+
+            // Just inside the root's split distance, 2,000 m, its children are only just wanted; over the middle, long since.
+            _camera = new double3(-1500.0, 50.0, 500.0);
+            _selector.Run(_camera);
+            double near = _selector.Reach;
+            _camera = new double3(500.0, 100.0, 500.0);
+            _selector.Run(_camera);
+            Assert.That(near, Is.InRange(0.3, 0.99));
+            Assert.Less(_selector.Reach, 0.05, "the camera is all but inside a node that has yet to split");
+            DriveToSteadyState();
+            Assert.AreEqual(1.0, _selector.Reach, "it has caught up");
+        }
+
         // Eviction takes complete sibling groups of four. A lone eviction would leave a
         // quarter of the parent's area with nothing drawing it, which is a hole rather than
         // a coarser LOD.

@@ -1987,6 +1987,31 @@ every stress scene has its content, and the performance figures in `CLAUDE.md` a
       second, 1.9 at 120 and none at 240. It is about 4 at any now.
     - **Crowns are not solid,** and young pines' lowest branches hang at head height. One walks through them.
 26. **For the user's walk.** Nothing is tuned by eye yet: the speeds, the 1.7 m, the step of a boulder one may climb.
+27. **Step 5, the camera's speed (K8), as built.** `LowSpeedLimit` on `TopologyFlyCamera`, 200 m/s in the stress scenes
+    and the sandbox, 150 on the narrow ring, and 0, no limit, in `SampleScene`. It holds to 500 m up and rises with the
+    square of the height from there. The wheel and sprint do not pass it.
+    - **What it goes by** is `LodSelector.Reach`: the nearest the camera has come to ground still drawn coarse, as a
+      share of the distance it should have turned finer at. That means the same at every depth, so it is one number.
+      Under 0.7 the limit falls, to a tenth at 0.3, within 0.2 s, and it comes back over 1.5 s.
+    - **Measured** in an IL2CPP development build at 1080p, flying level 50 m over a forest, asked for 1,000 m/s, 10 s each:
+
+      | | Earth | small planet | ring | narrow ring | terrarium |
+      |---|---|---|---|---|---|
+      | the speed it settles at, median | 108 m/s | 144 | 115 | 127 | 188 |
+      | its 5th and 95th percentiles | 99, 117 | 138, 151 | 99, 127 | 125, 129 | 182, 192 |
+      | `Reach`, median and 1st percentile | 0.53, 0.48 | 0.60, 0.56 | 0.57, 0.46 | 0.65, 0.61 | 0.72, 0.63 |
+      | `Reach` at a fixed 200 m/s | 0.21, 0.06 | 0.42, 0.34 | 0.35, 0.00 | 0.25, 0.17 | 0.70, 0.58 |
+
+      So a fixed 200 m/s was too fast for the finest ground in every scene but the terrarium. Amendment 25 of M7e found it
+      slow enough by the trees, which a coarser depth carries.
+28. **The controls, the user's,** 2027-01-01. E and Q go up and down, as they did. Flying into the ground, or into water
+    shallow enough to wade, stands the camera on it. Holding jump for 0.35 s takes off, and it climbs while held. A gamepad
+    flies and walks it: left stick to move, held in to sprint, right stick to look, bumpers up and down, A to jump.
+    - **It could not get low enough to land** on a coast: it was kept 16 m above the sea's level everywhere, over dry land
+      too. Now that holds over water alone, and comes down with the waves the depth there can raise.
+    - **Taking off it rises 1.5 m by itself,** F6 included, or it would land again at once. Jump held since before it
+      landed does not count.
+    - Checked in a build through a virtual gamepad and keyboard, on Earth, in a forest and in the open.
 
 
 ## M7h — The look as a whole

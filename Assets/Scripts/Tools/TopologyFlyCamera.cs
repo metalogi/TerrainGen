@@ -18,7 +18,10 @@ using Sonoma.Core.Surface;
 /// Controls: WASD = move, Q/E = down/up along topology up, Shift = sprint, RMB = look,
 ///           Mouse wheel = adjust speed multiplier within [WheelMultMin, WheelMultMax].
 ///           F3 = toggle the height readout.
-///           F6 = on foot and back: WASD walks, Shift runs, Space jumps (M7g).
+///           On foot (M7g): WASD walks, Shift runs, Space jumps, and held it flies again. Flying down to
+///           the ground stands the camera on it. F6 = on foot and back from any height.
+/// Gamepad:  left stick = move, right stick = look, right/left bumper = up/down, A = Space,
+///           left stick held in = Shift.
 public class TopologyFlyCamera : MonoBehaviour
 {
     [Header("Topology Source")]
@@ -42,18 +45,29 @@ public class TopologyFlyCamera : MonoBehaviour
     [Tooltip("Geometric step applied per scroll tick.")]
     public float WheelStep = 1.15f;
 
-    [Header("On Foot (F6)")]
+    [Header("Speed Limit Near the Ground")]
+    [Tooltip("The most it flies at within 500 m of the ground, in metres a second, wheel and sprint included, and rising " +
+             "with the square of the height from there. It falls further while the terrain ahead is still coming in. 0 for no limit.")]
+    public float LowSpeedLimit = 0f;
+
+    [Header("On Foot")]
+    [Tooltip("Flying into the ground, or into water shallow enough to wade, stands the camera on it. Off, it flies through.")]
+    public bool LandOnContact = true;
     [Tooltip("Metres a second. Trunks, rocks and boulders are solid, within the scatter's SolidRange of the camera.")]
     public float WalkSpeed = 1.5f;
     public float RunSpeed = 5f;
     [Tooltip("Metres a second upwards, off the ground. 4 is a jump of 0.8 m.")]
     public float JumpSpeed = 4f;
     public float EyeHeight = 1.7f;
+    [Tooltip("Seconds Space, or A, is held before the camera takes off.")]
+    public float HoldToFly = 0.35f;
 
     [Header("Look")]
     public float LookSensitivity = 0.15f;
     [Tooltip("Hold right mouse to look. If false, look is always active and the cursor is locked.")]
     public bool RequireRightMouseToLook = true;
+    [Tooltip("Degrees a second at the gamepad stick's full throw. Half the throw turns at a quarter of it.")]
+    public float StickLookSpeed = 150f;
 
     [Header("Clip Planes")]
     [Tooltip("Set the camera's near and far planes every frame from its clearance above the " +
@@ -94,7 +108,28 @@ public class TopologyFlyCamera : MonoBehaviour
     // How far the drawn ground, and its collider, may lie under the height function's: between two vertices.
     const float GroundSlack = 1f;
 
-    InputAction _move, _look, _wheel, _sprint, _lookEnable;
+    // Under this height LowSpeedLimit holds as it is. Over it, outrunning the terrain shows less and less: the trees end
+    // 1 to 1.5 km out.
+    public const float LowAltitude = 500f;
+    // The tree's Reach at which the limit starts to fall, where it has fallen to its least, and that least.
+    public const float ReachKept = 0.7f, ReachLost = 0.3f, LeastPace = 0.1f;
+    // How far over eye height it rises by itself when it takes off, so that it does not land again at the first hummock.
+    const float TakeOffHeight = 1.5f;
+
+    // What is asked of the camera in a frame, by whatever device.
+    public struct Controls
+    {
+        public Vector3 Move;              // right, up and forward, each -1 to 1
+        public Vector2 Turn;              // degrees, right and up
+        public bool    Sprint, Jump, JumpHeld;
+    }
+
+    InputAction _move, _rise, _jump, _look, _stickLook, _wheel, _sprint, _lookEnable;
+    float _pace = 1f;                      // what the limit has fallen to, of LowSpeedLimit
+    bool  _heldBack;                       // the limit cut last frame's speed
+    float _speed;                          // last frame's, for the readout
+    float _holding = -1f;                  // how long jump has been held since it was pressed on foot; negative for not
+    bool  _takingOff;
     TerrainWalker _walker;                 // null while flying
     GameObject    _walkerBody;
     float         _eyeLag;                 // what the eyes have yet to rise or sink, so that a step is no jolt
@@ -115,21 +150,32 @@ public class TopologyFlyCamera : MonoBehaviour
 
     void OnEnable()
     {
-        _move = new InputAction("Move", InputActionType.Value, expectedControlType: "Vector3");
-        _move.AddCompositeBinding("3DVector")
-            .With("Forward",  "<Keyboard>/w")
-            .With("Backward", "<Keyboard>/s")
-            .With("Left",     "<Keyboard>/a")
-            .With("Right",    "<Keyboard>/d")
-            .With("Up",       "<Keyboard>/e")
-            .With("Down",     "<Keyboard>/q");
+        _move = new InputAction("Move", InputActionType.Value, expectedControlType: "Vector2");
+        _move.AddCompositeBinding("2DVector")
+            .With("Up",    "<Keyboard>/w")
+            .With("Down",  "<Keyboard>/s")
+            .With("Left",  "<Keyboard>/a")
+            .With("Right", "<Keyboard>/d");
+        _move.AddBinding("<Gamepad>/leftStick");
 
+        _rise = new InputAction("Rise", InputActionType.Value, expectedControlType: "Axis");
+        _rise.AddCompositeBinding("1DAxis").With("Positive", "<Keyboard>/e").With("Negative", "<Keyboard>/q");
+        _rise.AddCompositeBinding("1DAxis").With("Positive", "<Gamepad>/rightShoulder").With("Negative", "<Gamepad>/leftShoulder");
+
+        _jump = new InputAction("Jump", InputActionType.Button, binding: "<Keyboard>/space");
+        _jump.AddBinding("<Gamepad>/buttonSouth");
+
+        _stickLook  = new InputAction("StickLook",  InputActionType.Value,  binding: "<Gamepad>/rightStick", expectedControlType: "Vector2");
         _look       = new InputAction("Look",       InputActionType.Value,  binding: "<Mouse>/delta",       expectedControlType: "Vector2");
         _wheel      = new InputAction("Wheel",      InputActionType.Value,  binding: "<Mouse>/scroll/y",    expectedControlType: "Axis");
         _sprint     = new InputAction("Sprint",     InputActionType.Button, binding: "<Keyboard>/leftShift");
+        _sprint.AddBinding("<Gamepad>/leftStickPress");
         _lookEnable = new InputAction("LookEnable", InputActionType.Button, binding: "<Mouse>/rightButton");
 
         _move.Enable();
+        _rise.Enable();
+        _jump.Enable();
+        _stickLook.Enable();
         _look.Enable();
         _wheel.Enable();
         _sprint.Enable();
@@ -139,20 +185,26 @@ public class TopologyFlyCamera : MonoBehaviour
     void OnDisable()
     {
         _move?.Dispose();
+        _rise?.Dispose();
+        _jump?.Dispose();
+        _stickLook?.Dispose();
         _look?.Dispose();
         _wheel?.Dispose();
         _sprint?.Dispose();
         _lookEnable?.Dispose();
         SetOnFoot(false);
+        _takingOff = false;
     }
 
     public bool OnFoot => _walker != null;
 
-    // On foot on the ground under the camera, or flying again from where it stands. Does nothing over the sea, or with no
-    // terrain. Returns whether it is on foot.
+    // On foot on the ground under the camera, or flying again from where it stands, rising clear of the ground first. Does
+    // nothing over the sea, or with no terrain. Returns whether it is on foot.
     public bool SetOnFoot(bool on)
     {
         if (on == OnFoot) return on;
+        _holding = -1f;
+        _takingOff = !on;
         if (!on)
         {
             _walker = null;
@@ -167,35 +219,31 @@ public class TopologyFlyCamera : MonoBehaviour
         AboveBase(RenderToAbsoluteWorld(transform.position), Terrain.Topology, Terrain.Radius, out double3 basePoint);
         double ground = Terrain.HeightAt(basePoint);
         if (Terrain.HasOcean && Terrain.SeaLevel - ground > WadeDepth) return false;
-
-        // Only Unity's overlap test uses it, and nothing else should find it.
-        _walkerBody = new GameObject("Walker") { hideFlags = HideFlags.HideAndDontSave, layer = 2 };   // Ignore Raycast
-        _walker = new TerrainWalker(_walkerBody.AddComponent<CapsuleCollider>());
         Vector3 up = ComputeTopoUp(transform.position);
-        float3 feet = (float3)(basePoint + (ground + 0.05) * (double3)(float3)up - WorldOriginSystem.WorldOrigin);
-        _eyeLag = 0f;
-        transform.position = Unburied(feet, up) + up * EyeHeight;
+        StandAt((float3)(basePoint + (ground + 0.05) * (double3)(float3)up - WorldOriginSystem.WorldOrigin), up);
         return true;
     }
 
-    // A frame on foot. The feet are worked out from the camera each time, so a rebase takes them along.
-    void Walk(Vector3 up)
+    void StandAt(Vector3 feet, Vector3 up)
     {
-        float dt = Mathf.Min(Time.deltaTime, 0.1f);
-        Vector3 walk = Vector3.zero;
-        bool    jump = false;
-        if (GUIUtility.keyboardControl == 0)
-        {
-            Vector3 mv = _move.ReadValue<Vector3>();
-            walk = transform.right * mv.x + Vector3.ProjectOnPlane(transform.forward, up).normalized * mv.z;
-            walk = Vector3.ClampMagnitude(walk, 1f) * ((_sprint.IsPressed() ? RunSpeed : WalkSpeed) * dt);
-            jump = Keyboard.current != null && Keyboard.current.spaceKey.wasPressedThisFrame;
-        }
+        // Only Unity's overlap test uses it, and nothing else should find it.
+        _walkerBody = new GameObject("Walker") { hideFlags = HideFlags.HideAndDontSave, layer = 2 };   // Ignore Raycast
+        _walker = new TerrainWalker(_walkerBody.AddComponent<CapsuleCollider>());
+        _eyeLag = 0f;
+        transform.position = Unburied(feet, up) + up * EyeHeight;
+    }
+
+    // A frame on foot. The feet are worked out from the camera each time, so a rebase takes them along.
+    void Walk(Vector3 up, in Controls c, float dt)
+    {
+        dt = Mathf.Min(dt, 0.1f);
+        Vector3 walk = transform.right * c.Move.x + Vector3.ProjectOnPlane(transform.forward, up).normalized * c.Move.z;
+        walk = Vector3.ClampMagnitude(walk, 1f) * ((c.Sprint ? RunSpeed : WalkSpeed) * dt);
 
         Vector3 feet  = Unburied(transform.position - up * (EyeHeight + _eyeLag), up);
         float   floor = (float)(GroundAt(feet, out double above) - above);
         bool    stood = _walker.Grounded;
-        Vector3 to    = _walker.Step(feet, up, walk, jump ? JumpSpeed : 0f, dt, floor, GroundSlack);
+        Vector3 to    = _walker.Step(feet, up, walk, c.Jump ? JumpSpeed : 0f, dt, floor, GroundSlack);
         if (_hasOcean && walk != Vector3.zero)
         {
             double depth = _seaLevel - GroundAt(to, out _);
@@ -204,6 +252,75 @@ public class TopologyFlyCamera : MonoBehaviour
         if (stood && _walker.Grounded) _eyeLag = Mathf.Clamp(_eyeLag - Vector3.Dot(to - feet, up), -0.5f, 0.5f);
         _eyeLag *= Mathf.Exp(-12f * dt);
         transform.position = to + up * (EyeHeight + _eyeLag);
+
+        // Held, the jump goes on into flight. A press that began in the air, as the one it took off with, does not count.
+        _holding = c.Jump ? 0f : !c.JumpHeld ? -1f : _holding < 0f ? -1f : _holding + dt;
+        if (_holding >= HoldToFly) SetOnFoot(false);
+    }
+
+    // A frame of flight.
+    void Fly(Vector3 up, float clearance, in Controls c, float dt)
+    {
+        Vector3 mv = c.Move;
+        if (_takingOff)
+        {
+            bool clear = _aboveBase - _groundHeight >= EyeHeight + TakeOffHeight;
+            if (mv.y < 0f || (clear && !c.JumpHeld)) _takingOff = false;
+            else mv.y = 1f;
+        }
+
+        // It falls at once and comes back slowly, or it would hunt: the tree catches up as soon as the camera slows.
+        float pace = Mathf.Clamp(Mathf.InverseLerp(ReachLost, ReachKept, Terrain != null ? (float)Terrain.Reach : 1f), LeastPace, 1f);
+        _pace = Mathf.Lerp(pace, _pace, Mathf.Exp(-dt / (pace < _pace ? 0.2f : 1.5f)));
+        float speed = Mathf.Clamp(BaseSpeed + Mathf.Max(0f, clearance) * SpeedPerMetre, MinSpeed, MaxSpeed) * _wheelMult * (c.Sprint ? SprintMultiplier : 1f);
+        float limit = SpeedLimit(LowSpeedLimit, clearance, _pace);
+        _heldBack = speed > limit && mv != Vector3.zero;
+
+        Vector3 move = Vector3.ClampMagnitude(transform.right * mv.x + up * mv.y + transform.forward * mv.z, 1f) * (Mathf.Min(speed, limit) * dt);
+        transform.position += move;
+        _speed = dt > 0f ? move.magnitude / dt : 0f;
+        // Every frame, not only on frames that move: a camera placed or dragged under the sea or the ground with no key
+        // held would otherwise stay there.
+        if (Terrain != null) KeepAboveGround(up, move.magnitude);
+    }
+
+    // The most it may fly at, this high over the ground or sea. Pure, for the tests.
+    public static float SpeedLimit(float low, float clearance, float pace)
+    {
+        if (low <= 0f) return float.PositiveInfinity;
+        float high = Mathf.Max(clearance / LowAltitude, 1f);
+        return low * high * high * Mathf.Lerp(pace, 1f, high - 1f);
+    }
+
+    // Stands on the ground it has flown into, and stays over the sea.
+    //
+    // From below, the water is back-face culled and an Ocean chunk draws no terrain, so the world vanishes into the
+    // skybox. So over water it keeps SeaClearance above the highest crest there can be at that depth (ocean-a, ocean-b). The
+    // shallows damp the waves, so the floor comes down with them, and over dry land there is none: until M7g's step 5 it was
+    // the open sea's everywhere, and nobody could fly lower than 16 m over low ground.
+    void KeepAboveGround(Vector3 up, float moved)
+    {
+        bool lowOverSea = _hasOcean && _aboveBase - moved < _seaLevel + Terrain.WaveAmplitude + SeaClearance;
+        if (!lowOverSea && _aboveBase - _groundHeight > 20f + 2f * moved) return;
+
+        double ground = GroundAt(transform.position, out double above);
+        double depth  = _hasOcean ? _seaLevel - ground : double.NegativeInfinity;
+        if (LandOnContact && depth <= WadeDepth)
+        {
+            if (_takingOff) return;
+            Vector3 eye = transform.position;
+            bool onRock = Physics.Raycast(eye, -up, out RaycastHit hit, EyeHeight) && TerrainSolid.Of(hit, out SolidHit thing) && !thing.IsTree;
+            if (!onRock && above - ground > EyeHeight) return;
+            _holding = -1f;
+            StandAt(onRock ? hit.point + up * 0.02f : eye - up * (float)(above - ground - 0.05), up);
+            _eyeLag = Mathf.Clamp(Vector3.Dot(eye - transform.position, up), -0.5f, 0.5f);
+            transform.position += up * _eyeLag;
+            return;
+        }
+        if (depth <= 0.0) return;
+        double3 abs    = RenderToAbsoluteWorld(transform.position);
+        double3 lifted = LiftAboveSea(abs, Terrain.Topology, Terrain.Radius, _seaLevel, Terrain.WaveAmplitudeAt(depth));
+        if (math.any(lifted != abs)) transform.position = (Vector3)(float3)(lifted - WorldOriginSystem.WorldOrigin);
     }
 
     // Out of a boulder, onto it, or out of a trunk, beside it: F6 may come down where one is that has not yet been made
@@ -269,6 +386,30 @@ public class TopologyFlyCamera : MonoBehaviour
         Cursor.lockState = lookActive ? CursorLockMode.Locked : CursorLockMode.None;
         Cursor.visible   = !lookActive;
 
+        float wheel = _wheel.ReadValue<float>();
+        if (wheel >  0.001f) _wheelMult = Mathf.Clamp(_wheelMult * WheelStep, WheelMultMin, WheelMultMax);
+        if (wheel < -0.001f) _wheelMult = Mathf.Clamp(_wheelMult / WheelStep, WheelMultMin, WheelMultMax);
+
+        Controls c = default;
+        if (lookActive) c.Turn = _look.ReadValue<Vector2>() * LookSensitivity;
+        Vector2 stick = _stickLook.ReadValue<Vector2>();
+        c.Turn += stick * (stick.magnitude * StickLookSpeed * Time.deltaTime);
+        // Not while a text field has the keyboard (the debug overlay's jump), or typing a
+        // coordinate would fly the camera.
+        if (GUIUtility.keyboardControl == 0)
+        {
+            Vector2 along = _move.ReadValue<Vector2>();
+            c.Move     = new Vector3(along.x, _rise.ReadValue<float>(), along.y);
+            c.Sprint   = _sprint.IsPressed();
+            c.Jump     = _jump.WasPressedThisFrame();
+            c.JumpHeld = _jump.IsPressed();
+        }
+        Drive(c, Time.deltaTime);
+    }
+
+    // One frame of the camera: what Update does with the devices read. Public for a test, which has no Update.
+    public void Drive(in Controls c, float dt)
+    {
         Vector3 topoUp    = ComputeTopoUp(transform.position);
         float   elevation = ComputeElevation(transform.position);
 
@@ -277,43 +418,14 @@ public class TopologyFlyCamera : MonoBehaviour
         if (_origin != null && _camera != null && WorldOriginSystem.ActiveCamera == _camera)
             _origin.ViewClearance = Mathf.Max(0f, elevation);
 
-        float wheel = _wheel.ReadValue<float>();
-        if (wheel >  0.001f) _wheelMult = Mathf.Clamp(_wheelMult * WheelStep, WheelMultMin, WheelMultMax);
-        if (wheel < -0.001f) _wheelMult = Mathf.Clamp(_wheelMult / WheelStep, WheelMultMin, WheelMultMax);
-
-        if (lookActive)
-        {
-            Vector2 md = _look.ReadValue<Vector2>();
-            if (md.sqrMagnitude > 1e-6f) ApplyLook(md, topoUp);
-        }
+        if (c.Turn != Vector2.zero) ApplyLook(c.Turn, topoUp);
 
         // Always realign to topoUp — keeps the camera oriented as it crosses curvature even
         // when the user isn't actively looking.
         AlignUp(topoUp);
 
-        if (OnFoot)
-        {
-            Walk(topoUp);
-            if (AutoClipPlanes && _camera != null) SetClipPlanes(elevation);
-            return;
-        }
-
-        float autoSpeed = Mathf.Clamp(BaseSpeed + Mathf.Max(0f, elevation) * SpeedPerMetre, MinSpeed, MaxSpeed);
-        float speed     = autoSpeed * _wheelMult * (_sprint.IsPressed() ? SprintMultiplier : 1f);
-
-        // Not while a text field has the keyboard (the debug overlay's jump), or typing a
-        // coordinate would fly the camera.
-        Vector3 mv = GUIUtility.keyboardControl == 0 ? _move.ReadValue<Vector3>() : Vector3.zero;
-        if (mv.sqrMagnitude > 0f)
-        {
-            Vector3 worldMove = transform.right   * mv.x
-                              + topoUp            * mv.y
-                              + transform.forward * mv.z;
-            transform.position += worldMove * speed * Time.deltaTime;
-        }
-        // Every frame, not only on frames that move: a camera placed or dragged under the sea
-        // with no key held would otherwise stay there.
-        if (_hasOcean && Terrain != null) KeepAboveSea();
+        if (OnFoot) Walk(topoUp, c, dt);
+        else Fly(topoUp, elevation, c, dt);
 
         if (AutoClipPlanes && _camera != null)
             SetClipPlanes(elevation);
@@ -346,7 +458,8 @@ public class TopologyFlyCamera : MonoBehaviour
                          "\nGround above base   " + FormatLength(_groundHeight) +
                          "\nClearance           " + FormatLength(_aboveBase - Ground(_groundHeight, _hasOcean, _seaLevel));
             int lines = 3;
-            if (OnFoot) { _readout += "\nOn foot             F6 to fly"; lines++; }
+            _readout += OnFoot ? "\nOn foot             hold jump to fly" : "\nSpeed               " + _speed.ToString("N0") + (_heldBack ? " m/s, at its limit" : " m/s");
+            lines++;
             // Land or Ocean by the ground against the scene's sea level, the erosion's base level:
             // 68 m in the terrarium, where "above 0" called its shallows land.
             if (Terrain != null && (Terrain.HasContinents || _hasOcean))
@@ -443,7 +556,7 @@ public class TopologyFlyCamera : MonoBehaviour
     // Yaw rotates the tangent-projected forward around topoUp; pitch tilts the result
     // toward/away from topoUp. The output is always exactly aligned with topoUp — no
     // gimbal lock, no roll drift even on curved topologies where "up" varies with position.
-    void ApplyLook(Vector2 mouseDelta, Vector3 topoUp)
+    void ApplyLook(Vector2 degrees, Vector3 topoUp)
     {
         Vector3 fwd        = transform.forward;
         Vector3 fwdTangent = Vector3.ProjectOnPlane(fwd, topoUp);
@@ -456,9 +569,8 @@ public class TopologyFlyCamera : MonoBehaviour
 
         float pitchDeg = Mathf.Asin(Mathf.Clamp(Vector3.Dot(fwd, topoUp), -1f, 1f)) * Mathf.Rad2Deg;
 
-        float yawDelta = mouseDelta.x * LookSensitivity;
-        fwdTangent = Quaternion.AngleAxis(yawDelta, topoUp) * fwdTangent;
-        pitchDeg   = Mathf.Clamp(pitchDeg + mouseDelta.y * LookSensitivity, -89f, 89f);
+        fwdTangent = Quaternion.AngleAxis(degrees.x, topoUp) * fwdTangent;
+        pitchDeg   = Mathf.Clamp(pitchDeg + degrees.y, -89f, 89f);
 
         float pr      = pitchDeg * Mathf.Deg2Rad;
         Vector3 newFwd = Mathf.Cos(pr) * fwdTangent + Mathf.Sin(pr) * topoUp;
@@ -553,23 +665,6 @@ public class TopologyFlyCamera : MonoBehaviour
                 break;
         }
         return elevation;
-    }
-
-    // The camera stays above the sea (ocean-a). From below, the water is back-face culled and an
-    // Ocean chunk draws no terrain, so the world vanishes into the skybox. So a camera under
-    // SeaClearance above the water is lifted back, every frame. With waves the floor is that far
-    // above their highest crest (ocean-b), so the camera never sits inside one. Only the sea is a
-    // floor: the terrain never was one, and the camera can still fly through a hillside as before.
-    // _seaLevel is this frame's, set by ComputeElevation.
-    void KeepAboveSea()
-    {
-        double3 abs    = RenderToAbsoluteWorld(transform.position);
-        double3 lifted = LiftAboveSea(abs, Terrain.Topology, Terrain.Radius, _seaLevel, Terrain.WaveAmplitude);
-        if (math.any(lifted != abs))
-        {
-            double3 render = lifted - WorldOriginSystem.WorldOrigin;
-            transform.position = new Vector3((float)render.x, (float)render.y, (float)render.z);
-        }
     }
 
     // An absolute position lifted along the base normal to SeaClearance above the sea and its

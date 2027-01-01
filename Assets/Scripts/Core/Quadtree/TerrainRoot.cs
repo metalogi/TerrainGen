@@ -225,6 +225,13 @@ namespace Sonoma.Core.Quadtree
         // until Start has built the waves. The fly camera keeps above it.
         public double WaveAmplitude => _ocean.Enabled ? _ocean.WaveAmplitude : 0.0;
 
+        // The same where the floor is this far under the sea: the shallows damp the waves.
+        public double WaveAmplitudeAt(double floorDepth) =>
+            _ocean.Enabled ? OceanWaves.MaxAmplitude(_waves, floorDepth) : 0.0;
+
+        // LodSelector.Reach as of the last frame: 1 with the tree caught up, or not built.
+        public double Reach => _selector != null ? _selector.Reach : 1.0;
+
         public int ResidentChunks =>_selector != null ? _selector.ResidentCount : 0;
         public int VisibleChunks  => _selector != null ? _selector.VisibleCount  : 0;
         public int InFlightJobs   => _scheduler != null ? _scheduler.InFlightCount : 0;

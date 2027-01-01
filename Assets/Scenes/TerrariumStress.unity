@@ -278,6 +278,7 @@ MonoBehaviour:
   WheelMultMin: 0.25
   WheelMultMax: 4
   WheelStep: 1.15
+  LowSpeedLimit: 200
   LookSensitivity: 0.15
   RequireRightMouseToLook: 1
   AutoClipPlanes: 1
