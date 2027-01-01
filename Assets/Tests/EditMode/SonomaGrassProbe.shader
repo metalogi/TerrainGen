@@ -1,4 +1,4 @@
-// SonomaGrass.hlsl's own answers, for GrassShaderTests: pixel (6 k + o) is probe k's tufts and table densities, its
+// SonomaGrass.hlsl's own answers, for GrassTests: pixel (6 k + o) is probe k's tufts and table densities, its
 // grass and undergrowth and their sizes, what is seen of them and the soil. The probes' climate, cover and slope are
 // _ProbeA (temperature, moisture, forest, wetness) and _ProbeB (elevation, cosine, sine, a distance's band and own).
 Shader "Hidden/Sonoma/GrassProbe"

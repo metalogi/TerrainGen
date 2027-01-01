@@ -2,7 +2,7 @@
 // each 8 x 8 cells near enough and in view. A cell holds at most one tuft, and all about it is hashed from the cell's
 // own NodeId, so it is the same one whichever chunk carries it, whenever.
 //
-// GrassPlacement.Tuft is this in C#, and GrassShaderTests holds the two together. The light on a tuft is worked out
+// GrassPlacement.Tuft is this in C#, and GrassTests holds the two together. The light on a tuft is worked out
 // here as well, once for the whole of it: the air is as good as the same from its foot to its tip.
 #pragma kernel Place
 #pragma kernel Finish
@@ -56,7 +56,7 @@ int    _GrassResolution;
 int    _GrassCellDepth;
 uint   _GrassSeed;
 float4 _GrassReach;                 // (where grass and undergrowth start to thin, where the near and the middle level end)
-float4 _GrassVary;                  // (size, brightness, 0, metres a pixel covers at a metre)
+float4 _GrassVary;                  // (size, brightness, the tallest plant, metres a pixel covers at a metre)
 float4 _GrassSun;                   // towards the main light
 float4 _GrassPlanes[6];
 uint4  _GrassRoom;                  // each level's range, and their number of indices is in the draw's arguments already

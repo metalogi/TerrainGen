@@ -48,6 +48,15 @@ namespace Sonoma.Systems.Configuration
         [Min(0f)]
         public float ShadowDistance = 50f;
 
+        [Header("What can be walked into")]
+        [Tooltip("Trunks and rocks this near the camera are solid, in metres, where the terrain is (TerrainSettings' " +
+                 "ColliderDepths). 0 for none. A NavMesh needs it to reach as far as the NavMesh does.")]
+        [Min(0f)]
+        public float SolidRange = 96f;
+        [Tooltip("Rocks smaller than this are not, in metres across.")]
+        [Min(0f)]
+        public float SolidFrom = 0.6f;
+
         public ScatterGroundConfig ToConfig() => new ScatterGroundConfig
         {
             PatchWavelength = PatchWavelength, PatchOctaves = PatchOctaves, PatchShare = PatchShare, PatchEdge = PatchEdge,

@@ -47,6 +47,11 @@ namespace Sonoma.Core.Quadtree
         public double GrassPlaceMs;
         public float  GrassMs;
 
+        // What can be walked into (M7g): trunks and rocks on resident chunks, chunks whose own collide, those in the
+        // making, and the main thread's time last frame, which is part of the scatter's. SolidChunks is -1 for none ever.
+        public int   SolidThings, SolidChunks, SolidMaking;
+        public float SolidMs;
+
         // Rebases of the world origin this session, from the scene's WorldOriginSystem.
         public int Rebases;
 

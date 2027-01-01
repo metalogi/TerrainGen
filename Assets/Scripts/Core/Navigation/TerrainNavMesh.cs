@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Unity.Jobs.LowLevel.Unsafe;
 using Unity.Mathematics;
 using UnityEngine;
 using UnityEngine.AI;
@@ -29,8 +30,9 @@ namespace Sonoma.Core.Navigation
     //
     // The automatic physics step has to be off (Physics.simulationMode Script), as this project has it:
     // the step waits for the job workers a build occupies, and froze a frame for half a second at nearly
-    // every rebuild. Off, an IL2CPP build still had frames of about 0.3 s on a drive with forced rebases,
-    // cause unknown: measure that before relying on this in a game (M6d, amendment 5).
+    // every rebuild. Off, frames of 0.3 s were left, because the build's tiles, one job each, were so large
+    // that the frame's own jobs found no worker. So the tiles are small here and one worker is left free
+    // (TileSize, MaxWorkers), which also builds ten times as fast (M7g, amendment 24).
     //
     // ExecuteAlways only so that OnEnable and OnDisable run in edit mode too, where a test drives it
     // through Tick and its teardown has to take the NavMesh away; it builds by itself only in play.
@@ -56,6 +58,11 @@ namespace Sonoma.Core.Navigation
         [Tooltip("How far the surface's up turns from the frame's before a new frame is made, in degrees.")]
         public float ReanchorAngle = 5f;
 
+        [Tooltip("The side of a tile in voxels (16 to 1024), or 0 for the agent type's own, 256 by default. A tile is one job.")]
+        public int TileSize = 64;
+        [Tooltip("The most job workers a build may take at once, or 0 for all but one.")]
+        public int MaxWorkers = 0;
+
         // The data drawn now and its frame, and one being built in a new frame, swapped in when done.
         NavMeshData         _data, _pending;
         NavMeshDataInstance _instance;
@@ -74,6 +81,8 @@ namespace Sonoma.Core.Navigation
         public NavMeshData Data => _data;
         public bool Building => _op != null && !_op.isDone;
         public int  SourceCount => _sources.Count;
+        public int  Builds { get; private set; }            // that have landed
+        public float LastBuildSeconds { get; private set; }  // from its start to its landing
 
         void OnEnable()  => WorldOriginSystem.OriginShifted += OnOriginShifted;
         void OnDisable()
@@ -96,6 +105,7 @@ namespace Sonoma.Core.Navigation
             {
                 if (!_op.isDone) return false;
                 _op = null;
+                LastBuildSeconds = now - _builtTime;
                 Land();
             }
 
@@ -135,6 +145,8 @@ namespace Sonoma.Core.Navigation
             Vector3 local = Quaternion.Inverse(data.rotation) * (at - data.position);
             var bounds    = new Bounds(local, new Vector3(2f * Extent, 2f * HeightExtent, 2f * Extent));
             var settings  = NavMesh.GetSettingsByID(AgentTypeId);
+            if (TileSize > 0) { settings.overrideTileSize = true; settings.tileSize = TileSize; }
+            settings.maxJobWorkers = (uint)(MaxWorkers > 0 ? MaxWorkers : math.max(JobsUtility.JobWorkerCount - 1, 1));
 
             _builtVersion = version;
             _builtAt      = at;
@@ -152,6 +164,7 @@ namespace Sonoma.Core.Navigation
         // is placed again.
         void Land()
         {
+            Builds++;
             if (_pending != null)
             {
                 Remove();

@@ -6,7 +6,7 @@ using Sonoma.Systems.Configuration;
 
 namespace Sonoma.Editor
 {
-    // Tools > Sonoma > Bake Forest Canopy: the canopy table of every ForestSettings (ForestCanopy,
+    // Tools > Sonoma > Bake Forest Canopy: the canopy table of every ForestSettings, and its trunks (ForestCanopy, ForestTrunk,
     // Docs/M7_Content_Plan.md, M7e, F5), written beside its tile. Bake again after changing the tile, the
     // sizes or how trees are placed; ForestTests fails until it is.
     public static class ForestCanopyBaker
@@ -29,6 +29,7 @@ namespace Sonoma.Editor
                 if (made) table = ScriptableObject.CreateInstance<ForestCanopyTable>();
                 table.Values = System.Array.ConvertAll(values, v => (Vector3)v);
                 table.Widen  = widen;
+                table.Trunks = ForestTrunk.Measure(corners[0], first[0]);
                 table.Baked  = ForestCanopy.Hash(corners, first, s.SizeMin, s.SizeMax);
                 if (made)
                 {
@@ -41,6 +42,7 @@ namespace Sonoma.Editor
                 AssetDatabase.SaveAssetIfDirty(s);
                 Debug.Log($"[ForestCanopyBaker] {AssetDatabase.GetAssetPath(table)}: a full forest hides {ForestCanopyAt(table, 1f, 1f):P0} of its ground " +
                           $"from overhead, the levels widened by {string.Join(", ", System.Array.ConvertAll(widen, w => w.ToString("P1")))}, " +
+                          $"its trunks {System.Linq.Enumerable.Min(table.Trunks, t => t.Foot):F2}-{System.Linq.Enumerable.Max(table.Trunks, t => t.Foot):F2} m in radius, " +
                           $"{watch.ElapsedMilliseconds} ms.", table);
             }
         }

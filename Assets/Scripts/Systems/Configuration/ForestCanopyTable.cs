@@ -18,7 +18,11 @@ namespace Sonoma.Systems.Configuration
         [Tooltip("How much wider each level is drawn seen from overhead, so that it hides as much ground as the finest (ForestCanopy.Widening).")]
         public float[] Widen = new float[0];
 
-        public bool IsWhole => Values != null && Values.Length == ForestCanopy.Densities * ForestCanopy.Elevations && Widen != null;
+        [Tooltip("Each tree's trunk, as something to walk into (ForestTrunk).")]
+        public ForestTrunk[] Trunks = new ForestTrunk[0];
+
+        public bool IsWhole => Values != null && Values.Length == ForestCanopy.Densities * ForestCanopy.Elevations && Widen != null &&
+                               Trunks != null && Trunks.Length == ForestTile.Trees;
 
         public NativeArray<float3> ToNative(Allocator allocator)
         {

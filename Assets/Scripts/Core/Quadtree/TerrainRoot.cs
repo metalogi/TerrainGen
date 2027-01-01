@@ -153,8 +153,9 @@ namespace Sonoma.Core.Quadtree
 
         // Adds a NavMeshBuildSource to sources for every drawn chunk with a collider whose collider
         // bounds come within radius of centre, both in render space: the collider mesh, which is the
-        // drawn grid without skirts or water, placed by the chunk's transform. Returns how many it
-        // added. A builder collects again when TerrainChunk.ColliderVersion has moved since it last
+        // drawn grid without skirts or water, placed by the chunk's transform. Then one for the trunks
+        // and rocks of each that has any near the camera (M7g, H7). Returns how many it added.
+        // A builder collects again when TerrainChunk.ColliderVersion has moved since it last
         // did. Allocates nothing once sources has grown to the set.
         public int CollectNavMeshSources(Vector3 centre, float radius,
                                          System.Collections.Generic.List<UnityEngine.AI.NavMeshBuildSource> sources,
@@ -184,6 +185,8 @@ namespace Sonoma.Core.Quadtree
                 });
                 added++;
             }
+            // Trunks and rocks, which an agent goes round and does not climb: area 1 is Not Walkable.
+            if (_scatter?.Solids != null) added += _scatter.Solids.CollectNavMeshSources(centre, radius, sources, 1);
             return added;
         }
 
@@ -293,6 +296,11 @@ namespace Sonoma.Core.Quadtree
             stats.ScatterLate     = _scatter.LateChunks;
             stats.ScatterPlaceMs  = _scatter.PlaceMilliseconds;
             stats.ScatterMs       = _scatter.LastFrameMs;
+            var solids = _scatter.Solids;
+            stats.SolidChunks = solids?.Solid ?? -1;
+            stats.SolidThings = solids?.Things ?? 0;
+            stats.SolidMaking = solids?.Making ?? 0;
+            stats.SolidMs     = solids?.LastFrameMs ?? 0f;
             var grass = _scatter.Grass;
             if (grass != null)
             {
@@ -741,7 +749,7 @@ namespace Sonoma.Core.Quadtree
                 return new TerrainScatter(scatter, Surface, Roots, _params, _lod, Settings.MaxDepth, _macro,
                                           Settings.MaxResidentChunks + Settings.MaxResidentChunks / 4, forest,
                                           forest != null ? System.Array.ConvertAll(Settings.Macro.Biomes, b => b.ToTrees()) : null,
-                                          Settings.Macro.Grass, Settings.Macro.Biomes);
+                                          Settings.Macro.Grass, Settings.Macro.Biomes, _scheduler.ColliderMinDepth);
             }
             catch (System.ArgumentException e)
             {

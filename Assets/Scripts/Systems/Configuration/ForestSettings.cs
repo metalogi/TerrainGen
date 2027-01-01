@@ -48,6 +48,8 @@ namespace Sonoma.Systems.Configuration
         [Min(0f)]
         public float ClearOf = 2f;
         public uint Seed = 1u;
+        [Tooltip("Whether trunks near the camera can be walked into (ScatterSettings' SolidRange). Branches never can.")]
+        public bool SolidTrunks = true;
 
         [Header("Drawing")]
         [Tooltip("How far off each level ends, in metres. Each tree changes at its own distance, over the last fifth before it.")]
