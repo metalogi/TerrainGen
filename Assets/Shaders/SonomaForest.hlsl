@@ -292,6 +292,16 @@ StructuredBuffer<float4>     _ForestChunks;     // the chunk in render space, an
 float4 _ForestLods;                             // where each level ends, metres
 float  _ForestCastFrom;                         // the finest level that casts shadows (ForestSettings.ShadowLevel)
 float4 _ForestWiden;                            // how much wider levels 1 to 4 are, seen from overhead
+float4 _ForestNeedleFade;                       // (how far off needles are drawn, 1 / over how far before that they come); 0 for none
+
+#define SONOMA_ANY_LEVEL 255u                   // for SonomaPlaceTree: a tree wherever it stands, by its true width
+
+// How much of its needles a cushion has, 0 to 1, by where its middle is (ForestNeedles). The cushions' shader and the
+// needles' both ask, so that the one shrinks as the other grows.
+float SonomaNeedlesThere(float3 positionWS)
+{
+    return smoothstep(0.0, 1.0, (_ForestNeedleFade.x - distance(positionWS, _SonomaForestEye.xyz)) * _ForestNeedleFade.y);
+}
 
 float SonomaForestMetres(uint packed) { return ((int)(packed & 0xFFFFu) - 32768) * 0.002; }
 
@@ -345,8 +355,8 @@ SonomaTree SonomaPlaceTree(uint entry, uint tree, uint level, uint finest = 0u)
     float standing = SonomaForestStanding(own, SonomaForestBand(o.at));
     float3 toEye  = _SonomaForestEye.xyz - o.at;
     float  away   = length(toEye), sine = dot(toEye, t.up) / max(away, 1e-3);
-    o.stands = o.stands && standing > 0.0 && max(SonomaTreeLevel(away, other), finest) == level;
-    o.wide   = 1.0 + (level > 0u ? _ForestWiden[(level - 1u) & 3u] : 0.0) * sine * sine;
+    o.stands = o.stands && standing > 0.0 && (level == SONOMA_ANY_LEVEL || max(SonomaTreeLevel(away, other), finest) == level);
+    o.wide   = 1.0 + (level > 0u && level != SONOMA_ANY_LEVEL ? _ForestWiden[(level - 1u) & 3u] : 0.0) * sine * sine;
     o.size = ((r.look >> 8) & 255u) / 100.0 * standing;
     o.tint = float3(r.ground & 127u, (r.ground >> 7) & 127u, (r.ground >> 14) & 63u) * (2.0 / float3(127.0, 127.0, 63.0));
     o.density = ((r.look >> 16) & 255u) * (SONOMA_CANOPY_MOST / 255.0);

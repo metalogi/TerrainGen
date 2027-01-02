@@ -40,6 +40,7 @@ Shader "Sonoma/Forest"
             float3 normalOS   : NORMAL;
             float4 color      : COLOR;
             float2 tree       : TEXCOORD0;      // its tree's number + 64 x its level, and its height up the tree
+            float4 cushion    : TEXCOORD1;      // the middle of its cushion of foliage about its tree's base, and 1; 0 for none
             uint   instance   : SV_InstanceID;
         };
 
@@ -61,6 +62,9 @@ Shader "Sonoma/Forest"
             o.tint       = t.tint;
             o.ground     = t.ground;
             o.density    = t.density;
+            // Close up a cushion draws in to nothing as its needles grow (SonomaNeedles.shader).
+            [branch] if (t.stands && i.cushion.w > 0.0 && _ForestNeedleFade.y > 0.0)
+                i.positionOS = lerp(i.positionOS, i.cushion.xyz, SonomaNeedlesThere(t.at + (t.x * i.cushion.x + t.z * i.cushion.z + t.up * i.cushion.y) * t.size));
             o.positionWS = t.at + ((t.x * i.positionOS.x + t.z * i.positionOS.z) * t.wide + t.up * i.positionOS.y) * t.size;
             // Here, so that every pass leans a tree alike and its shadow goes with it.
             [branch] if (t.stands && SonomaWindyTrees())

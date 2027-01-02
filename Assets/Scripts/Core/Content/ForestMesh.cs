@@ -12,6 +12,7 @@ namespace Sonoma.Core.Content
     public static class ForestMesh
     {
         public const int MaxLevels = 5;
+        public const int CushionLevels = 2;      // the finest levels, whose foliage is cushions, where there are needles to put on them
 
         // Throws, naming the settings, what cannot be drawn.
         public static void Check(ForestSettings s)
@@ -118,8 +119,12 @@ namespace Sonoma.Core.Content
         // Every level in one mesh, so that one call draws them all, with each vertex about its tree's base and
         // (tree + 64 x level, height) in the first UV. The arguments are twice over: the levels of the tiles
         // that cast shadows, then the same of those that do not.
-        public static Mesh Combine(Mesh[] levels, out GraphicsBuffer.IndirectDrawIndexedArgs[] args)
+        //
+        // needled, where not null, gives the cushions of the first levels (ForestNeedles.Measure), and then each of their
+        // vertices has the middle of its own in the second UV.
+        public static Mesh Combine(Mesh[] levels, out GraphicsBuffer.IndirectDrawIndexedArgs[] args, (ForestTuft[] tufts, int[] tuftOf)[] needled = null)
         {
+            var cushions  = new List<Vector4>();
             var positions = new List<Vector3>();
             var normals   = new List<Vector3>();
             var colors    = new List<Color>();
@@ -136,6 +141,11 @@ namespace Sonoma.Core.Content
                     positions.Add(About(v[i], at[i]));
                     trees.Add(new Vector2(TreeOf(id[i]) + ForestTile.Trees * l, HeightOf(id[i])));
                 }
+                for (int i = 0; needled != null && i < v.Length; i++)
+                {
+                    int tuft = l < needled.Length ? needled[l].tuftOf[i] : -1;
+                    cushions.Add(tuft < 0 ? Vector4.zero : (Vector4)new float4(needled[l].tufts[tuft].At, 1f));
+                }
                 normals.AddRange(m.normals);
                 colors.AddRange(m.colors);
                 foreach (int i in m.triangles) indices.Add(first + i);
@@ -147,6 +157,7 @@ namespace Sonoma.Core.Content
             mesh.SetNormals(normals);
             mesh.SetColors(colors);
             mesh.SetUVs(0, trees);
+            if (needled != null) mesh.SetUVs(1, cushions);
             mesh.SetIndices(indices, MeshTopology.Triangles, 0, false);
             mesh.UploadMeshData(false);
             return mesh;

@@ -2012,6 +2012,38 @@ every stress scene has its content, and the performance figures in `CLAUDE.md` a
     - **Taking off it rises 1.5 m by itself,** F6 included, or it would land again at once. Jump held since before it
       landed does not count.
     - Checked in a build through a virtual gamepad and keyboard, on Earth, in a forest and in the open.
+29. **The white pines' needles (2027-01-01).** The user found the pines rough and low poly close up, and suggested bevels,
+    scalloped edges or cards with a picture. Close up each cushion of foliage, about a metre across, reads as one broad
+    leaf, and a smoother or scalloped edge only makes a better leaf. So near the camera it is not drawn at all: it draws
+    in to nothing, and a bunch of cards with a picture of a spray of needles grows in its place.
+    - **The tile is as it was,** its canopy table, `OwnShade`, widening and shadows with it. `ForestNeedles.Measure` finds the
+      7,121 cushions in the mesh at load, as the pieces that hang together. Nothing is baked.
+    - **By distance.** `ForestSettings.NeedleReach`, 45 m. A cushion and its needles change places over the last two fifths,
+      by where the cushion's middle is, in both shaders (`SonomaNeedlesThere`). Nearer, a bunch thins from 26 cards to 16 and
+      9, one card at a time, and those left widen. So nothing switches.
+    - **`ForestNeedleJob`** picks the cushions in view, nearest trees first, and one indirect call draws them. They go with
+      the wind and the ground's morph as the trees do, through `SonomaPlaceTree`. They receive shadows and cast none.
+    - **After the occlusion and before the sea,** as the grass is, and for its reason. Edges are the multisampling's.
+    - **The picture** is made by Tools > Sonoma > Make Needles (`NeedleMaker`), 1024², and averages 1 where there are needles,
+      so the tone stays the biome's: a forest comes out at most 5% darker than with the cushions.
+    - **Tried first:** a dark core left behind the needles, at 0.6 and at 0.3 of the cushion. It showed as a smooth slab
+      through every gap. And fuller sprays with fewer cards, which from 15 m looked like oak leaves.
+    - **The finest level now ends at 18 m, not 30.** All it still shows there is its branches.
+    - **The shadow map must not take its trees from the first two levels,** whose cushions are gone close up, so
+      `TerrainForest` holds `ShadowLevel` to the third or later where there are needles.
+    - **Measured** in Editor play mode at 1080p with 4x multisampling, by switching within one world and taking the
+      frame without trees from the frame with them. It is not a build, so compare the two rows, not either with amendment
+      29 of M7e. Narrow ring, GPU ms of the forest in four views:
+
+      | | eyes at 1.7 m, three ways round | 6 m up |
+      |---|---|---|
+      | before | 4.6, 4.5, 4.3 | 3.9 |
+      | with needles, and the finest level to 18 m | 5.1, 5.4, 5.2 | 5.6 |
+
+      On Earth the needles are 0.6 to 1.3 ms, and ending the finest level sooner gave back about 0.2. Picking
+      the cushions takes 0.14 to 0.23 ms of the main thread, for 6,000 to 11,000 of them. Owed: a build's figures.
+    - **If it is too much,** lower `NeedleReach` first: 35 m saves about 0.2 ms on Earth. Tree and grass density were left alone.
+    - **Left as they were:** the trunks and branches, which are still smooth tubes.
 
 
 ## M7h — The look as a whole

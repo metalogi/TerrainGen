@@ -73,6 +73,15 @@ namespace Sonoma.Systems.Configuration
                  "0 for the pipeline's own fade.")]
         [Range(0f, 1f)]
         public float ShadowBlend = 0f;
+
+        [Header("Needles close up, for a tile whose first two levels have their foliage in cushions")]
+        [Tooltip("SonomaNeedles'. None for none.")]
+        public Material NeedleMaterial;
+        [Tooltip("How far off they are drawn, in metres. They thin out on the way, and over the last two fifths give way to the cushions.")]
+        [Range(0f, 100f)]
+        public float NeedleReach = 45f;
+
+        [Header("Room")]
         [Tooltip("Room for this many tiles on the resident chunks, 1.1 KB each. Rounded up to a power of two. Past it, " +
                  "chunks come up bare and a warning says so; the peak is logged when the terrain shuts down.")]
         [Range(64, 65536)]

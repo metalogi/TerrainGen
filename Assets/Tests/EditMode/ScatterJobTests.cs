@@ -385,10 +385,12 @@ namespace Sonoma.Tests
         // terrain settles all the same; and a frame that has warmed up allocates nothing, placing, landing
         // and drawing included.
         [Test]
-        public void AWarmFrameAllocatesNothing([Values("rocks", "trees", "grass")] string what)
+        public void AWarmFrameAllocatesNothing([Values("rocks", "trees", "needles", "grass")] string what)
         {
             bool trees = what == "trees", grass = what == "grass";
-            using var w = new World(null, trees ? _ => { } : (Action<ForestSettings>)null, grass ? _ => { } : (Action<GrassSettings>)null);
+            var pines = AssetDatabase.LoadAssetAtPath<ForestSettings>("Assets/Settings/ForestBoreal.asset");
+            Action<ForestSettings> needled = f => { f.Levels = pines.Levels; f.Canopy = pines.Canopy; f.LodDistances = pines.LodDistances; f.NeedleMaterial = pines.NeedleMaterial; };
+            using var w = new World(null, trees ? _ => { } : what == "needles" ? needled : null, grass ? _ => { } : (Action<GrassSettings>)null);
             var stats = new TerrainStats();
             w.Root.RunFrame();
             Action frame = () => { w.Root.RunFrame(); w.Root.DrawContent(); };

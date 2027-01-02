@@ -80,6 +80,7 @@ namespace Sonoma.Core.Content
         readonly Texture3D      _crowns;
         readonly Vector4[]      _crown = new Vector4[CrownSteps], _tinted = new Vector4[CrownSteps], _biomes = new Vector4[Biomes.MaxBiomes];
         readonly float          _crownUp;
+        readonly TerrainNeedles _needles;          // null for none
         int  _drawnCount, _heldCount;
         long _frameTicks;
         bool _fullWarned;
@@ -89,6 +90,7 @@ namespace Sonoma.Core.Content
         public int    Trees        { get; private set; }
         public int    Drawn        => _total[0];             // tiles, once for each level its trees are at, and again for the shadow map
         public int    HeldCount    => _heldCount;
+        public int    Needled      => _needles?.Drawn ?? 0;  // cushions of foliage with their needles drawn
         public int    Capacity     => _allocator.Capacity;
         public int    BufferUsed   => _allocator.Used;
         public int    BufferPeak   => _allocator.Peak;
@@ -126,8 +128,16 @@ namespace Sonoma.Core.Content
             _slotOf    = new Dictionary<NodeId, int>(slots);
             for (int i = 0; i < slots; i++) _slots[i].DrawnAt = -1;
 
-            _mesh = ForestMesh.Combine(settings.Levels, out var args);
+            (ForestTuft[] tufts, int[] tuftOf)[] needled = null;
+            int[] firstTuft = null;
+            if (settings.NeedleMaterial != null)
+            {
+                needled = new (ForestTuft[], int[])[math.min(ForestMesh.CushionLevels, _levels)];
+                for (int l = needled.Length - 1; l >= 0; l--) needled[l].tufts = ForestNeedles.Measure(settings.Levels[l], out firstTuft, out needled[l].tuftOf);
+            }
+            _mesh = ForestMesh.Combine(settings.Levels, out var args, needled);
             int capacity = _allocator.Capacity;
+            if (needled != null) _needles = new TerrainNeedles(settings, needled[0].tufts, firstTuft, capacity, _properties);
             _args        = new NativeArray<GraphicsBuffer.IndirectDrawIndexedArgs>(args, Allocator.Persistent);
             _cull        = new NativeArray<ForestCullTile>(capacity, Allocator.Persistent);
             _ranges      = new NativeArray<ScatterRange>(slots, Allocator.Persistent);
@@ -218,6 +228,7 @@ namespace Sonoma.Core.Content
                 _treeBuffer.SetData(trees, 0, start * ForestTile.Trees, placed.Tiles * ForestTile.Trees);
                 _tileBuffer.SetData(tiles, 0, start, placed.Tiles);
             }
+            _needles?.Land(start, placed.Tiles, trees, tiles);
             NativeArray<ForestCullTile>.Copy(cull, 0, _cull, start, placed.Tiles);
             _ranges[slot] = new ScatterRange { Start = start, Count = placed.Tiles, Centre = placed.Centre, Radius = placed.Radius };
             _slots[slot].Trees = placed.Trees;
@@ -315,8 +326,10 @@ namespace Sonoma.Core.Content
             {
                 for (int i = 0; i < _heldCount; i++) _drawn[_drawnCount + i] = _held[i];
                 float reach = shadowDistance + _settings.ShadowMargin;
-                int   cast  = math.clamp(_settings.ShadowLevel, 0, _levels - 1);
+                // Near the camera the first levels have no foliage where there are needles, so they cast no shadow there.
+                int   cast  = math.clamp(_settings.ShadowLevel, _needles != null ? math.min(ForestMesh.CushionLevels, _levels - 1) : 0, _levels - 1);
                 _properties.SetFloat(CastId, cast);
+                _needles?.Push(_properties);
                 Light sun   = RenderSettings.sun;
                 float3 light = CullsShadows && sun != null ? sun.transform.forward : Vector3.zero;
                 using (s_Cull.Auto())
@@ -335,6 +348,7 @@ namespace Sonoma.Core.Content
                         Issue(camera, 0, ShadowCastingMode.ShadowsOnly, math.min(reach, _params.Range) + 2f * _mostRadius + Sway);
                         Issue(camera, _levels, ShadowCastingMode.Off, _params.Range + _mostRadius + Sway);
                     }
+                _needles?.Draw(camera, _drawnCount + _heldCount, Sway, _drawn, planes, positions, _ranges, _regions, _cull, _properties);
             }
             _frameTicks += Stopwatch.GetTimestamp() - started;
             LastFrameMs  = (float)(_frameTicks * 1000.0 / Stopwatch.Frequency);
@@ -382,6 +396,7 @@ namespace Sonoma.Core.Content
                 Debug.Log($"[TerrainForest] Peak buffer use {_allocator.Peak:N0} of {_allocator.Capacity:N0} tiles; {PlacedChunks:N0} chunks planted at " +
                           $"{PlaceMilliseconds / PlacedChunks:F3} ms each, {RefusedChunks:N0} refused.");
             if (Shader.GetGlobalTexture(CanopyId) == _canopy) PushNone();
+            _needles?.Dispose();
             _args.Dispose(); _cull.Dispose(); _ranges.Dispose(); _regions.Dispose(); _drawn.Dispose(); _total.Dispose();
             _picked.Dispose(); _visible.Dispose(); _pickedGroup.Dispose();
             _treeBuffer.Dispose(); _tileBuffer.Dispose(); _visibleBuffer.Dispose(); _argsBuffer.Dispose();

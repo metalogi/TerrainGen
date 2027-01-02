@@ -30,8 +30,9 @@ MonoBehaviour:
   StandStrength: 0.6
   ClearOf: 2
   Seed: 1
+  SolidTrunks: 1
   LodDistances:
-  - 30
+  - 18
   - 100
   - 400
   - 800
@@ -40,4 +41,6 @@ MonoBehaviour:
   OwnShade: 0.43
   ShadowStrength: 0.777
   ShadowBlend: 0.3
+  NeedleMaterial: {fileID: 2100000, guid: 772ffe6ed4076294fa04240b5a17493c, type: 2}
+  NeedleReach: 45
   Capacity: 16384
