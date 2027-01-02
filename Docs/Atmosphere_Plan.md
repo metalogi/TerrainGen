@@ -939,7 +939,7 @@ shadow.
 - **The user's retune, the same day.** The narrow ring's night is darker: `ReflectedStrength` 0.138, `NightAmbient`
   0.14 → 0.02 and `NightSky` (0.0194, 0.0258, 0.0509) → (0.0073, 0.0102, 0.019), so nearly all the light on its
   dark side is the glow. The wide ring keeps the values above.
-- **The sea, in every stress scene,** in the same retune: `_DeepColor` (0.043, 0.139, 0.26) → (0.035, 0.110, 0.208)
-  and `_FarSmoothness` 1 → 0.249, a wider and fainter glint far off, which the glow's glint follows. Low over
-  Earth's sea the sun's glitter is wider. From orbit by day the glint spreads over whole seas round the sun's
-  reflection and turns them a pinkish grey, close to the land's colour; at 1 they were blue with one bright spot.
+- **The sea, in every stress scene,** in the same retune: `_DeepColor` (0.043, 0.139, 0.26) → (0.035, 0.110, 0.208).
+  `_FarSmoothness` was first lowered too, 1 → 0.249, for a softer glint far off. But from orbit by day that spread
+  the sun's glint over whole seas and turned them a pinkish grey, close to the land's colour. So it is 1 again, and
+  the rings' glow has a far smoothness of its own, `_GlowFarSmoothness` 0.249, which keeps the nights as tuned.

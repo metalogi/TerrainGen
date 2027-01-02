@@ -50,6 +50,7 @@ namespace Sonoma.Tests
                 "the sea is not hazed by the terrain's composite");
             StringAssert.Contains("ml.color * SonomaAmbient(N, topoUp, positionAbs, ml.direction)", lit, "the sea takes no sky ambient");
             StringAssert.Contains("ml.color * SonomaReflectedLight(topoUp, ml.direction, toGlow)", lit, "a ring's lit side does not glint off the sea");
+            StringAssert.Contains("lerp(_Smoothness, _GlowFarSmoothness, far)", lit, "the glow's glint takes the sun's far smoothness");
             StringAssert.Contains("light *= SonomaSunLight(positionAbs, topoUp, ml.direction);", lit,
                 "the sea is not lit by the sun through the air");
             StringAssert.DoesNotContain("_SonomaSkyAmbient", source, "the sea still reads the old constant ambient");
