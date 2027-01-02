@@ -877,7 +877,47 @@ namespace Sonoma.Core.Quadtree
             _                      => SurfaceDef.PlaneGrid(TileSize, Cols, Rows),
         };
 
-        void Update() => RunFrame();
+        // The sun first: the ambient probe, the grass and the trees' shadows all read it this frame.
+        void Update()
+        {
+            TurnSun(Time.deltaTime);
+            RunFrame();
+        }
+
+        // The time of day, or null in a world that does not turn: a plane, a cylinder with its light along
+        // its axis, a DayLengthMinutes of 0, or no sun. It carries on through a Rebuild.
+        public DayCycle Day { get; private set; }
+        Light      _sun;
+        Quaternion _sunStart;
+        float      _dayMinutes;      // the settings' as last taken up, so that one set on Day stays until they change
+
+        // Turns the scene's sun on by this many seconds. Update alone calls it, not RunFrame, so that
+        // nothing driving the terrain in edit mode moves a scene's light. Public for a test.
+        public void TurnSun(float seconds)
+        {
+            if (Settings == null) return;
+            bool  axial   = Settings.Atmosphere != null && Settings.Atmosphere.AxialLight;
+            float minutes = DayCycle.Turns(Topology, axial) ? Settings.DayLengthMinutes : 0f;
+            if (!(minutes > 0f) || (Day != null && _sun == null))
+            {
+                if (Day != null && _sun != null) _sun.transform.rotation = _sunStart;
+                Day = null;
+                return;
+            }
+            double period = math.max(minutes * 60.0, DayCycle.MinPeriod);
+            if (Day == null)
+            {
+                _sun = RenderSettings.sun;
+                if (_sun == null) return;
+                _sunStart = _sun.transform.rotation;
+                Day = new DayCycle(Topology, period);
+            }
+            else if (minutes != _dayMinutes) Day.TrySetPeriod(period);
+            _dayMinutes = minutes;
+
+            Day.Advance(seconds);
+            _sun.transform.rotation = Day.Sun(_sunStart);
+        }
 
         // After every Update has moved the camera and WorldOriginSystem has moved the world.
         void LateUpdate() => DrawContent();

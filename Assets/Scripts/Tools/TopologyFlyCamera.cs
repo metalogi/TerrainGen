@@ -17,7 +17,7 @@ using Sonoma.Core.Surface;
 ///
 /// Controls: WASD = move, Q/E = down/up along topology up, Shift = sprint, RMB = look,
 ///           Mouse wheel = adjust speed multiplier within [WheelMultMin, WheelMultMax].
-///           F3 = toggle the height readout.
+///           F3 = toggle the height readout. F7 = toggle the time of day and its controls.
 ///           On foot (M7g): WASD walks, Shift runs, Space jumps, and held it flies again. Flying down to
 ///           the ground stands the camera on it. F6 = on foot and back from any height.
 /// Gamepad:  left stick = move, right stick = look, right/left bumper = up/down, A = Space,
@@ -81,6 +81,10 @@ public class TopologyFlyCamera : MonoBehaviour
     [Tooltip("Draw the camera's height above the base surface in the top-left corner, with the " +
              "ground's height above it and the clearance between them. F3 toggles it.")]
     public bool ShowHeightReadout = true;
+
+    [Header("Time of Day")]
+    [Tooltip("Show the time of day and its controls, in a world that turns. F7 toggles it.")]
+    public bool ShowTimeOfDay = true;
 
     // The near plane sits at a hundredth of the clearance above the ground directly below.
     //
@@ -365,6 +369,9 @@ public class TopologyFlyCamera : MonoBehaviour
         // Added in play, so never saved with the scene.
         _readoutGui = gameObject.AddComponent<FlyCameraReadout>();
         _readoutGui.Source = this;
+        _dayPanel = gameObject.AddComponent<DayCyclePanel>();
+        _dayPanel.Terrain = Terrain;
+        _dayPanel.enabled = false;
 
         // The debug overlay (M6b), F4, in every scene this camera flies, unless one is placed.
         if (FindAnyObjectByType<TerrainDebugOverlay>() == null)
@@ -372,6 +379,7 @@ public class TopologyFlyCamera : MonoBehaviour
     }
 
     FlyCameraReadout _readoutGui;
+    DayCyclePanel    _dayPanel;
 
     void Update()
     {
@@ -379,6 +387,10 @@ public class TopologyFlyCamera : MonoBehaviour
             ShowHeightReadout = !ShowHeightReadout;
         if (_readoutGui != null && _readoutGui.enabled != ShowHeightReadout)
             _readoutGui.enabled = ShowHeightReadout;
+
+        if (Keyboard.current != null && Keyboard.current.f7Key.wasPressedThisFrame) ShowTimeOfDay = !ShowTimeOfDay;
+        bool showDay = ShowTimeOfDay && Terrain != null && Terrain.Day != null;
+        if (_dayPanel != null && _dayPanel.enabled != showDay) _dayPanel.enabled = showDay;
 
         if (Keyboard.current != null && Keyboard.current.f6Key.wasPressedThisFrame) SetOnFoot(!OnFoot);
 
