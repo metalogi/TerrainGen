@@ -966,11 +966,12 @@ So the dark of the picture goes that way, in a full-screen pass (`NightVisionFea
 - **The far camera.** On a ring near the ground the picture is finished by `FarCameraStack`'s second camera, so the
   pass runs at the last camera of a stack and the feature is on both renderers.
 - **The tuning.** First a `Strength` of 0.9 between 0.02 and 0.3: that greyed a ring's sunlit sea seen from above
-  and the last sun on Earth's trees. Now 0.85 between 0.015 and 0.1, with a tint of sRGB (0.76, 0.87, 1).
+  and the last sun on Earth's trees. Then 0.85 between 0.015 and 0.1, with a tint of sRGB (0.76, 0.87, 1). The user turned
+  `Strength` down to 0.5 the same day, which leaves the night some of its colour.
 - **Its own target has 16 bits a channel.** The picture's 11, 11 and 10 bits have a coarser blue, and the darkest
   greys came out green in them.
 - **Measured** (Editor, RTX 3060 Ti, 1080p, at night, switched off and on in turns): 5.30 ms of GPU without and
   5.42 with on `EarthStress`, 6.79 and 7.15 on `RingworldStress`. By day nothing is drawn, and the pictures'
   mean saturation at noon is the same with and without, on all four worlds. At night it falls from 0.63 to 0.33 on
-  Earth and from 0.47 to 0.27 on the wide ring.
+  Earth and from 0.47 to 0.27 on the wide ring, at a `Strength` of 0.85.
 - **Left out.** The eye's slow adaptation to the dark, its loss of sharpness, and its noise.
