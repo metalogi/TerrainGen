@@ -29,7 +29,7 @@ Material:
     - _CrestBacklight: 0
     - _CrestStrength: 0.5
     - _DepthScale: 50
-    - _FarSmoothness: 1
+    - _FarSmoothness: 0.249
     - _FoamFull: 0.3
     - _FoamStart: 0.15
     - _FoamStrength: 0.6
@@ -40,7 +40,7 @@ Material:
     - _SonomaSky: 1
     m_Colors:
     - _CrestColor: {r: 0.22, g: 0.58, b: 0.56, a: 1}
-    - _DeepColor: {r: 0.042900003, g: 0.13882792, b: 0.26, a: 1}
+    - _DeepColor: {r: 0.034666657, g: 0.11030305, b: 0.20799999, a: 1}
     - _FoamColor: {r: 0.9, g: 0.93, b: 0.93, a: 1}
     - _ShallowColor: {r: 0.07197367, g: 0.4966184, b: 0.547, a: 1}
   m_BuildTextureStacks: []
