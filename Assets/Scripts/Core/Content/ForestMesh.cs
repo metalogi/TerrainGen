@@ -121,8 +121,9 @@ namespace Sonoma.Core.Content
         // that cast shadows, then the same of those that do not.
         //
         // needled, where not null, gives the cushions of the first levels (ForestNeedles.Measure), and then each of their
-        // vertices has the middle of its own in the second UV.
-        public static Mesh Combine(Mesh[] levels, out GraphicsBuffer.IndirectDrawIndexedArgs[] args, (ForestTuft[] tufts, int[] tuftOf)[] needled = null)
+        // vertices has the middle of its own in the second UV. barked wraps bark round the stems and branches of those levels
+        // (ForestBark), which have where they are in its picture there.
+        public static Mesh Combine(Mesh[] levels, out GraphicsBuffer.IndirectDrawIndexedArgs[] args, (ForestTuft[] tufts, int[] tuftOf)[] needled = null, bool barked = false)
         {
             var cushions  = new List<Vector4>();
             var positions = new List<Vector3>();
@@ -136,19 +137,21 @@ namespace Sonoma.Core.Content
                 var m = levels[l];
                 int first = positions.Count, from = indices.Count;
                 var v = m.vertices; var at = m.uv; var id = m.uv2;
+                var skin = barked && l < CushionLevels ? ForestBark.Wrap(m, l == 0) : null;
+                if (skin != null) { v = skin.Places; at = skin.At; id = skin.Ids; }
                 for (int i = 0; i < v.Length; i++)
                 {
                     positions.Add(About(v[i], at[i]));
                     trees.Add(new Vector2(TreeOf(id[i]) + ForestTile.Trees * l, HeightOf(id[i])));
                 }
-                for (int i = 0; needled != null && i < v.Length; i++)
+                for (int i = 0; (needled != null || barked) && i < v.Length; i++)
                 {
-                    int tuft = l < needled.Length ? needled[l].tuftOf[i] : -1;
-                    cushions.Add(tuft < 0 ? Vector4.zero : (Vector4)new float4(needled[l].tufts[tuft].At, 1f));
+                    int tuft = needled != null && l < needled.Length && i < needled[l].tuftOf.Length ? needled[l].tuftOf[i] : -1;
+                    cushions.Add(tuft >= 0 ? (Vector4)new float4(needled[l].tufts[tuft].At, 1f) : skin != null ? skin.Barks[i] : Vector4.zero);
                 }
-                normals.AddRange(m.normals);
-                colors.AddRange(m.colors);
-                foreach (int i in m.triangles) indices.Add(first + i);
+                normals.AddRange(skin?.Normals ?? m.normals);
+                colors.AddRange(skin?.Colours ?? m.colors);
+                foreach (int i in skin?.Triangles ?? m.triangles) indices.Add(first + i);
                 args[l] = args[l + levels.Length] = new GraphicsBuffer.IndirectDrawIndexedArgs
                     { indexCountPerInstance = (uint)(indices.Count - from), startIndex = (uint)from };
             }
@@ -157,10 +160,25 @@ namespace Sonoma.Core.Content
             mesh.SetNormals(normals);
             mesh.SetColors(colors);
             mesh.SetUVs(0, trees);
-            if (needled != null) mesh.SetUVs(1, cushions);
+            if (needled != null || barked) mesh.SetUVs(1, cushions);
             mesh.SetIndices(indices, MeshTopology.Triangles, 0, false);
             mesh.UploadMeshData(false);
             return mesh;
+        }
+
+        // For each vertex, the lowest of those its triangles hang together with.
+        public static int[] Pieces(int vertices, IReadOnlyList<int> triangles)
+        {
+            var parent = new int[vertices];
+            for (int i = 0; i < vertices; i++) parent[i] = i;
+            int Root(int i) { while (parent[i] != i) i = parent[i] = parent[parent[i]]; return i; }
+            for (int i = 0; i < triangles.Count; i += 3)
+            {
+                int a = Root(triangles[i]), b = Root(triangles[i + 1]), d = Root(triangles[i + 2]);
+                parent[a] = parent[b] = parent[d] = math.min(a, math.min(b, d));
+            }
+            for (int i = 0; i < vertices; i++) parent[i] = Root(i);
+            return parent;
         }
 
         static float3 About(Vector3 v, Vector2 at) => new float3(v.x - at.x, v.y, v.z - at.y);

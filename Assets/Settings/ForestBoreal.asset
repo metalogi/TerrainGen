@@ -43,4 +43,7 @@ MonoBehaviour:
   ShadowBlend: 0.3
   NeedleMaterial: {fileID: 2100000, guid: 772ffe6ed4076294fa04240b5a17493c, type: 2}
   NeedleReach: 45
+  Bark: {fileID: 2800000, guid: 33e700b5cfb0eee409148b0f3b0793a7, type: 3}
+  BarkReach: 50
+  BarkRelief: 1
   Capacity: 16384

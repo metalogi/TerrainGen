@@ -53,22 +53,16 @@ namespace Sonoma.Core.Content
             int[]     t = level.triangles;
             float3 About(int i) => new float3(v[i].x - at[i].x, v[i].y, v[i].z - at[i].y);
 
-            // What hangs together, by the lowest of its vertices.
-            var parent = new int[v.Length];
-            for (int i = 0; i < parent.Length; i++) parent[i] = i;
-            int Root(int i) { while (parent[i] != i) i = parent[i] = parent[parent[i]]; return i; }
+            var foliage = new List<int>(t.Length);
             for (int i = 0; i < t.Length; i += 3)
-            {
-                if (!(id[t[i]].y > 0f)) continue;
-                int a = Root(t[i]), b = Root(t[i + 1]), d = Root(t[i + 2]);
-                parent[a] = parent[b] = parent[d] = math.min(a, math.min(b, d));
-            }
+                if (id[t[i]].y > 0f) { foliage.Add(t[i]); foliage.Add(t[i + 1]); foliage.Add(t[i + 2]); }
+            int[] piece = ForestMesh.Pieces(v.Length, foliage);
             tuftOf = new int[v.Length];
             var tree = new List<int>();
             for (int i = 0; i < v.Length; i++)
             {
                 if (!(id[i].y > 0f)) { tuftOf[i] = -1; continue; }
-                int r = Root(i);
+                int r = piece[i];
                 if (r == i) { tuftOf[i] = tree.Count; tree.Add(math.clamp((int)math.round(id[i].x), 0, ForestTile.Trees - 1)); }
                 else tuftOf[i] = tuftOf[r];      // a root is the lowest, so it has its own already
             }
