@@ -215,8 +215,9 @@ namespace Sonoma.Tests
 
             SerializedProperty Occlusion(int renderer, string field)
             {
-                Assert.AreEqual(1, pc.rendererDataList[renderer].rendererFeatures.Count);
-                return new SerializedObject(pc.rendererDataList[renderer].rendererFeatures[0]).FindProperty("m_Settings." + field);
+                var found = pc.rendererDataList[renderer].rendererFeatures.FindAll(f => f.name == "ScreenSpaceAmbientOcclusion");
+                Assert.AreEqual(1, found.Count);
+                return new SerializedObject(found[0]).FindProperty("m_Settings." + field);
             }
             Assert.IsTrue(Occlusion(2, "AfterOpaque").boolValue, "occlusion no shader reads");
             Assert.AreEqual(0, Occlusion(2, "Source").intValue, "occlusion from normals, which draws the world twice");

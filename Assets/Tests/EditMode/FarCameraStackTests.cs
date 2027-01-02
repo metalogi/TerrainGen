@@ -266,7 +266,7 @@ namespace Sonoma.Tests
             var asset = AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>("Assets/Settings/PC_RPAsset.asset");
             Assert.Greater(asset.rendererDataList.Length, 1);
             Assert.AreEqual("PC_FarRenderer", asset.rendererDataList[1].name);
-            Assert.IsEmpty(asset.rendererDataList[1].rendererFeatures);
+            Assert.IsFalse(asset.rendererDataList[1].rendererFeatures.Exists(f => f.name == "ScreenSpaceAmbientOcclusion"));
         }
 
         // Both ring scenes carry it, on the camera the fly camera drives.

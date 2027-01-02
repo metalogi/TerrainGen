@@ -625,6 +625,19 @@ namespace Sonoma.Core.Quadtree
             RenderSettings.ambientProbe = _luts.AmbientProbe(_air, p, toSun, AtmosphereLuts.LightColour(sun, Linear));
         }
 
+        // The light there is to see by at the camera, for night vision (NightVisionFeature). Nothing allocates.
+        void PushEyeLight()
+        {
+            Light sun = RenderSettings.sun;
+            Camera cam = WorldOriginSystem.ActiveCamera;
+            if (!_hasAir || sun == null || cam == null) { NightVisionFeature.Eye = EyeLight.Day; return; }
+
+            Vector3 c = cam.transform.position, f = sun.transform.forward;
+            double3 p = WorldOriginSystem.WorldOrigin + new double3(c.x, c.y, c.z);
+            double3 toSun = -math.normalize(new double3(f.x, f.y, f.z));
+            NightVisionFeature.Eye = EyeLight.At(_air, _luts.SunTable(_air.Air.Height), _luts.AmbientTable, p, toSun);
+        }
+
         // _SonomaSurface: (type, radius, 0, a cylinder's length), the length being where its air's
         // rims are (AtmosphereShell).
         static void PushSurface(in SurfaceDef surface) =>
@@ -948,6 +961,7 @@ namespace Sonoma.Core.Quadtree
             {
                 PushShaderGlobals(view);
                 PushAmbientProbe();
+                PushEyeLight();
             }
             using (s_Select.Auto())      _selector.Run(WorldOriginSystem.WorldOrigin + new double3(view.x, view.y, view.z));
             using (s_Generate.Auto())    _scheduler.Update();
@@ -1042,6 +1056,7 @@ namespace Sonoma.Core.Quadtree
             _luts?.Dispose();
             _luts   = null;
             _hasAir = false;
+            NightVisionFeature.Eye = EyeLight.Day;
             _ground?.Dispose();
             _ground = null;
         }
