@@ -52,6 +52,9 @@
 //            _GlintFarDistance with the log of the distance, so the sea from orbit shows a broad
 //            highlight rather than a point too small to rasterise; widened further by the slope
 //            variance of the waves the normal no longer resolves
+//   glow     a ring's lit side glinting off the sea at night, as the glint but with a far smoothness of
+//            its own, _GlowFarSmoothness: the sun's has to stay sharp, or from orbit by day its
+//            highlight greys whole seas
 //   Fresnel  Schlick, towards the sky the wave reflects: under _SONOMA_SKY the scattering model
 //            marched along the reflected ray (SonomaSkyLight, the skybox's model, so the sea
 //            reflects the sky the camera sees), pale at the horizon and blue above, so a wave's
@@ -77,6 +80,7 @@ Shader "Sonoma/Ocean"
         _Smoothness       ("Smoothness, Near",   Range(0, 1)) = 0.9
         _FarSmoothness    ("Smoothness, Far",    Range(0, 1)) = 0.5
         _GlintFarDistance ("Far Distance (m)",   Float)       = 1000000
+        _GlowFarSmoothness ("Ring Glow Smoothness, Far", Range(0, 1)) = 0.25
 
         [Header(Fresnel)]
         _FresnelStrength ("Fresnel Strength", Range(0, 1)) = 0.6
@@ -118,6 +122,7 @@ Shader "Sonoma/Ocean"
             float  _Smoothness;
             float  _FarSmoothness;
             float  _GlintFarDistance;
+            float  _GlowFarSmoothness;
             float  _FresnelStrength;
             float4 _CrestColor;
             float  _CrestStrength;
@@ -305,10 +310,12 @@ Shader "Sonoma/Ocean"
                     half3 foamAmbient = ml.color * SonomaAmbient(N, topoUp, positionAbs, ml.direction);
                     color += albedo * foamAmbient;
                     // A ring's lit side glinting off the sea at night, as a moon would. It is an arch
-                    // across the sky rather than a disc, so the glint is broad however smooth the sea.
+                    // across the sky rather than a disc, so the glint is broad however smooth the sea,
+                    // and its far smoothness is its own, apart from the sun's.
                     float3 toGlow;
                     float3 glow      = ml.color * SonomaReflectedLight(topoUp, ml.direction, toGlow);
-                    float  glowPower = min(power, 48.0);
+                    float  glowPower = exp2(10.0 * lerp(_Smoothness, _GlowFarSmoothness, far) + 1.0);
+                    glowPower = min(SonomaWaveGlintPower(glowPower, slopeVariance), 48.0);
                     color += glow * (pow(saturate(dot(N, normalize(toGlow + V))), glowPower) * (glowPower + 8.0) / (8.0 * PI)
                                      * saturate(dot(N, toGlow)));
                     // The sky the wave reflects, marched along the reflected ray from the sea: the
