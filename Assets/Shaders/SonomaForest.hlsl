@@ -294,6 +294,20 @@ float  _ForestCastFrom;                         // the finest level that casts s
 float4 _ForestWiden;                            // how much wider levels 1 to 4 are, seen from overhead
 float4 _ForestNeedleFade;                       // (how far off needles are drawn, 1 / over how far before that they come); 0 for none
 
+float4 _ForestBarkFade;                         // (how far off bark is drawn, 1 / over how far before that it fades, how deep it is); 0 for none
+TEXTURE2D(_ForestBark); SAMPLER(sampler_ForestBark);
+
+#define SONOMA_BARK_STEEPEST 2.0                // ForestBark.Steepest
+
+// ForestBark.UnpackAxis.
+float3 SonomaBarkAxis(float packed)
+{
+    float2 o = float2(fmod(packed, 4096.0), floor(packed / 4096.0)) / 4095.0 * 2.0 - 1.0;
+    float3 d = float3(o.x, 1.0 - abs(o.x) - abs(o.y), o.y);
+    if (d.y < 0.0) d.xz = (1.0 - abs(d.zx)) * (d.xz >= 0.0 ? 1.0 : -1.0);
+    return normalize(d);
+}
+
 #define SONOMA_ANY_LEVEL 255u                   // for SonomaPlaceTree: a tree wherever it stands, by its true width
 
 // How much of its needles a cushion has, 0 to 1, by where its middle is (ForestNeedles). The cushions' shader and the

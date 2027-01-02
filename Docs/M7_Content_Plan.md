@@ -2043,7 +2043,26 @@ every stress scene has its content, and the performance figures in `CLAUDE.md` a
       On Earth the needles are 0.6 to 1.3 ms, and ending the finest level sooner gave back about 0.2. Picking
       the cushions takes 0.14 to 0.23 ms of the main thread, for 6,000 to 11,000 of them. Owed: a build's figures.
     - **If it is too much,** lower `NeedleReach` first: 35 m saves about 0.2 ms on Earth. Tree and grass density were left alone.
-    - **Left as they were:** the trunks and branches, which are still smooth tubes.
+    - **Left as they were:** the trunks and branches, which were still smooth tubes (amendment 30).
+30. **Bark (2027-01-02).** The user judged the needles good, and that the trunks and branches now need some texture too.
+    - **The mapping is made at load** (`ForestBark.Wrap`), as the cushions are found, so the tile is as it was. The stems are
+      tubes of seven sides and the branches of three, and the tile's two UVs are spent on other things. A tube's normals point
+      straight out from its middle, which gives the way round it, and a whole number of widths goes round each. The finest
+      level's tubes get twice the sides.
+    - **A stem's bark stays put as its tree changes level.** Up the stem it goes by height alone, and its size is taken from
+      the ring at half a metre, which both levels have. Fitting the plates to the stem as it narrows would look a little better
+      high up, and would slide at every swap, because the levels' rings are at different heights.
+    - **The picture** is made by Tools > Sonoma > Make Bark (`BarkMaker`), 0.9 m of bark by 1.8, as 1024 x 2048: long
+      plates, furrows that come and go, and thin scales over them. It holds the slope and a share of the tile's own colour that
+      averages 1, so the trees keep their colour. Nothing is downloaded.
+    - **Lit at the fragment, and bark alone.** Foliage is lit at its vertices, as it was. In the shade, where there is no
+      sun to show a slope, the sky's light does, as coming from up the stem.
+    - **Out to 50 m** (`ForestSettings.BarkReach`), fading over the further half. The second level's branches are flat strips
+      and have none, which from 18 m does not show.
+    - **Measured** in the Editor as in amendment 29, switched on and off within one run, at 1080p in dense forest, in four
+      views on Earth and three on the narrow ring (the run stalled before its fourth). Bark adds 0.2 ms of GPU on average. By
+      view it read from -0.3 to 0.9 ms, which is the noise of the method, another Editor being open on the same GPU. Main
+      thread: no difference seen. Owed with the needles': a build's figures.
 
 
 ## M7h — The look as a whole

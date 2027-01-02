@@ -40,7 +40,9 @@ Shader "Sonoma/Forest"
             float3 normalOS   : NORMAL;
             float4 color      : COLOR;
             float2 tree       : TEXCOORD0;      // its tree's number + 64 x its level, and its height up the tree
-            float4 cushion    : TEXCOORD1;      // the middle of its cushion of foliage about its tree's base, and 1; 0 for none
+            // Foliage: the middle of its cushion about its tree's base, and 1. Bark: where it is in the picture, which way is up
+            // it, packed, and minus how deep it is (ForestBark). 0 for neither.
+            float4 cushion    : TEXCOORD1;
             uint   instance   : SV_InstanceID;
         };
 
@@ -48,6 +50,7 @@ Shader "Sonoma/Forest"
         {
             bool   stands;
             float3 positionWS, normalWS, up, tint, ground;
+            float3 along;                       // which way is up the bark's picture
             float  density;
         };
 
@@ -69,6 +72,12 @@ Shader "Sonoma/Forest"
             // Here, so that every pass leans a tree alike and its shadow goes with it.
             [branch] if (t.stands && SonomaWindyTrees())
                 o.positionWS += SonomaTreeLean(t.at, t.up, t.own, t.away, i.tree.y, i.positionOS, t.size);
+            o.along      = 0.0;
+            [branch] if (i.cushion.w < 0.0)
+            {
+                float3 a = SonomaBarkAxis(i.cushion.z);
+                o.along  = t.x * a.x + t.z * a.z + t.up * a.y;
+            }
             o.normalWS   = normalize(t.x * i.normalOS.x + t.z * i.normalOS.z + t.up * (i.normalOS.y * t.wide));
             return o;
         }
@@ -101,6 +110,10 @@ Shader "Sonoma/Forest"
                 // sun's sine and how much of the shade is seen. The one part taken at the fragment: a crown has a vertex at its foot and one at
                 // its top, and the shade is no straight line between them.
                 float4 shade      : TEXCOORD3;
+                // Bark alone: where it is in its picture and how much of it shows, 0 for foliage, and the sun as the bark's
+                // surface has it. Its sun above is then as if it faced it squarely.
+                float3 bark       : TEXCOORD4;
+                half3  barkSun    : TEXCOORD5;
             };
 
             Varyings Vert(Attributes i)
@@ -121,6 +134,13 @@ Shader "Sonoma/Forest"
                                              dist, SONOMA_FRAGMENT_STEPS, T);
                 float3 toLight = SonomaLightDirection(at, ml.direction);
                 float  facing  = saturate(dot(s.normalWS, toLight));
+                float  barked  = -i.cushion.w * saturate((_ForestBarkFade.x - dist) * _ForestBarkFade.y);
+                [branch] if (barked > 0.0)
+                {
+                    o.bark    = float3(i.cushion.xy, barked);
+                    o.barkSun = half3(dot(cross(s.normalWS, s.along), toLight), dot(s.along, toLight), dot(s.normalWS, toLight));
+                    facing    = 1.0;
+                }
                 o.shade = float4(s.density, i.tree.y, SonomaCanopySine(toLight, s.up, s.ground), SonomaForestShadeSeen(-ray / max(dist, 1e-6), toLight));
                 o.sun  = albedo * ml.color * SonomaSunLight(at, s.up, ml.direction) * T * facing;
                 o.rest = albedo * ml.color * SonomaAmbient(s.normalWS, s.up, at, ml.direction) * T
@@ -137,6 +157,18 @@ Shader "Sonoma/Forest"
                 #endif
                 Light ml = GetMainLight(shadowCoord, i.positionWS, half4(1, 1, 1, 1));
                 float sunlit = SonomaHasForest() ? SonomaForestTreeSun(i.shade.x, i.shade.w, saturate(i.shade.y), i.shade.z) : 1.0;
+                float2 across = ddx(i.bark.xy), upward = ddy(i.bark.xy);
+                [branch] if (i.bark.z > 0.0)
+                {
+                    half3 b = SAMPLE_TEXTURE2D_GRAD(_ForestBark, sampler_ForestBark, i.bark.xy, across, upward).rgb;
+                    half2 slope = (b.rg * 2.0 - 1.0) * (SONOMA_BARK_STEEPEST * _ForestBarkFade.z * i.bark.z);
+                    half  light = 2.0 * b.b;
+                    half3 n     = normalize(half3(-slope, 1.0));
+                    // Down in the furrows it is redder, and its plates are weathered grey.
+                    half3 share = lerp(1.0, light * lerp(half3(1.25, 0.95, 0.75), half3(0.96, 1.0, 1.05), saturate(light)), i.bark.z);
+                    i.sun  *= share * saturate(dot(n, i.barkSun));
+                    i.rest *= share * (1.0 + 0.5 * n.y);          // the sky is mostly up the stem
+                }
                 return half4(i.sun * SonomaForestSoften(SonomaForestShadow(ml.shadowAttenuation, i.positionWS, sunlit)) + i.rest, 1);
             }
             ENDHLSL

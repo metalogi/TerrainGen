@@ -81,6 +81,16 @@ namespace Sonoma.Systems.Configuration
         [Range(0f, 100f)]
         public float NeedleReach = 45f;
 
+        [Header("Bark close up, for a tile whose first two levels have tubes for stems")]
+        [Tooltip("Tools > Sonoma > Make Bark. None for none.")]
+        public Texture2D Bark;
+        [Tooltip("How far off it is drawn, in metres. It fades over the further half.")]
+        [Range(0f, 100f)]
+        public float BarkReach = 50f;
+        [Tooltip("How deep its furrows look, as a share of how deep they are in the picture.")]
+        [Range(0f, 3f)]
+        public float BarkRelief = 1f;
+
         [Header("Room")]
         [Tooltip("Room for this many tiles on the resident chunks, 1.1 KB each. Rounded up to a power of two. Past it, " +
                  "chunks come up bare and a warning says so; the peak is logged when the terrain shuts down.")]

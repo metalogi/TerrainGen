@@ -389,7 +389,7 @@ namespace Sonoma.Tests
         {
             bool trees = what == "trees", grass = what == "grass";
             var pines = AssetDatabase.LoadAssetAtPath<ForestSettings>("Assets/Settings/ForestBoreal.asset");
-            Action<ForestSettings> needled = f => { f.Levels = pines.Levels; f.Canopy = pines.Canopy; f.LodDistances = pines.LodDistances; f.NeedleMaterial = pines.NeedleMaterial; };
+            Action<ForestSettings> needled = f => { f.Levels = pines.Levels; f.Canopy = pines.Canopy; f.LodDistances = pines.LodDistances; f.NeedleMaterial = pines.NeedleMaterial; f.Bark = pines.Bark; };
             using var w = new World(null, trees ? _ => { } : what == "needles" ? needled : null, grass ? _ => { } : (Action<GrassSettings>)null);
             var stats = new TerrainStats();
             w.Root.RunFrame();

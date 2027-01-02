@@ -36,6 +36,8 @@ namespace Sonoma.Core.Content
         static readonly int CrownId   = Shader.PropertyToID("_SonomaForestCrown");
         static readonly int BiomesId  = Shader.PropertyToID("_SonomaForestBiomes");
         static readonly int ColorId   = Shader.PropertyToID("_Color");
+        static readonly int BarkId     = Shader.PropertyToID("_ForestBark");
+        static readonly int BarkFadeId = Shader.PropertyToID("_ForestBarkFade");
         static readonly int LodsId    = Shader.PropertyToID("_ForestLods");
         static readonly int WidenId   = Shader.PropertyToID("_ForestWiden");
         static readonly int CastId    = Shader.PropertyToID("_ForestCastFrom");
@@ -135,7 +137,8 @@ namespace Sonoma.Core.Content
                 needled = new (ForestTuft[], int[])[math.min(ForestMesh.CushionLevels, _levels)];
                 for (int l = needled.Length - 1; l >= 0; l--) needled[l].tufts = ForestNeedles.Measure(settings.Levels[l], out firstTuft, out needled[l].tuftOf);
             }
-            _mesh = ForestMesh.Combine(settings.Levels, out var args, needled);
+            _mesh = ForestMesh.Combine(settings.Levels, out var args, needled, settings.Bark != null);
+            _properties.SetTexture(BarkId, settings.Bark != null ? settings.Bark : Texture2D.grayTexture);
             int capacity = _allocator.Capacity;
             if (needled != null) _needles = new TerrainNeedles(settings, needled[0].tufts, firstTuft, capacity, _properties);
             _args        = new NativeArray<GraphicsBuffer.IndirectDrawIndexedArgs>(args, Allocator.Persistent);
@@ -330,6 +333,8 @@ namespace Sonoma.Core.Content
                 int   cast  = math.clamp(_settings.ShadowLevel, _needles != null ? math.min(ForestMesh.CushionLevels, _levels - 1) : 0, _levels - 1);
                 _properties.SetFloat(CastId, cast);
                 _needles?.Push(_properties);
+                bool barked = _settings.Bark != null && _settings.BarkReach > 0f;
+                _properties.SetVector(BarkFadeId, barked ? new Vector4(_settings.BarkReach, 1f / (0.5f * _settings.BarkReach), _settings.BarkRelief) : Vector4.zero);
                 Light sun   = RenderSettings.sun;
                 float3 light = CullsShadows && sun != null ? sun.transform.forward : Vector3.zero;
                 using (s_Cull.Auto())
