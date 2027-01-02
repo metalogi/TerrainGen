@@ -31,3 +31,4 @@ MonoBehaviour:
   Lacunarity: 2
   Seed: 42
   Atmosphere: {fileID: 11400000, guid: c10b1ff4cb3c41a79002626ae81429a7, type: 2}
+  DayLengthMinutes: 0

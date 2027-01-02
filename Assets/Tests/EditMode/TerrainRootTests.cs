@@ -149,6 +149,64 @@ namespace Sonoma.Tests
             }
         }
 
+        // The scene's sun turned through the day, and only by TurnSun: a period set on Day lasts until the
+        // settings' own changes, and a day length of 0 puts the sun back. SampleScene keeps its still sun,
+        // the terrarium has none to turn, and the other worlds take an hour.
+        [Test]
+        public void TheSunTurnsWithTheDay()
+        {
+            var sunObject = new GameObject("TerrainRootTestSun", typeof(Light));
+            var sun       = sunObject.GetComponent<Light>();
+            sun.type = LightType.Directional;
+            var start = Quaternion.Euler(50f, -30f, 0f);
+            sunObject.transform.rotation = start;
+            var settings  = Object.Instantiate(_root.Settings);
+            var before    = RenderSettings.sun;
+            try
+            {
+                RenderSettings.sun = sun;
+                _root.TurnSun(100f);
+                Assert.IsNull(_root.Day, "SampleScene's sun turns");
+
+                settings.DayLengthMinutes = 60f;
+                _root.Settings = settings;
+                _root.TurnSun(0f);
+                Assert.Less(Quaternion.Angle(start, sunObject.transform.rotation), 0.05f, "12:00 am is not the scene's sun");
+                _root.TurnSun(900f);
+                Assert.Less(Quaternion.Angle(Quaternion.Euler(0f, 90f, 0f) * start, sunObject.transform.rotation), 0.05f, "a quarter day on");
+
+                _root.Day.TrySetPeriod(1800.0);
+                _root.TurnSun(0f);
+                Assert.AreEqual(1800.0, _root.Day.Period, "the settings took back a period set on the day");
+                settings.DayLengthMinutes = 120f;
+                _root.TurnSun(0f);
+                Assert.AreEqual(7200.0, _root.Day.Period);
+                Assert.AreEqual(0.25, _root.Day.Phase, 1e-9);
+
+                int allocations = GcAllocations.Count(() => { for (int i = 0; i < 20; i++) _root.TurnSun(0.02f); });
+                Assert.AreEqual(0, allocations);
+
+                settings.DayLengthMinutes = 0f;
+                _root.TurnSun(1f);
+                Assert.IsNull(_root.Day);
+                Assert.Less(Quaternion.Angle(start, sunObject.transform.rotation), 0.05f, "the sun was not put back");
+
+                foreach (string world in new[] { "Earth", "SmallPlanet", "Ringworld", "NarrowRing", "Terrarium" })
+                {
+                    var s = AssetDatabase.LoadAssetAtPath<TerrainSettings>($"Assets/Settings/{world}TerrainSettings.asset");
+                    var type = world == "Earth" || world == "SmallPlanet" ? SurfaceType.CubeSphere : SurfaceType.Cylinder;
+                    Assert.AreEqual(world != "Terrarium", DayCycle.Turns(type, s.Atmosphere.AxialLight), world);
+                    Assert.Greater(s.DayLengthMinutes, 0f, world);
+                }
+            }
+            finally
+            {
+                RenderSettings.sun = before;
+                Object.DestroyImmediate(sunObject);
+                Object.DestroyImmediate(settings);
+            }
+        }
+
         // The Atmosphere field cleared during play and set back draws the air again on the next frame:
         // a Version is per asset, so the same asset at the same count must still rebake.
         [Test]

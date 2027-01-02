@@ -192,6 +192,11 @@ namespace Sonoma.Systems.Configuration
                  "are lit by under Sky Light and Haze (_SONOMA_SKY), and the scene's ambient probe. None is no " +
                  "air: a black sky, the light alone and no haze.")]
         public AtmosphereSettings Atmosphere;
+        [Tooltip("Minutes for the planet or ring to turn once about its axis, shown by turning the sun the " +
+                 "other way in play. It starts at 12:00 am with the sun as the scene has it. 0 is a sun that " +
+                 "stays put. A plane, and a cylinder whose light lies along its axis, never turn.")]
+        [Min(0f)]
+        public float DayLengthMinutes = 60f;
 
         [Header("Ocean")]
         [Tooltip("A flat sea at SeaLevel, drawn on the terrain's own chunks and morphed with them " +
