@@ -943,3 +943,34 @@ shadow.
   `_FarSmoothness` was first lowered too, 1 → 0.249, for a softer glint far off. But from orbit by day that spread
   the sun's glint over whole seas and turned them a pinkish grey, close to the land's colour. So it is 1 again, and
   the rings' glow has a far smoothness of its own, `_GlowFarSmoothness` 0.249, which keeps the nights as tuned.
+
+---
+
+### 19. Night vision (2027-01-02)
+
+The user found the worlds too saturated at night, on the planets and the rings alike. An eye sees no colour by
+starlight: the cones give out and the rods take over, which have no colour, hardly see red and see blue-green best.
+So the dark of the picture goes that way, in a full-screen pass (`NightVisionFeature`) before bloom and tonemapping.
+
+- **A pixel.** Its share of rod vision runs from 1 at a luminance of `Dark` to 0 at `Bright`, a smoothstep in stops.
+  What the rods see is linear sRGB weighted (0.033, 0.765, 0.202), which is Larson's fit
+  `Y (1.33 (1 + (Y + Z) / X) - 1.68)` for each primary, scaled so that a grey keeps its brightness. A red goes to
+  about a sixth of its luminance and a blue to 2.8 times. The tint is scaled to a luminance of 1, so it does not
+  change the brightness either.
+- **When.** Luminance alone would grey the shade of a forest and the deep sea at noon. `EyeLight` takes the sun and
+  the sky's light on level ground at the camera from the atmosphere's tables, without the night ambient and a
+  ring's reflected light. The effect is full at 0 and gone at `Daylight`, 0.15 against about 0.8 at noon, and then
+  there is no pass. Above the air it is held at `Space`.
+- **Built-in colour curves were not used.** Lum Vs Sat knows a pixel's brightness and not the time of day, and it
+  takes saturation out without the shift from red to blue.
+- **The far camera.** On a ring near the ground the picture is finished by `FarCameraStack`'s second camera, so the
+  pass runs at the last camera of a stack and the feature is on both renderers.
+- **The tuning.** First a `Strength` of 0.9 between 0.02 and 0.3: that greyed a ring's sunlit sea seen from above
+  and the last sun on Earth's trees. Now 0.85 between 0.015 and 0.1, with a tint of sRGB (0.76, 0.87, 1).
+- **Its own target has 16 bits a channel.** The picture's 11, 11 and 10 bits have a coarser blue, and the darkest
+  greys came out green in them.
+- **Measured** (Editor, RTX 3060 Ti, 1080p, at night, switched off and on in turns): 5.30 ms of GPU without and
+  5.42 with on `EarthStress`, 6.79 and 7.15 on `RingworldStress`. By day nothing is drawn, and the pictures'
+  mean saturation at noon is the same with and without, on all four worlds. At night it falls from 0.63 to 0.33 on
+  Earth and from 0.47 to 0.27 on the wide ring.
+- **Left out.** The eye's slow adaptation to the dark, its loss of sharpness, and its noise.
