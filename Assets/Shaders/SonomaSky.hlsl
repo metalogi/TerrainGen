@@ -66,6 +66,7 @@
     float4 _SonomaAirShape;        // x: the top of the air, metres; y: sky intensity; z: multiple scattering; w: rim
     float4 _SonomaAirNight;        // rgb: the night sky's radiance
     float4 _SonomaAirNightAmbient; // rgb: the night ambient
+    float4 _SonomaAirReflected;    // rgb: the light a ring's day side sheds on its night side, 0 elsewhere
     float4 _SonomaAirGround;       // rgb: the ground's albedo
     float4 _SonomaSunAbove;        // rgb: the sun's light above the air, 1 / T(0, 1); w: 1 with air, 0 without
     float4 _SonomaSunDisc;         // x: cos of the disc's angular radius; y: its intensity; z: the glow's strength
@@ -431,14 +432,34 @@
         return light * (PI * _SonomaAirShape.y * rim);
     }
 
+    // AtmosphereModel.ReflectedLight: the light the day side of a ring sheds on its night side, like a
+    // moon's, where the local up is up: its colour, before the cosine, and the direction it comes from,
+    // away from the sun across the axis. It fades out towards the horizon, so none comes up through the
+    // floor by day. 0 wherever _SonomaAirReflected is, on every world but a ring.
+    float3 SonomaReflectedLight(float3 up, float3 toSun, out float3 toGlow)
+    {
+        float across = length(toSun.xy);
+        toGlow = float3(-toSun.xy / max(across, 1e-6), 0.0);
+        return _SonomaAirReflected.rgb * (across * smoothstep(0.0, 0.2, dot(up, toGlow)));
+    }
+
+    // That light on a surface of normal n. n may be shorter than 1, as the far forest's is.
+    float3 SonomaReflected(float3 n, float3 up, float3 toSun)
+    {
+        float3 toGlow;
+        float3 glow = SonomaReflectedLight(up, toSun, toGlow);
+        return glow * max(dot(n, toGlow), 0.0);
+    }
+
     // AtmosphereModel.GroundColor: the fallback ground at a point on the base surface, its albedo lit
     // by the sun, where the world's own body leaves it lit, and the night ambient.
     float3 SonomaGroundColor(float3 p, float3 toSun)
     {
         float3 toLight = SonomaLightDirection(p, toSun);
-        float  mu      = dot(SonomaUp(p), toLight);
+        float3 up      = SonomaUp(p);
+        float  mu      = dot(up, toLight);
         return _SonomaAirGround.rgb * (SonomaSunTable(0.0, mu) * max(mu, 0.0) * SonomaSunVisibility(p, toLight)
-                                      + _SonomaAirNightAmbient.rgb);
+                                      + _SonomaAirNightAmbient.rgb + SonomaReflected(up, up, toSun));
     }
 
     // How much of the space glow a camera at the absolute point eye sees: 0 at the base surface,
@@ -515,7 +536,8 @@
     // and the night ambient. 0 with no air, whose tables are black. The day part is scaled by the sun's
     // visibility at p: the table holds an unshadowed sky by altitude and angle alone, and inside a
     // cylinder's shadow the air above a point is mostly in shadow too, so a shadowed floor goes to the
-    // night ambient rather than to a dim day.
+    // night ambient rather than to a dim day. A ring's reflected light is here too, because everything
+    // the scene draws takes its ambient from this function and the light casts no shadow.
     float3 SonomaAmbient(float3 n, float3 up, float3 p, float3 toSun)
     {
         float3 toLight = SonomaLightDirection(p, toSun);
@@ -524,7 +546,8 @@
         float3 sky     = SonomaAmbientTable(h, mu);
         float3 ground  = _SonomaAirGround.rgb * (SonomaSunTable(h, mu) * max(mu, 0.0) + sky);
         float  skyView = 0.5 + 0.5 * dot(n, up);
-        return lerp(ground, sky, skyView) * SonomaSunVisibility(p, toLight) + _SonomaAirNightAmbient.rgb;
+        return lerp(ground, sky, skyView) * SonomaSunVisibility(p, toLight) + _SonomaAirNightAmbient.rgb
+             + SonomaReflected(n, up, toSun);
     }
 
     // Aerial perspective (A6): a lit colour at positionWS, render space, seen from the camera

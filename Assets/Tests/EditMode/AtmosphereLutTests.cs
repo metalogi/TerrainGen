@@ -158,6 +158,37 @@ namespace Sonoma.Tests
             }
         }
 
+        // A ring's reflected light reaches the ambient probe as the light from one direction it is: within a
+        // tenth of its clamped cosine for a surface of any normal, and nothing by day.
+        [Test]
+        public void TheProbeHoldsARingsReflectedLight()
+        {
+            var air  = AtmosphereScattering.EarthLike;
+            var dark = AtmosphereModel.Create(Ring, air);
+            air.ReflectedLight = new double3(0.3, 0.4, 0.5);
+            var model = AtmosphereModel.Create(Ring, air);
+            _luts = new AtmosphereLuts();
+            _luts.Bake(model);
+
+            var rng = new Unity.Mathematics.Random(11);
+            var normals = new Vector3[256];
+            for (int i = 0; i < normals.Length; i++) normals[i] = (Vector3)(float3)rng.NextFloat3Direction();
+            var with = new Color[normals.Length]; var without = new Color[normals.Length];
+            for (int a = 0; a < 12; a++)
+            {
+                double  turn  = a * math.PI_DBL / 6.0;
+                double3 p     = new double3(0.6, -0.8, 0) * (Ring.Radius - 400.0) + new double3(0, 0, 0.5 * Ring.Length);
+                double3 toSun = new double3(math.cos(turn), math.sin(turn), 1.0) * math.sqrt(0.5);
+                model.Altitude(p, out double3 up);
+                _luts.AmbientProbe(model, p, toSun, Color.white).Evaluate(normals, with);
+                _luts.AmbientProbe(dark, p, toSun, Color.white).Evaluate(normals, without);
+                double3 glow = model.ReflectedLight(up, toSun, out _);
+                for (int i = 0; i < normals.Length; i++)
+                    Assert.AreEqual(model.Reflected((float3)normals[i], up, toSun).z, with[i].b - without[i].b, 0.1 * glow.z + 1e-6,
+                         $"turn {a}, normal {normals[i]}");
+            }
+        }
+
         // Quick enough to bake again whenever the settings change, during play and in edit mode.
         [Test]
         public void ABakeIsQuick()

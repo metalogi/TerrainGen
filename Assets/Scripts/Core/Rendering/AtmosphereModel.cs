@@ -29,6 +29,8 @@ namespace Sonoma.Core.Rendering
         public double  SunAngularRadius;    // radians: the sun disc's, the width of a cylinder's shadow's penumbra
         public bool    AxialLight;          // a cylinder lit by a line along its axis, in place of a directional sun
         public double  AxialLightRadius;    // metres: that line's visible radius, the glowing tube the skybox draws
+        public double3 ReflectedLight;      // a cylinder's night side lit by its day side, overhead: the light a surface
+                                            // facing it takes, were the sun square to the axis; 0 is none
 
         // Earth's air at Earth's scale heights, with Mie for a visibility of about 120 km at the
         // surface, the haze the stress scenes ran before the model, and Earth's ozone: a layer peaking
@@ -119,6 +121,8 @@ namespace Sonoma.Core.Rendering
             Check(NonNegative(air.NightSky), nameof(air.NightSky), air.NightSky.x, "the night sky must be finite and at least 0");
             Check(NonNegative(air.NightAmbient), nameof(air.NightAmbient), air.NightAmbient.x,
                 "the night ambient must be finite and at least 0");
+            Check(NonNegative(air.ReflectedLight), nameof(air.ReflectedLight), air.ReflectedLight.x,
+                "the light a ring's day side reflects must be finite and at least 0");
             Check(air.RimStrength >= 0.0 && !double.IsInfinity(air.RimStrength), nameof(air.RimStrength), air.RimStrength,
                 "the rim strength must be finite and at least 0");
             Check(NonNegative(air.OzoneAbsorption), nameof(air.OzoneAbsorption), air.OzoneAbsorption.y,
@@ -405,7 +409,36 @@ namespace Sonoma.Core.Rendering
             double3 toLight = LightDirection(p, toSun);
             double mu = math.dot(up, toLight);
             double shadow = selfShadow ? SunVisibility(p, toLight) : 1.0;
-            return Air.GroundAlbedo * (sunLight.Light(0.0, mu) * math.max(mu, 0.0) * shadow + Air.NightAmbient);
+            return Air.GroundAlbedo * (sunLight.Light(0.0, mu) * math.max(mu, 0.0) * shadow + Air.NightAmbient
+                                       + Reflected(up, up, toSun));
+        }
+
+        // ---- A ring's reflected light ---------------------------------------------------------------
+
+        // The cosine of the day side's height overhead at which its glow is whole. Below it the glow fades,
+        // to nothing at the horizon, so none comes up through the floor on the day side.
+        public const double ReflectedFade = 0.2;
+
+        // The light the day side of a cylinder sheds on its night side, like a moon's, at a point whose up is
+        // up: its colour, before the cosine of the surface it falls on, and the direction it comes from. The
+        // floor the sun shines on faces it, so it lies away from the sun across the axis, and one direction
+        // serves the whole night side: straight overhead at midnight, on the horizon at the terminators. It
+        // goes by the share of the sun across the axis, as the floor's own light does, which also takes it to
+        // nothing where a sun along the axis leaves it no direction. 0 on a sphere or a plane, whose day side
+        // is not in view of the night's, and under an axial light, which has no night.
+        public double3 ReflectedLight(double3 up, double3 toSun, out double3 toGlow)
+        {
+            double across = math.length(toSun.xy);
+            toGlow = across > 1e-6 ? new double3(-toSun.xy / across, 0.0) : up;
+            if (Surface.Type != SurfaceType.Cylinder || Axial || across <= 1e-6) return 0.0;
+            return Air.ReflectedLight * (across * math.smoothstep(0.0, ReflectedFade, math.dot(up, toGlow)));
+        }
+
+        // That light on a surface of normal n.
+        public double3 Reflected(double3 n, double3 up, double3 toSun)
+        {
+            double3 glow = ReflectedLight(up, toSun, out double3 toGlow);
+            return glow * math.max(math.dot(n, toGlow), 0.0);
         }
 
         // The model's own sunlight, as a source.
@@ -453,7 +486,8 @@ namespace Sonoma.Core.Rendering
         }
 
         // The ambient a surface of normal n receives at p, by the hemisphere it faces, as the shader
-        // splits it: the sky's from above and the ground's from below, and the night ambient.
+        // splits it: the sky's from above and the ground's from below, and the night ambient. A ring's
+        // reflected light comes from one direction and is apart (Reflected).
         public double3 Ambient(double3 n, double3 p, double3 skyAmbient, double3 groundAmbient)
         {
             Altitude(p, out double3 up);

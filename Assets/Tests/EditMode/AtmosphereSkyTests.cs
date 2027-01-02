@@ -34,6 +34,22 @@ namespace Sonoma.Tests
             ("TerrariumStress",   "Assets/Settings/TerrariumTerrainSettings.asset",   "Assets/Settings/TerrariumAtmosphere.asset"),
         };
 
+        // The rings' dark side is lit by their bright one, more than by the flat night ambient, so that the
+        // ground has shape at night; and no other world asks for a light it could not draw.
+        [Test]
+        public void OnlyTheRingsHaveReflectedLight()
+        {
+            foreach (var s in Scenes)
+            {
+                var atmosphere = AssetDatabase.LoadAssetAtPath<AtmosphereSettings>(s.Atmosphere);
+                var air = atmosphere.ToScattering(linear: true);
+                if (s.Scene.Contains("Ring"))
+                    Assert.IsTrue(math.all(air.ReflectedLight > air.NightAmbient), $"{s.Scene}: {air.ReflectedLight} against {air.NightAmbient}");
+                else
+                    Assert.AreEqual(0f, atmosphere.ReflectedStrength, s.Scene);
+            }
+        }
+
         // Every scene in the project is listed above, so a new one cannot ship the default skybox.
         [Test]
         public void EverySceneIsListed()
@@ -452,6 +468,12 @@ namespace Sonoma.Tests
                 F("the sea reflecting 10 degrees up", Reflection, ringFloor, Elevated(10, 90),  Elevated(40, 60)),
                 F("the sun across the axis: shadow", SunLight, ringFloor, 0,                  Elevated(60)),
                 F("the ambient in the shadow",     Ambient,    ringFloor, new double3(0, 1, 0), Elevated(60)),
+                F("midnight, level ground",        Ambient,    ringFloor, new double3(0, 1, 0), Elevated(-50, 30)),
+                F("midnight, a slope to the glow", Ambient,    ringFloor, new double3(-1, 1, 0.3), Elevated(-50, 30)),
+                F("midnight, a slope away",        Ambient,    ringFloor, new double3(1, 0.2, 0.3), Elevated(-50, 30)),
+                F("just past sunset",              Ambient,    ringFloor, new double3(0, 1, 0), Elevated(-5)),
+                F("by day, facing down",           Ambient,    ringFloor, new double3(0, -1, 0), Elevated(40, 60)),
+                F("a sun along the axis",          Ambient,    ringFloor, new double3(0, 1, 0), new double3(0, 0, 1)),
             };
 
             var terrariumSurface = SurfaceDef.Cylinder(10000.0, 30000.0, 8, 4);
@@ -559,7 +581,7 @@ namespace Sonoma.Tests
                     AtmosphereTables.AmbientAt(model, t.Sun, t.Ambient, p.Eye, p.Sun, out double3 sky, out double3 ground, out _);
                     double shadow = model.SunVisibility(p.Eye, p.Sun);
                     AtmosphereTables.ProbeCoefficients(sky * shadow, ground * shadow, model.Air.NightAmbient, out double3 l0, out double3 l1);
-                    return l0 + l1 * math.dot(p.Dir, up);
+                    return l0 + l1 * math.dot(p.Dir, up) + model.Reflected(p.Dir, up, p.Sun);
                 }
                 default:
                 {
@@ -599,6 +621,9 @@ namespace Sonoma.Tests
                     // tube's radius rides in the disc's w as AtmosphereSettings.SunDiscParams puts it.
                     var air = AtmosphereScattering.EarthLike;
                     var worldDisc = disc;
+                    // Every world is given a reflected light, and only a ring's may draw it. As strong as
+                    // the day, so a shader that dropped it or bent its direction could not pass.
+                    air.ReflectedLight = new double3(0.5, 0.6, 0.7);
                     if (world.Contains("axial light"))
                     {
                         air.AxialLight       = true;

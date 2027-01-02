@@ -304,6 +304,13 @@ Shader "Sonoma/Ocean"
                 #if defined(_SONOMA_SKY)
                     half3 foamAmbient = ml.color * SonomaAmbient(N, topoUp, positionAbs, ml.direction);
                     color += albedo * foamAmbient;
+                    // A ring's lit side glinting off the sea at night, as a moon would. It is an arch
+                    // across the sky rather than a disc, so the glint is broad however smooth the sea.
+                    float3 toGlow;
+                    float3 glow      = ml.color * SonomaReflectedLight(topoUp, ml.direction, toGlow);
+                    float  glowPower = min(power, 48.0);
+                    color += glow * (pow(saturate(dot(N, normalize(toGlow + V))), glowPower) * (glowPower + 8.0) / (8.0 * PI)
+                                     * saturate(dot(N, toGlow)));
                     // The sky the wave reflects, marched along the reflected ray from the sea: the
                     // pale horizon, which the haze also fades the far sea to, so there is no seam
                     // there, rising to the blue overhead, and the sunset where the sun is. A slope of

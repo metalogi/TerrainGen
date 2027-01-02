@@ -404,6 +404,7 @@ namespace Sonoma.Tests
             AssertRefused("an albedo over 1", (ref AtmosphereScattering a) => a.GroundAlbedo = new double3(1.2, 0.2, 0.2));
             AssertRefused("a negative night sky", (ref AtmosphereScattering a) => a.NightSky = new double3(-0.1, 0, 0));
             AssertRefused("a negative night ambient", (ref AtmosphereScattering a) => a.NightAmbient = new double3(0, -0.1, 0));
+            AssertRefused("a negative reflected light", (ref AtmosphereScattering a) => a.ReflectedLight = new double3(0, 0, -0.1));
             AssertRefused("a negative rim", (ref AtmosphereScattering a) => a.RimStrength = -1.0);
             AssertRefused("air too thick for the noon sun", (ref AtmosphereScattering a) => a.RayleighScatter = new double3(1e-2));
             AssertRefused("air thick enough to overflow the tables", (ref AtmosphereScattering a) => a.RayleighScatter = new double3(5.8e-6, 13.5e-6, 1.5e-3));
@@ -458,6 +459,64 @@ namespace Sonoma.Tests
             Assert.AreEqual(1.0, AtmosphereShell.SunVisibility(Earth, new double3(0, Earth.Radius, 0), new double3(0, -1, 0), r),
                 "a sphere's own shadow is the table's, not this");
             Assert.AreEqual(1.0, AtmosphereShell.SunVisibility(Plane, new double3(0, 2, 0), new double3(0, -1, 0), r));
+        }
+
+        // ---- A ring's reflected light -----------------------------------------------------------------
+
+        // The day side lights the night side from overhead: whole at midnight, falling to nothing at the
+        // terminators and by day, whatever way the surface faces; always from away from the sun across the
+        // axis, as the sun turns; less as the sun leans along the axis, and nothing where it has no
+        // direction. No other world has any.
+        [Test]
+        public void ARingsDaySideLightsItsNightSide()
+        {
+            var air = Air;
+            air.ReflectedLight = new double3(0.04, 0.05, 0.06);
+            var ring = AtmosphereModel.Create(Ring, air);
+            double lean = math.sqrt(0.5);
+
+            for (int hour = 0; hour < 24; hour++)
+            {
+                double  a     = hour * math.PI_DBL / 12.0;
+                double3 toSun = new double3(math.cos(a), math.sin(a), 1.0) * lean;
+                double3 midnight = new double3(-math.cos(a), -math.sin(a), 0.0); // up, where the sun is under the floor
+                double3 noon = -midnight, dawn = new double3(-midnight.y, midnight.x, 0.0);
+
+                double3 overhead = ring.ReflectedLight(midnight, toSun, out double3 toGlow);
+                Assert.AreEqual(1.0, math.dot(toGlow, midnight), 1e-12, "the glow comes from away from the sun");
+                Assert.AreEqual(air.ReflectedLight.y * lean, overhead.y, 1e-12, "midnight, by the sun's share across the axis");
+                Assert.AreEqual(air.ReflectedLight.y * lean, ring.Reflected(midnight, midnight, toSun).y, 1e-12, "level ground at midnight");
+
+                foreach (double3 n in new[] { noon, -noon, dawn, -dawn, toSun, -toSun })
+                {
+                    Assert.AreEqual(0.0, math.cmax(ring.Reflected(n, noon, toSun)), "nothing on the day side, whichever way it faces");
+                    Assert.AreEqual(0.0, math.cmax(ring.Reflected(n, dawn, toSun)), 1e-12, "nothing at the terminator");
+                }
+
+                // Round the floor from midnight to the terminator it only falls.
+                double last = double.PositiveInfinity;
+                for (int i = 0; i <= 90; i++)
+                {
+                    double  b = math.radians((double)i);
+                    double3 u = midnight * math.cos(b) + dawn * math.sin(b);
+                    double  v = ring.Reflected(u, u, toSun).y;
+                    Assert.Less(v, last + 1e-15, $"{i} degrees from midnight");
+                    last = v;
+                }
+            }
+
+            var floor = new double3(0, 1, 0);
+            Assert.Greater(ring.Reflected(floor, floor, new double3(0, -1, 0)).y, ring.Reflected(floor, floor, math.normalize(new double3(0, -1, 2))).y,
+                "a sun leaning along the axis lights the day side less");
+            double3 along = ring.ReflectedLight(floor, new double3(0, 0, 1), out double3 none);
+            Assert.AreEqual(0.0, math.cmax(along), "a sun along the axis");
+            Assert.IsTrue(math.all(math.isfinite(none)), "and no NaN with it");
+
+            double3 below = new double3(0, -1, 0);
+            Assert.AreEqual(0.0, math.cmax(AtmosphereModel.Create(Earth, air).Reflected(floor, floor, below)), "a planet");
+            Assert.AreEqual(0.0, math.cmax(AtmosphereModel.Create(Plane, air).Reflected(floor, floor, below)), "a plane");
+            air.AxialLight = true; air.AxialLightRadius = 200.0; air.Height = Terrarium.Radius;
+            Assert.AreEqual(0.0, math.cmax(AtmosphereModel.Create(Terrarium, air).Reflected(floor, floor, below)), "an axial light");
         }
 
         // ---- An axial light -------------------------------------------------------------------------

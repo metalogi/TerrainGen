@@ -68,6 +68,13 @@ namespace Sonoma.Systems.Configuration
         public Color NightSky = new Color(0.0194f, 0.0258f, 0.0509f, 1f);
         [Tooltip("Added to the ground's ambient, so the night side's ground can be made out.")]
         public Color NightAmbient = new Color(0.0999f, 0.1120f, 0.1426f, 1f);
+        [Tooltip("The colour of the light a ring's sunlit side sheds on its dark side, which has it overhead like a moon.")]
+        public Color ReflectedColour = new Color(0.7f, 0.84f, 1f, 1f);
+        [Tooltip("The strength of that light, as a share of the sun's. By the ground's reflectance and the size of the lit " +
+                 "side in the sky it would be about 0.05 on the wide ring and 0.01 on the narrow one. 0 is none. It does " +
+                 "nothing on a planet or under an axial light.")]
+        [Range(0f, 1f)]
+        public float ReflectedStrength = 0f;
         [Tooltip("Raises what the air scatters along a ray entering it from outside at a grazing angle: the " +
                  "limb's rim seen from orbit. 0 leaves the rim to the path length.")]
         [Min(0f)]
@@ -125,6 +132,7 @@ namespace Sonoma.Systems.Configuration
                 GroundAlbedo        = Rgb(GroundAlbedo, linear),
                 NightSky            = Rgb(NightSky, linear),
                 NightAmbient        = Rgb(NightAmbient, linear),
+                ReflectedLight      = Rgb(ReflectedColour, linear) * ReflectedStrength,
                 RimStrength         = RimStrength,
                 OzoneAbsorption     = new double3(OzoneAbsorption.x, OzoneAbsorption.y, OzoneAbsorption.z) * Micro,
                 OzoneCentre         = OzoneCentre,
