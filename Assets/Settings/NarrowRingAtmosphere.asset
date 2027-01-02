@@ -24,10 +24,14 @@ MonoBehaviour:
   OzoneWidth: 30000
   SkyIntensity: 2
   MultiScatter: 0.5
-  GroundAlbedo: {r: 0.484, g: 0.484, b: 0.484, a: 1}
-  NightSky: {r: 0.0194, g: 0.0258, b: 0.0509, a: 1}
-  NightAmbient: {r: 0.14, g: 0.14, b: 0.14, a: 1}
+  GroundAlbedo: {r: 0.48, g: 0.48, b: 0.48, a: 1}
+  NightSky: {r: 0.007307693, g: 0.010230769, b: 0.019, a: 1}
+  NightAmbient: {r: 0.02, g: 0.02, b: 0.02, a: 1}
+  ReflectedColour: {r: 0.7, g: 0.84025973, b: 1, a: 1}
+  ReflectedStrength: 0.138
   RimStrength: 0
   SunAngularRadius: 1
   SunDiscIntensity: 5
   SunGlowStrength: 0.5
+  AxialLight: 0
+  AxialLightRadius: 100

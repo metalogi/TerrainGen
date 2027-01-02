@@ -5,6 +5,7 @@ using Unity.Jobs;
 using Unity.Mathematics;
 using UnityEngine;
 using UnityEngine.Rendering;
+using Sonoma.Core.Surface;
 
 namespace Sonoma.Core.Rendering
 {
@@ -32,6 +33,7 @@ namespace Sonoma.Core.Rendering
         static readonly int ShapeId         = Shader.PropertyToID("_SonomaAirShape");
         static readonly int NightId         = Shader.PropertyToID("_SonomaAirNight");
         static readonly int NightAmbientId  = Shader.PropertyToID("_SonomaAirNightAmbient");
+        static readonly int ReflectedId     = Shader.PropertyToID("_SonomaAirReflected");
         static readonly int GroundId        = Shader.PropertyToID("_SonomaAirGround");
         static readonly int SunAboveId      = Shader.PropertyToID("_SonomaSunAbove");
         static readonly int SunDiscId       = Shader.PropertyToID("_SonomaSunDisc");
@@ -124,6 +126,7 @@ namespace Sonoma.Core.Rendering
         //   _SonomaAirShape        (the top of the air, metres; sky intensity; multiple scattering; rim)
         //   _SonomaAirNight        (the night sky, rgb)
         //   _SonomaAirNightAmbient (the night ambient, rgb)
+        //   _SonomaAirReflected    (the light a ring's day side sheds on its night side, rgb; 0 elsewhere)
         //   _SonomaAirGround       (the ground albedo, rgb)
         //   _SonomaAirOzone        (ozone absorption at the layer's peak, rgb)
         //   _SonomaAirOzoneLayer   (the layer's centre and half width, metres)
@@ -141,6 +144,7 @@ namespace Sonoma.Core.Rendering
                                                         (float)a.MultiScatter, (float)a.RimStrength));
             Shader.SetGlobalVector(NightId,        Rgb(a.NightSky));
             Shader.SetGlobalVector(NightAmbientId, Rgb(a.NightAmbient));
+            Shader.SetGlobalVector(ReflectedId,    m.Surface.Type == SurfaceType.Cylinder && !m.Axial ? Rgb(a.ReflectedLight) : Vector4.zero);
             Shader.SetGlobalVector(GroundId,       Rgb(a.GroundAlbedo));
             double3 above = 1.0 / m.ZenithTransmittance;
             Shader.SetGlobalVector(SunAboveId, new Vector4((float)above.x, (float)above.y, (float)above.z, 1f));
@@ -160,6 +164,7 @@ namespace Sonoma.Core.Rendering
             Shader.SetGlobalVector(ShapeId, Vector4.zero);
             Shader.SetGlobalVector(NightId, Vector4.zero);
             Shader.SetGlobalVector(NightAmbientId, Vector4.zero);
+            Shader.SetGlobalVector(ReflectedId, Vector4.zero);
             Shader.SetGlobalVector(GroundId, Vector4.zero);
             Shader.SetGlobalVector(SunAboveId, Vector4.zero);
             Shader.SetGlobalVector(SunDiscId, Vector4.zero);
@@ -190,7 +195,30 @@ namespace Sonoma.Core.Rendering
                 sh[c, 2] = (float)(l1[c] * up.z * k);
                 sh[c, 3] = (float)(l1[c] * up.x * k);
             }
+            AddReflected(ref sh, model.ReflectedLight(up, toSun, out double3 toGlow), toGlow, light);
             return sh;
+        }
+
+        // A ring's reflected light in the probe: a light from one direction, whose clamped cosine no nine
+        // coefficients hold exactly. These are its first three bands, 1/4, 1/2 cos and 5/32 (3 cos^2 - 1), in
+        // the convention above, with Unity's L2 order of xy, yz, 3z^2 - 1, xz and x^2 - y^2: within a tenth
+        // of the light of the clamped cosine everywhere.
+        static void AddReflected(ref SphericalHarmonicsL2 sh, double3 glow, double3 d, Color light)
+        {
+            const double k2 = 5.0 / 32.0;
+            for (int c = 0; c < 3; c++)
+            {
+                double k = glow[c] * light[c];
+                sh[c, 0] += (float)(k * 0.25);
+                sh[c, 1] += (float)(k * 0.5 * d.y);
+                sh[c, 2] += (float)(k * 0.5 * d.z);
+                sh[c, 3] += (float)(k * 0.5 * d.x);
+                sh[c, 4] += (float)(k * k2 * 6.0 * d.x * d.y);
+                sh[c, 5] += (float)(k * k2 * 6.0 * d.y * d.z);
+                sh[c, 6] += (float)(k * k2 * (1.5 * d.z * d.z - 0.5));
+                sh[c, 7] += (float)(k * k2 * 6.0 * d.x * d.z);
+                sh[c, 8] += (float)(k * k2 * 1.5 * (d.x * d.x - d.y * d.y));
+            }
         }
 
         // The main light's colour as the shader's ml.color has it: linear and times its intensity in a

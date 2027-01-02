@@ -914,3 +914,28 @@ scene uses, and the 8% and night-time tolerances of the checks against the model
 - **How it was measured.** The figures are from a port of `AtmosphereModel`'s sphere outside the Editor,
   32 steps a ray, 2 m up, linear, per unit of light. The port reproduces amendment 7's 4.2. When this was
   written the final values had not been rendered or run through the Editor's suite.
+
+### 18. The rings' reflected light (2027-01-01)
+
+The user asked for the rings' dark side to be lit by the sunlit side, with a glow like a moon's. It is built as
+a term of the ambient rather than a second directional `Light`, which none of our shaders reads and URP gives no
+shadow.
+
+- **The light.** At a point whose up is `u`, with the sun towards `s`: the direction is `g = -s_xy / |s_xy|`, and
+  the light on a surface of normal `n` is `C |s_xy| smoothstep(0, 0.2, u . g) max(n . g, 0)`. The lit floor is the
+  one whose up faces the sun, so from the dark side it lies along `g`, straight overhead at midnight. `|s_xy|` is
+  the share of the sun that falls square on the lit floor, and takes the light to nothing where a sun along the
+  axis leaves `g` undefined. The fade keeps the light from coming up through the floor by day.
+- **What takes it.** Everything that calls `SonomaAmbient`, the skybox's stand-in ground, and the ambient probe, to
+  three bands, within a tenth of the light. The sea adds a glint, no sharper than a power of 48, because the source
+  is an arch across the sky and not a disc.
+- **The strength.** A floor point sees the strip opposite with a form factor of about its width over the diameter,
+  half of it lit: about 0.2 on the wide ring and 0.04 on the narrow one. At a reflectance of 0.3 that gives a
+  strength of about 0.05 and 0.01. In play 0.06 was hardly visible and 0.12 still dark, so both rings run 0.2, in
+  sRGB (0.7, 0.84, 1). The flat night ambient came down from 0.14 to 0.09, which in linear light is from 0.018 to
+  0.009, so that shade stays darker than light.
+- **Left out.** Cast shadows, and the night air, which the glow does not light. The glow does not weaken along the
+  axis towards the rims, though the sun reaches only part of the floor's width.
+- **The user's retune, the same day.** The narrow ring's night is darker: `ReflectedStrength` 0.138, `NightAmbient`
+  0.14 → 0.02 and `NightSky` (0.0194, 0.0258, 0.0509) → (0.0073, 0.0102, 0.019), so nearly all the light on its
+  dark side is the glow. The wide ring keeps the values above.

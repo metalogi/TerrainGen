@@ -26,7 +26,9 @@ MonoBehaviour:
   MultiScatter: 0.5
   GroundAlbedo: {r: 0.484, g: 0.484, b: 0.484, a: 1}
   NightSky: {r: 0.0194, g: 0.0258, b: 0.0509, a: 1}
-  NightAmbient: {r: 0.14, g: 0.14, b: 0.14, a: 1}
+  NightAmbient: {r: 0.09, g: 0.09, b: 0.09, a: 1}
+  ReflectedColour: {r: 0.7, g: 0.84, b: 1, a: 1}
+  ReflectedStrength: 0.2
   RimStrength: 0
   SunAngularRadius: 1
   SunDiscIntensity: 5
